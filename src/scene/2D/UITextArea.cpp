@@ -1,4 +1,5 @@
 #include "UITextArea.h"
+#include "../../util/Utf8.h"
 
 #include <algorithm>
 #include <cmath>
@@ -231,13 +232,16 @@ bool UITextArea::onKey(const UIKeyEvent& event) {
 			if (!control) return false;
 			if (platform()) {
 				std::string pasted;
-				// Keep newlines; drop carriage returns; tabs become spaces.
-				for (char c : platform()->getClipboardText()) {
-					if (c == '\r') continue;
+				// Keep newlines; drop carriage returns and other controls;
+				// tabs become spaces; malformed UTF-8 becomes U+FFFD.
+				const std::string clip = platform()->getClipboardText();
+				for (size_t i = 0; i < clip.size();) {
+					const uint32_t c = utf8::decode(clip, i);
 					if (c == '\t') {
 						pasted += "    ";
-					} else if (c == '\n' || (c >= 32 && c <= 126)) {
-						pasted += c;
+					} else if (c == '\n' ||
+							   (c >= 32 && c != 127 && !(c >= 0x80 && c <= 0x9F))) {
+						utf8::append(pasted, c);
 					}
 				}
 				afterEdit(m_state.insert(pasted));
@@ -249,8 +253,12 @@ bool UITextArea::onKey(const UIKeyEvent& event) {
 }
 
 bool UITextArea::onChar(uint32_t codepoint) {
-	if (codepoint < 32 || codepoint > 126) return false;
-	afterEdit(m_state.insert(std::string(1, static_cast<char>(codepoint))));
+	if (codepoint < 32 || codepoint == 127 ||
+		(codepoint >= 0x80 && codepoint <= 0x9F) ||
+		(codepoint >= 0xD800 && codepoint <= 0xDFFF) || codepoint > 0x10FFFF) {
+		return false;
+	}
+	afterEdit(m_state.insert(utf8::encode(codepoint)));
 	return true;
 }
 

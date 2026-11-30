@@ -1,4 +1,5 @@
 #include "GLDrawCommands.h"
+#include "../generic/FrameStats.h"
 
 #include "GLApi.h"
 
@@ -28,11 +29,11 @@ void bindMaterial(Material& material, GLRenderState& state) {
 void drawMesh(const Mesh& mesh) {
 	const auto& glMesh = static_cast<const GLMesh&>(mesh);
 	glBindVertexArray(glMesh.getVAO());
-	glDrawElements(
-		GL_TRIANGLES,
-		static_cast<GLsizei>(
-			const_cast<Mesh&>(mesh).getIndexBuffer()->getBufferSize()),
-		GL_UNSIGNED_INT, nullptr);
+	const size_t indexCount =
+		const_cast<Mesh&>(mesh).getIndexBuffer()->getBufferSize();
+	glDrawElements(GL_TRIANGLES, static_cast<GLsizei>(indexCount),
+				   GL_UNSIGNED_INT, nullptr);
+	frame_stats::recordDraw(indexCount / 3);
 }
 
 void drawItems(const std::vector<RenderItem>& items, GLMeshPrograms& programs,

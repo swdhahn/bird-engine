@@ -8,6 +8,7 @@
 
 #include "../GraphicsPipeline.h"
 #include "GLMesh.h"
+#include "HostMesh.h"
 
 namespace bird {
 
@@ -149,6 +150,12 @@ std::shared_ptr<Mesh> MeshBuilder::build() {
 	switch (CURRENT_GRAPHICS_PIPELINE) {
 		case GRAPHICS_PIPELINE_OPENGL:
 			ptr = std::make_shared<gl::GLMesh>(
+				std::move(m_indexBuffer), std::move(m_vertexBuffer),
+				std::move(m_normalBuffer), std::move(m_textureCoordBuffer),
+				std::move(m_tangentBuffer));
+			break;
+		case GRAPHICS_PIPELINE_NONE:
+			ptr = std::make_shared<HostMesh>(
 				std::move(m_indexBuffer), std::move(m_vertexBuffer),
 				std::move(m_normalBuffer), std::move(m_textureCoordBuffer),
 				std::move(m_tangentBuffer));

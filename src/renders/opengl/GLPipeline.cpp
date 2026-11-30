@@ -4,6 +4,11 @@
 
 #include "GLPipeline.h"
 
+#include <algorithm>
+#include <cmath>
+
+#include "../generic/FrameStats.h"
+
 #include "GLApi.h"
 
 #include <cstdlib>
@@ -91,12 +96,16 @@ void GLPipeline::renderRootScene(Scene* scene) {
 	// Rendering draws every registered mesh once; the scene tree only
 	// decides registration, so nested scenes are not traversed here.
 	(void)scene;
+	frame_stats::beginFrame();
 	m_state.invalidate();
 	renderWorld();
 	// The UI is drawn after post-processing so that FXAA and tone mapping
 	// leave the interface untouched.
+	frame_stats::setCategory(DrawCategory::Interface);
 	renderUI();
+	frame_stats::setCategory(DrawCategory::Scene);
 	m_state.invalidate();
+	publishFrameStats();
 	captureFrameIfRequested();
 	m_frameIndex++;
 }
@@ -148,16 +157,23 @@ void GLPipeline::renderWorld() {
 	buildRenderQueue(frustum);
 
 	std::vector<LightSnapshot> lights = snapshotLights();
+	m_lastLightCount = static_cast<uint32_t>(lights.size());
 	ShadowCameraInfo cameraInfo;
 	cameraInfo.inverseView = global.inverseView;
 	cameraInfo.position = Vector3(global.viewPos);
 	cameraInfo.fovY = m_camera->getFieldOfView();
 	cameraInfo.aspect = global.screenSize.x / global.screenSize.y;
 	cameraInfo.nearPlane = m_camera->getNearPlane();
-	cameraInfo.shadowDistance = std::min(m_camera->getFarPlane(), 120.0f);
+	const float requestedShadows = m_camera->getWorldEnvironment().shadowDistance;
+	cameraInfo.shadowDistance =
+		std::isfinite(requestedShadows)
+			? std::clamp(requestedShadows, 1.0f, m_camera->getFarPlane())
+			: 120.0f;
 	const ShadowPlan shadowPlan = planShadows(lights, cameraInfo, frustum,
 											  m_shadowPass->settings());
+	frame_stats::setCategory(DrawCategory::Shadow);
 	m_shadowPass->execute(shadowPlan, m_shadowCasters, m_state);
+	frame_stats::setCategory(DrawCategory::Scene);
 
 	LightsUBOData lightBlock = buildLightsBlock(
 		lights, selectForwardLights(lights, cameraInfo.position, frustum,

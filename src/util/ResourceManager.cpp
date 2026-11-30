@@ -133,9 +133,21 @@ std::shared_ptr<Font> ResourceManager::buildFontFromBaked(
 
 	format::FontHeader header{};
 	file->read(reinterpret_cast<char*>(&header), sizeof(header));
+	if (!*file || header.version < format::FONT_FORMAT_MIN_VERSION ||
+		header.version > format::FONT_FORMAT_VERSION ||
+		header.glyphCount == 0 || header.glyphCount > 65536) {
+		throw std::runtime_error("Unsupported or corrupt font file: " + path +
+								 ".bird (re-run BuildTools)");
+	}
 	std::vector<format::FontGlyph> glyphs(header.glyphCount);
 	file->read(reinterpret_cast<char*>(glyphs.data()),
 			   glyphs.size() * sizeof(format::FontGlyph));
+	std::vector<uint32_t> codepoints;
+	if (header.version >= 3) {
+		codepoints.resize(header.glyphCount);
+		file->read(reinterpret_cast<char*>(codepoints.data()),
+				   codepoints.size() * sizeof(uint32_t));
+	}
 	const size_t texelCount =
 		static_cast<size_t>(header.atlasWidth) * header.atlasHeight;
 	std::vector<uint8_t> distance(texelCount);
@@ -159,6 +171,10 @@ std::shared_ptr<Font> ResourceManager::buildFontFromBaked(
 			.generateMipMaps()
 			.build();
 
+	if (header.version >= 3) {
+		return std::make_shared<Font>(header, std::move(glyphs),
+									  std::move(codepoints), atlas);
+	}
 	return std::make_shared<Font>(header, std::move(glyphs), atlas);
 }
 

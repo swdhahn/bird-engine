@@ -377,7 +377,7 @@ void PhysicsWorld::_removeCharacter(CharacterControllerComponent* character, boo
 		}
 	}
 	for (const Ending& ending : endings) {
-		if (!notify) break;
+		if (!notify || impl.tearingDown) break;
 		deliver(impl, ending.receiver, id,
 				ending.sensor ? EventKind::TriggerExit : EventKind::ContactEnd, Vector3(0.0f),
 				Vector3(0.0f));
@@ -390,6 +390,10 @@ void PhysicsWorld::_removeCharacter(CharacterControllerComponent* character, boo
 		impl.characters[index]->_setIndex(index);
 		impl.characters.pop_back();
 	}
+}
+
+void PhysicsWorld::_beginTeardown() {
+	m_impl->tearingDown = true;
 }
 
 void PhysicsWorld::_staticGeometryChanged() {
@@ -428,7 +432,7 @@ void PhysicsWorld::_removeBody(RigidBodyComponent* body, bool notify) {
 		}
 	}
 	for (const auto& [partner, sensor] : partners) {
-		if (!notify) break;
+		if (!notify || impl.tearingDown) break;
 		deliver(impl, partner, id, sensor ? EventKind::TriggerExit : EventKind::ContactEnd,
 				Vector3(0.0f), Vector3(0.0f));
 	}

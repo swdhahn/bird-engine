@@ -78,7 +78,7 @@ graph TD
 - **`loadMesh(path)`**: Loads 3D meshes, decomposing multi-mesh models into individual `Mesh` objects.
 - **`loadTexture(path)`** / **`loadColorTexture(path)`**: Loads 2D textures with mipmaps; the color variant stores sRGB data (albedo, emissive).
 - **`loadShader(vertexPath, fragmentPath)`** / **`loadShader(builder)`**: Links compiled shader stages into a GPU program, cached by the ordered stage list.
-- **`loadFont(path)`**: Loads pre-baked font atlases and glyph metric tables.
+- **`loadFont(path)`**: Loads pre-baked font atlases and glyph metric tables. Font format version 3 stores a sorted codepoint table, so a font covers any set of Unicode characters (see the UI framework's *Text Encoding* section); version 2 files, which cover printable ASCII, still load.
 - **`loadMaterial(path)`**: Deserializes surface optical properties and binds referenced textures.
 
 ### Creating Resources: the Two-Tier Convention

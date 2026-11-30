@@ -51,9 +51,11 @@ The component resolves its world once, in `_init()`, an O(depth) walk, and keeps
 Bodies always use **world-space** transforms, whatever the scene depth.
 
 ### Ownership and teardown
+
 - `Scene` declares `m_physicsWorld` before `m_children`, so children (and their bodies) are destroyed while the world still exists.
 - A `RigidBodyComponent` destroys its body in `_deinit()` and, as a safety net, in its destructor.
-- Only explicit removal (`deinit`, `removeChild`, `removeComponent`) sends `end` events to partners. Destructor cleanup (a scene destroyed without being deinitialized) is silent, because partner objects, and the closures their callbacks captured, may already be gone.
+- Destroying a live scene or object deinitializes it first (issue #27), so renderer entries, scripts and bodies unregister while every system is still alive.
+- Only explicit removal (`deinit`, `removeChild`, `removeComponent`) and the destruction of an object whose world outlives it send `end` events to partners. A scene destroyed together with its own physics world marks that world as tearing down first, so its removals are silent: partner objects, and the closures their callbacks captured, may already be gone.
 - `Application::deinit()` deinitializes and destroys the root scene before the server. The server aborts with a message if any world is still alive.
 
 ---
@@ -126,7 +128,12 @@ A `CharacterControllerComponent` is not simulated like a rigid body. Each step i
 2. In the air, it keeps its vertical velocity.
 3. Gravity (scaled by `gravityFactor`) is added.
 4. The horizontal part of `setMoveVelocity()` is added; that move velocity persists until changed.
-5. `setVelocity()` replaces the whole computation for one step, for knockback.
+5. Knockback from `addImpulse()` is added (see below).
+6. `setVelocity()` replaces the whole computation for one step, and clears knockback.
+
+**Knockback (`addImpulse`):** an impulse in N·s, divided by `mass`, becomes a velocity change. The vertical part launches once, like a jump. The horizontal part persists on top of the steering velocity and decays exponentially: quickly on the ground (`knockbackGroundDamping`, default 8 per second) and slowly in the air (`knockbackAirDamping`, default 0.5). Walls absorb it: each step keeps at most the speed the character actually travelled along the knockback direction, so a character blasted into a wall stops instead of sliding along the wall for seconds. `getKnockbackVelocity()` reads the remaining part; `clearKnockback()` cancels it.
+
+**Resizing the capsule:** `setCapsule(height, radius)`, `setHeight()` and `setRadius()` resize the character at runtime (crouching, sliding, growth power-ups); the feet stay planted. Growing is refused, returning `false`, when the larger capsule would intersect geometry (standing up under a ledge), so a crouch can poll `setHeight(standing)` each step until the space is clear. Invalid sizes throw `std::invalid_argument`.
 
 **Interaction with bodies:**
 - The character pushes dynamic bodies, with a force capped at `pushStrength` (100 N by default). A 1 m³ crate at the default density weighs 1000 kg and will not budge; give pushable props a `mass`.

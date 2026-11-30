@@ -1,5 +1,7 @@
 #include "CharacterControllerComponent.h"
 
+#include <algorithm>
+#include <cmath>
 #include <stdexcept>
 #include <string>
 #include <unordered_set>
@@ -79,7 +81,7 @@ void CharacterControllerComponent::_init() {
 	m_native->update.mWalkStairsStepUp = JPH::Vec3(0, m_settings.stepHeight, 0);
 	m_native->update.mStickToFloorStepDown = JPH::Vec3(0, -m_settings.stickToFloorDistance, 0);
 
-	m_native->character = new JPH::CharacterVirtual(
+	m_native->character = new BirdCharacterVirtual(
 		settings, bird::toJolt(object->getWorldPosition()), JPH::Quat::sIdentity(),
 		reinterpret_cast<JPH::uint64>(this), &impl.system);
 	m_native->character->SetCharacterVsCharacterCollision(&impl.characterVsCharacter);
@@ -156,8 +158,17 @@ void CharacterControllerComponent::_step(float fixedDelta) {
 		velocity += move - up * move.Dot(up);
 	}
 	m_jumpRequested = false;
+
+	// Knockback: the vertical part launches once; the horizontal part
+	// persists across steps on top of the steering velocity.
+	const JPH::Vec3 impulse = bird::toJolt(m_pendingImpulse);
+	m_pendingImpulse = Vector3(0.0f);
+	velocity += up * impulse.Dot(up);
+	JPH::Vec3 knockback = bird::toJolt(m_knockback) + (impulse - up * impulse.Dot(up));
+	velocity += knockback;
 	character.SetLinearVelocity(velocity);
 
+	const JPH::RVec3 positionBefore = character.GetPosition();
 	m_native->touches.clear();
 	character.ExtendedUpdate(fixedDelta, gravity, m_native->update,
 							 impl.system.GetDefaultBroadPhaseLayerFilter(m_native->layer),
@@ -165,6 +176,25 @@ void CharacterControllerComponent::_step(float fixedDelta) {
 							 impl.innerBodyFilter, JPH::ShapeFilter(),
 							 *impl.server->tempAllocator);
 	diffTouches();
+
+	// Walls absorb knockback: keep at most the speed actually travelled
+	// along it (measured by displacement, which excludes the solver's
+	// residual velocity), then fade it by ground friction or air drag.
+	const float knockbackSpeed = knockback.Length();
+	if (knockbackSpeed > 1e-4f) {
+		const JPH::Vec3 direction = knockback / knockbackSpeed;
+		const JPH::Vec3 travelled = JPH::Vec3(character.GetPosition() - positionBefore);
+		const float achieved = std::max(0.0f, travelled.Dot(direction) / fixedDelta);
+		const bool grounded =
+			character.GetGroundState() == JPH::CharacterBase::EGroundState::OnGround;
+		const float damping = grounded ? m_settings.knockbackGroundDamping
+									   : m_settings.knockbackAirDamping;
+		const float kept = std::min(knockbackSpeed, achieved) *
+						   std::exp(-damping * fixedDelta);
+		m_knockback = kept < 0.01f ? Vector3(0.0f) : toBird(direction * kept);
+	} else {
+		m_knockback = Vector3(0.0f);
+	}
 
 	object->setWorldPosition(toBird(JPH::Vec3(character.GetPosition())));
 	m_syncedRevision = object->getTransformRevision();
@@ -191,6 +221,59 @@ Vector3 CharacterControllerComponent::getVelocity() const {
 void CharacterControllerComponent::setVelocity(const Vector3& velocity) {
 	m_velocityOverride = velocity;
 	m_hasVelocityOverride = true;
+	clearKnockback();
+}
+
+void CharacterControllerComponent::addImpulse(const Vector3& impulse) {
+	if (!std::isfinite(impulse.x) || !std::isfinite(impulse.y) ||
+		!std::isfinite(impulse.z)) {
+		throw std::invalid_argument(
+			"CharacterControllerComponent::addImpulse: impulse must be finite");
+	}
+	m_pendingImpulse += impulse / m_settings.mass;
+}
+
+void CharacterControllerComponent::clearKnockback() {
+	m_knockback = Vector3(0.0f);
+	m_pendingImpulse = Vector3(0.0f);
+}
+
+bool CharacterControllerComponent::setCapsule(float height, float radius) {
+	CharacterSettings next = m_settings;
+	next.height = height;
+	next.radius = radius;
+	next.shape = CollisionShape();
+	validate(next);
+	if (m_world == nullptr) {  // not simulated yet: applies at _init
+		m_settings = next;
+		return true;
+	}
+	PhysicsWorldImpl& impl = m_world->_impl();
+	BirdCharacterVirtual& character = *m_native->character;
+	JPH::RefConst<JPH::Shape> shape = characterShape(next);
+	// Tolerate only Jolt's own collision slop: anything deeper means the
+	// new capsule does not fit here.
+	const float maxPenetration = character.GetCharacterPadding() + 1.0e-3f;
+	if (!character.SetShape(shape, maxPenetration,
+							impl.system.GetDefaultBroadPhaseLayerFilter(m_native->layer),
+							impl.system.GetDefaultLayerFilter(m_native->layer),
+							impl.innerBodyFilter, JPH::ShapeFilter(),
+							*impl.server->tempAllocator)) {
+		return false;
+	}
+	character.SetInnerBodyShape(shape);
+	// Contacts below the lower hemisphere's centre support the character.
+	character.setSupportingVolume(JPH::Plane(JPH::Vec3::sAxisY(), -radius));
+	m_settings = next;
+	return true;
+}
+
+bool CharacterControllerComponent::setHeight(float height) {
+	return setCapsule(height, m_settings.radius);
+}
+
+bool CharacterControllerComponent::setRadius(float radius) {
+	return setCapsule(m_settings.height, radius);
 }
 
 GroundState CharacterControllerComponent::getGroundState() const {

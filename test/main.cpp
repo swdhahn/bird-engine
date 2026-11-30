@@ -12,6 +12,7 @@
 #include <navigation/NavAgent.h>
 #include <navigation/NavMesh.h>
 #include <navigation/NavWorld.h>
+#include <platform/Clock.h>
 #include <renders/GraphicsPipeline.h>
 #include <renders/generic/EnvironmentMap.h>
 #include <scene/components/ParticleEmitter.h>
@@ -1390,7 +1391,18 @@ void build(bird::Scene* scene) {
 		{-12.0f, -2.0f, -30.0f}, {12.0f, -2.0f, -30.0f},
 		{12.0f, -2.0f, -6.0f},	 {-12.0f, -2.0f, -6.0f}};
 	const std::vector<uint32_t> triangles = {0, 2, 1, 0, 3, 2};
-	scene->getNavWorld()->setNavMesh(NavMesh::build(floor, triangles));
+	if (std::getenv("BIRD_NAV_SCENE") != nullptr) {
+		// Stress path for issue #32: bake the whole village (map, slab,
+		// props) as a tiled navmesh instead of the slab alone.
+		const double start = platform::now();
+		auto nav = NavMesh::buildFromScene(scene);
+		BIRD_LOG_INFO("Navigation", "Scene bake: " + std::to_string(nav->getTileCount()) +
+										" tiles in " +
+										std::to_string(platform::now() - start) + " s");
+		scene->getNavWorld()->setNavMesh(nav);
+	} else {
+		scene->getNavWorld()->setNavMesh(NavMesh::build(floor, triangles));
+	}
 
 	animation::KnightRig rig = animation::loadKnight();
 	float forwardSign = 1.0f;
@@ -1625,6 +1637,207 @@ void build(bird::Scene* scene, bird::Camera* camera, bird::ParticleEmitter* spar
 
 }  // namespace showcase
 
+// ------------------------------------------------ engine fixes (M1 + M2)
+
+namespace fixes {
+
+constexpr float kStandHeight = 1.8f;
+constexpr float kCrouchHeight = 0.9f;
+constexpr float kKnockbackPeriod = 3.0f;
+constexpr float kCrouchPeriod = 2.0f;
+constexpr float kBlinkPeriod = 1.5f;
+
+/**
+ * Exercises the milestone 1 and 2 features in the running scene:
+ * knockback impulses, capsule resizing, visibility, world-to-screen
+ * nameplates, FOV and shadow-distance control, frame statistics and UTF-8
+ * text. Keys: K knock back, H crouch, [ ] FOV, - = shadow distance.
+ */
+class FixesScript : public bird::ProcessScript<bird::WorldObject> {
+   public:
+	FixesScript(bird::Camera* camera, bird::CharacterControllerComponent* dummy,
+				bird::WorldObject* dummyBody, bird::WorldObject* blinker,
+				bird::UILabel* nameplate, std::array<bird::UILabel*, 3> hud)
+		: m_camera(camera),
+		  m_dummy(dummy),
+		  m_dummyBody(dummyBody),
+		  m_blinker(blinker),
+		  m_nameplate(nameplate),
+		  m_hud(hud) {}
+
+	void init() override {}
+	void deinit() override {}
+
+	void process(float delta) override {
+		m_time += delta;
+		// Visibility: the cube blinks without leaving the scene.
+		m_blinker->setVisible(std::fmod(m_time, 2.0f * kBlinkPeriod) < kBlinkPeriod);
+
+		// Knockback on a timer (or K): a 4 m/s shove that fades out.
+		m_knockTimer += delta;
+		if (pressed("fixes_knock", m_knockHeld) || m_knockTimer >= kKnockbackPeriod) {
+			m_knockTimer = 0.0f;
+			m_direction = -m_direction;
+			m_dummy->addImpulse(bird::Vector3(280.0f * m_direction, 120.0f, 0.0f));
+		}
+		// Capsule resize on a timer (or H): crouch, then stand when there is room.
+		m_crouchTimer += delta;
+		if (pressed("fixes_crouch", m_crouchHeld) || m_crouchTimer >= kCrouchPeriod) {
+			m_crouchTimer = 0.0f;
+			const float target =
+				m_dummy->getHeight() > kCrouchHeight ? kCrouchHeight : kStandHeight;
+			m_dummy->setHeight(target);	 // false: no room to stand yet
+		}
+		const float height = m_dummy->getHeight();
+		m_dummyBody->setScale(bird::Vector3(0.3f, 0.5f * height, 0.3f));
+		m_dummyBody->setWorldPosition(object()->getWorldPosition() +
+									  bird::Vector3(0.0f, 0.5f * height, 0.0f));
+
+		// FOV and shadow distance.
+		if (pressed("fixes_fov_down", m_fovDownHeld)) adjustFov(-5.0f);
+		if (pressed("fixes_fov_up", m_fovUpHeld)) adjustFov(5.0f);
+		bird::WorldEnvironment& env = m_camera->getWorldEnvironment();
+		if (pressed("fixes_shadow_down", m_shadowDownHeld)) {
+			env.shadowDistance = std::max(20.0f, env.shadowDistance - 20.0f);
+		}
+		if (pressed("fixes_shadow_up", m_shadowUpHeld)) {
+			env.shadowDistance = std::min(400.0f, env.shadowDistance + 20.0f);
+		}
+
+		placeNameplate();
+		refreshHud();
+	}
+
+   private:
+	bool pressed(const char* action, bool& held) {
+		const bool down = input()->getActionValue(action) > 0.5f;
+		const bool edge = down && !held;
+		held = down;
+		return edge;
+	}
+
+	void adjustFov(float degrees) {
+		const float fov =
+			std::clamp(m_camera->getFieldOfViewDegrees() + degrees, 30.0f, 120.0f);
+		m_camera->setFieldOfViewDegrees(fov);
+	}
+
+	/** Pins the label over the dummy's head through the visual offset. */
+	void placeNameplate() {
+		const bird::Vector3 head =
+			object()->getWorldPosition() + bird::Vector3(0.0f, m_dummy->getHeight() + 0.4f, 0.0f);
+		const bool visible = m_camera->isOnScreen(head);
+		m_nameplate->setVisible(visible);
+		if (!visible) return;
+		const bird::Vector3 viewport = m_camera->worldToViewport(head);
+		const bird::Vector2 ui = bird::APPLICATION->getUIManager()->getViewportSize();
+		const bird::Vector2 size = m_nameplate->getSize();
+		m_nameplate->setVisualOffset(
+			bird::Vector2(viewport.x * ui.x - 0.5f * size.x, viewport.y * ui.y - size.y));
+	}
+
+	void refreshHud() {
+		const bird::FrameStats stats = bird::APPLICATION->getFrameStats();
+		m_hud[0]->setText("Frame  " + std::to_string(stats.drawCalls) + " draws (shadow " +
+						  std::to_string(stats.shadowDrawCalls) + ", UI " +
+						  std::to_string(stats.interfaceDrawCalls) + ")   " +
+						  std::to_string(stats.triangles / 1000) + "k tris   hidden " +
+						  std::to_string(stats.hiddenMeshes) + "   lights " +
+						  std::to_string(stats.lights));
+		const bird::WorldEnvironment& env = m_camera->getWorldEnvironment();
+		m_hud[1]->setText("FOV " + std::to_string(int(m_camera->getFieldOfViewDegrees() + 0.5f)) +
+						  "\xC2\xB0 ([ ])   shadows " + std::to_string(int(env.shadowDistance)) +
+						  " m (- =)   K knockback   H crouch");
+	}
+
+	bird::Camera* m_camera;
+	bird::CharacterControllerComponent* m_dummy;
+	bird::WorldObject* m_dummyBody;
+	bird::WorldObject* m_blinker;
+	bird::UILabel* m_nameplate;
+	std::array<bird::UILabel*, 3> m_hud;
+	float m_time = 0.0f;
+	float m_knockTimer = 0.0f;
+	float m_crouchTimer = 0.0f;
+	float m_direction = 1.0f;
+	bool m_knockHeld = false;
+	bool m_crouchHeld = false;
+	bool m_fovDownHeld = false;
+	bool m_fovUpHeld = false;
+	bool m_shadowDownHeld = false;
+	bool m_shadowUpHeld = false;
+};
+
+void build(bird::Scene* scene, bird::Camera* camera, bird::UIManager* ui,
+		   const HudInsets& insets) {
+	using namespace bird;
+	INPUT->addAction(Action("fixes_knock").addKey(KEY_K));
+	INPUT->addAction(Action("fixes_crouch").addKey(KEY_H));
+	INPUT->addAction(Action("fixes_fov_down").addKey(KEY_LEFT_BRACKET));
+	INPUT->addAction(Action("fixes_fov_up").addKey(KEY_RIGHT_BRACKET));
+	INPUT->addAction(Action("fixes_shadow_down").addKey(KEY_MINUS));
+	INPUT->addAction(Action("fixes_shadow_up").addKey(KEY_EQUAL));
+
+	auto cube = RESOURCE_MANAGER->loadMesh("assets/models/cube.obj");  // -1..1, UVs per face
+
+	// A textured cube that blinks through setVisible.
+	auto blinker = _own_mk<WorldObject>();
+	blinker->setName("Visibility Blinker");
+	auto blinkerMesh = _own_mk<MeshComponent>(cube);
+	auto checker = Material::create();
+	checker->setBaseColor(Vector4(1.0f, 0.85f, 0.4f, 1.0f));
+	if (auto texture = RESOURCE_MANAGER->loadColorTexture("assets/models/Dungeons_Texture_01.png")) {
+		checker->setTexture(TextureSlot::BaseColor, texture);
+	}
+	blinkerMesh->setAllMaterials(checker);
+	blinker->addComponent(std::move(blinkerMesh));
+	blinker->setWorldPosition(Vector3(9.0f, -1.4f, -9.0f));
+	blinker->setScale(Vector3(0.6f));
+	WorldObject* blinkerRaw = blinker.get();
+	scene->addChild(std::move(blinker));
+
+	// A capsule dummy that gets knocked about and crouches; a separate box
+	// follows it (the controller's position is the feet).
+	auto dummy = _own_mk<WorldObject>();
+	dummy->setName("Knockback Dummy");
+	auto controller = _own_mk<CharacterControllerComponent>();
+	CharacterControllerComponent* controllerRaw = controller.get();
+	dummy->addComponent(std::move(controller));
+	dummy->setWorldPosition(Vector3(6.0f, -2.0f, -9.0f));
+	WorldObject* dummyRaw = dummy.get();
+	scene->addChild(std::move(dummy));
+	auto body = _own_mk<WorldObject>();
+	body->setName("Dummy Body");
+	body->addComponent(_own_mk<MeshComponent>(cube));
+	body->setScale(Vector3(0.3f, 0.5f * kStandHeight, 0.3f));
+	WorldObject* bodyRaw = body.get();
+	scene->addChild(std::move(body));
+
+	// Nameplate placed every frame from worldToViewport; UTF-8 text.
+	auto* nameplate = ui->getRoot()->add<UILabel>("Dummy \xE2\x80\x94 \xE2\x9C\x93 h\xC3\xA9llo");
+	nameplate->setLayoutMode(UILayoutMode::Absolute);
+	nameplate->setColor(Vector4(1.0f, 0.95f, 0.6f, 1.0f));
+
+	auto* column = ui->getRoot()->add<UIStack>(UIAxis::Vertical);
+	column->setAnchor(UIAlignment::TopRight);
+	column->setPivot(UIAlignment::TopRight);
+	// Below the physics showcase HUD, which owns the top-right corner.
+	column->setOffset(Vector2(-insets.right, 112.0f));
+	column->setGap(4.0f);
+	std::array<UILabel*, 3> hud{};
+	for (UILabel*& line : hud) {
+		line = column->add<UILabel>("");
+		line->setColor(Vector4(1.0f, 0.9f, 0.7f, 1.0f));
+	}
+	hud[2]->setText("UTF-8: The Pit \xE2\x80\x94 wizard  caf\xC3\xA9  \xE2\x80\x9Cquotes\xE2\x80\x9D  "
+					"\xE2\x82\xAC" "5  \xC2\xBD  \xE2\x9C\x93");
+
+	dummyRaw->addComponent(_own_mk<FixesScript>(camera, controllerRaw, bodyRaw, blinkerRaw,
+												nameplate, hud));
+}
+
+}  // namespace fixes
+
 class MainScript : public bird::Script<bird::Scene> {
    public:
 	void init() override {
@@ -1686,6 +1899,7 @@ class MainScript : public bird::Script<bird::Scene> {
 		bird::ParticleEmitter* sparks = effects::build(object());
 		patrol::build(object());
 		showcase::build(object(), camera, sparks, ui, insets);
+		fixes::build(object(), camera, ui, insets);
 		// BIRD_PHYSICS_DEBUG=1 starts with collider wireframes on (G toggles).
 		if (std::getenv("BIRD_PHYSICS_DEBUG") != nullptr) {
 			bird::APPLICATION->setPhysicsDebugDraw(true);

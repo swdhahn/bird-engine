@@ -1,6 +1,9 @@
 #include "NavMesh.h"
 
 #include <algorithm>
+#include <thread>
+#include <mutex>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <fstream>
@@ -11,6 +14,7 @@
 #include "../platform/Log.h"
 #include "../platform/VFS.h"
 #include "../renders/DebugDraw.h"
+#include "../renders/generic/Material.h"
 #include "../renders/generic/Mesh.h"
 #include "../scene/Scene.h"
 #include "../scene/WorldObject.h"
@@ -44,11 +48,20 @@ void validateBuildSettings(const NavMeshBuildSettings& s) {
 		throw std::invalid_argument(
 			"NavMesh::build: vertsPerPoly must be in [3, 6]");
 	}
+	if (s.tileSize < 16 || s.tileSize > 1024) {
+		throw std::invalid_argument(
+			"NavMesh::build: tileSize must be in [16, 1024] cells");
+	}
 }
+
+/** Per-triangle bake role, parallel to the triangle list. */
+enum TriangleRole : uint8_t { kRoleWalkable = 1, kRoleObstacle = 0 };
 
 void appendMeshTransformed(const std::shared_ptr<Mesh>& mesh, const Matrix4& transform,
 						   std::vector<Vector3>& outVerts,
-						   std::vector<uint32_t>& outIndices, const char* what) {
+						   std::vector<uint32_t>& outIndices, const char* what,
+						   std::vector<uint8_t>* outRoles = nullptr,
+						   uint8_t role = kRoleWalkable) {
 	if (!mesh) {
 		throw std::invalid_argument(std::string("NavMesh::") + what + ": null mesh");
 	}
@@ -84,6 +97,7 @@ void appendMeshTransformed(const std::shared_ptr<Mesh>& mesh, const Matrix4& tra
 		outIndices.push_back(baseVertex + idata[i]);
 		outIndices.push_back(baseVertex + idata[i + 1]);
 		outIndices.push_back(baseVertex + idata[i + 2]);
+		if (outRoles) outRoles->push_back(role);
 	}
 }
 
@@ -96,14 +110,46 @@ bool hasNavAgentComponent(WorldObject* obj) {
 	return false;
 }
 
+/**
+ * Resolves how one mesh of a component contributes to the bake.
+ * @return false when the mesh is excluded.
+ */
+bool resolveContribution(MeshComponent& component, int meshIndex,
+						 const std::shared_ptr<Mesh>& mesh, uint8_t& role) {
+	switch (component.getNavContribution()) {
+		case NavContribution::Ignore:
+			return false;
+		case NavContribution::Obstacle:
+			role = kRoleObstacle;
+			return true;
+		case NavContribution::Walkable:
+			role = kRoleWalkable;
+			return true;
+		case NavContribution::Auto:
+			break;
+	}
+	// Auto: skinned meshes move, and blended surfaces (water, glass,
+	// effects) are not ground. Both used to flood the bake (issue #32).
+	if (mesh->isSkinned()) return false;
+	const _ref<Material> material = component.getMaterial(meshIndex);
+	if (material && (material->getBlendMode() == BlendMode::Transparent ||
+					 material->getBlendMode() == BlendMode::Additive)) {
+		return false;
+	}
+	role = kRoleWalkable;
+	return true;
+}
+
 void collectSceneGeometry(Scene* scene, std::vector<Vector3>& outVerts,
-						  std::vector<uint32_t>& outIndices) {
+						  std::vector<uint32_t>& outIndices,
+						  std::vector<uint8_t>& outRoles) {
 	for (auto& child : scene->getChildren()) {
 		WorldObject* obj = child.get();
 		if (obj == nullptr) continue;
 
 		if (obj->getType() == SCENE) {
-			collectSceneGeometry(static_cast<Scene*>(obj), outVerts, outIndices);
+			collectSceneGeometry(static_cast<Scene*>(obj), outVerts, outIndices,
+								 outRoles);
 			continue;
 		}
 
@@ -118,12 +164,22 @@ void collectSceneGeometry(Scene* scene, std::vector<Vector3>& outVerts,
 				obj->updateTransformationMatrix();
 			}
 			const Matrix4& worldMat = obj->getTransformMatrix();
-			for (const auto& mesh : meshComp->getMeshes()) {
-				if (mesh && mesh->getVertexBuffer() && mesh->getVertexBuffer()->m_pData &&
-					mesh->getIndexBuffer() && mesh->getIndexBuffer()->m_pData) {
-					appendMeshTransformed(mesh, worldMat, outVerts, outIndices,
-										  "buildFromScene");
+			const auto& meshes = meshComp->getMeshes();
+			for (size_t m = 0; m < meshes.size(); ++m) {
+				const auto& mesh = meshes[m];
+				if (!mesh || !mesh->getVertexBuffer() ||
+					!mesh->getVertexBuffer()->m_pData ||
+					!mesh->getIndexBuffer() ||
+					!mesh->getIndexBuffer()->m_pData) {
+					continue;
 				}
+				uint8_t role = kRoleWalkable;
+				if (!resolveContribution(*meshComp, static_cast<int>(m), mesh,
+										 role)) {
+					continue;
+				}
+				appendMeshTransformed(mesh, worldMat, outVerts, outIndices,
+									  "buildFromScene", &outRoles, role);
 			}
 		}
 	}
@@ -205,159 +261,146 @@ NavMesh::NavMesh() : m_impl(std::make_unique<NavMeshImpl>()) {}
 
 NavMesh::~NavMesh() = default;
 
-_ref<NavMesh> NavMesh::build(const std::vector<Vector3>& vertices,
-							 const std::vector<uint32_t>& indices,
-							 const NavMeshBuildSettings& settings) {
-	validateBuildSettings(settings);
+namespace {
 
-	if (vertices.empty() || indices.empty()) {
-		throw std::invalid_argument("NavMesh::build: input geometry is empty");
+/** A finished tile, ready for dtNavMesh::addTile. Owns dtAlloc memory. */
+struct BakedTile {
+	unsigned char* data = nullptr;
+	int size = 0;
+};
+
+/** Shared, read-only input for every tile worker. */
+struct TiledBakeInput {
+	const std::vector<float>* verts = nullptr;
+	const std::vector<int>* tris = nullptr;
+	/** Recast area per triangle (RC_WALKABLE_AREA or RC_NULL_AREA). */
+	const std::vector<unsigned char>* areas = nullptr;
+	/** Triangle indices overlapping each tile (with border), row-major. */
+	const std::vector<std::vector<int>>* tileTriangles = nullptr;
+	rcConfig base{};
+	float boundsMin[3] = {0, 0, 0};
+	float boundsMax[3] = {0, 0, 0};
+	int tilesX = 0;
+	const NavMeshBuildSettings* settings = nullptr;
+};
+
+/**
+ * Runs the Recast pipeline for one tile. Returns an empty tile when the
+ * area holds nothing walkable. Thread-safe: touches only its own state.
+ * @throws std::runtime_error when a Recast stage fails.
+ */
+BakedTile bakeTile(const TiledBakeInput& in, int tx, int ty) {
+	const std::vector<int>& triList =
+		(*in.tileTriangles)[static_cast<size_t>(ty * in.tilesX + tx)];
+	if (triList.empty()) return {};
+
+	rcConfig cfg = in.base;
+	const float tileWorld = static_cast<float>(cfg.tileSize) * cfg.cs;
+	const float border = static_cast<float>(cfg.borderSize) * cfg.cs;
+	cfg.bmin[0] = in.boundsMin[0] + tx * tileWorld - border;
+	cfg.bmin[1] = in.boundsMin[1];
+	cfg.bmin[2] = in.boundsMin[2] + ty * tileWorld - border;
+	cfg.bmax[0] = in.boundsMin[0] + (tx + 1) * tileWorld + border;
+	cfg.bmax[1] = in.boundsMax[1];
+	cfg.bmax[2] = in.boundsMin[2] + (ty + 1) * tileWorld + border;
+
+	// Gather this tile's triangles and their areas.
+	std::vector<int> tris;
+	std::vector<unsigned char> areas;
+	tris.reserve(triList.size() * 3);
+	areas.reserve(triList.size());
+	for (int t : triList) {
+		const size_t base = static_cast<size_t>(t) * 3;
+		tris.push_back((*in.tris)[base]);
+		tris.push_back((*in.tris)[base + 1]);
+		tris.push_back((*in.tris)[base + 2]);
+		areas.push_back((*in.areas)[static_cast<size_t>(t)]);
 	}
-	if (indices.size() % 3 != 0) {
-		throw std::invalid_argument(
-			"NavMesh::build: index count must be a multiple of 3");
-	}
-
-	const int nverts = static_cast<int>(vertices.size());
-	const int ntris = static_cast<int>(indices.size() / 3);
-
-	std::vector<float> flatVerts(vertices.size() * 3);
-	for (size_t i = 0; i < vertices.size(); ++i) {
-		flatVerts[i * 3 + 0] = vertices[i].x;
-		flatVerts[i * 3 + 1] = vertices[i].y;
-		flatVerts[i * 3 + 2] = vertices[i].z;
-	}
-
-	std::vector<int> flatTris(indices.size());
-	for (size_t i = 0; i < indices.size(); ++i) {
-		if (indices[i] >= vertices.size()) {
-			throw std::invalid_argument("NavMesh::build: triangle index out of range");
-		}
-		flatTris[i] = static_cast<int>(indices[i]);
-	}
-
-	// Step 1: Configure Recast parameters.
-	rcConfig cfg{};
-	cfg.cs = settings.cellSize;
-	cfg.ch = settings.cellHeight;
-	cfg.walkableSlopeAngle = settings.agentMaxSlope;
-	cfg.walkableHeight = static_cast<int>(std::ceil(settings.agentHeight / cfg.ch));
-	cfg.walkableClimb = static_cast<int>(std::floor(settings.agentMaxClimb / cfg.ch));
-	cfg.walkableRadius = static_cast<int>(std::ceil(settings.agentRadius / cfg.cs));
-	cfg.maxEdgeLen = static_cast<int>(settings.edgeMaxLen / cfg.cs);
-	cfg.maxSimplificationError = settings.edgeMaxError;
-	cfg.minRegionArea =
-		static_cast<int>(rcSqr(settings.regionMinSize));
-	cfg.mergeRegionArea =
-		static_cast<int>(rcSqr(settings.regionMergeSize));
-	cfg.maxVertsPerPoly = settings.vertsPerPoly;
-	cfg.detailSampleDist =
-		settings.detailSampleDist < 0.9f ? 0.0f : cfg.cs * settings.detailSampleDist;
-	cfg.detailSampleMaxError = cfg.ch * settings.detailSampleMaxError;
-
-	rcCalcBounds(flatVerts.data(), nverts, cfg.bmin, cfg.bmax);
-	rcCalcGridSize(cfg.bmin, cfg.bmax, cfg.cs, &cfg.width, &cfg.height);
+	const int ntris = static_cast<int>(areas.size());
+	const int nverts = static_cast<int>(in.verts->size() / 3);
 
 	rcContext ctx(false);
-
-	// RAII wrappers for temporary Recast allocations.
-	struct RcHeightfieldGuard {
-		rcHeightfield* p = nullptr;
-		~RcHeightfieldGuard() { rcFreeHeightField(p); }
-	} solid{rcAllocHeightfield()};
-
+	struct HeightfieldGuard {
+		rcHeightfield* p = rcAllocHeightfield();
+		~HeightfieldGuard() { rcFreeHeightField(p); }
+	} solid;
 	if (!solid.p || !rcCreateHeightfield(&ctx, *solid.p, cfg.width, cfg.height,
 										 cfg.bmin, cfg.bmax, cfg.cs, cfg.ch)) {
-		throw std::runtime_error("NavMesh::build: failed to create Recast heightfield");
+		throw std::runtime_error("failed to create a tile heightfield");
+	}
+	if (!rcRasterizeTriangles(&ctx, in.verts->data(), nverts, tris.data(),
+							  areas.data(), ntris, *solid.p, cfg.walkableClimb)) {
+		throw std::runtime_error("failed to rasterize a tile");
 	}
 
-	// Step 2: Rasterize input polygon soup.
-	std::vector<unsigned char> triAreas(static_cast<size_t>(ntris), 0);
-	rcMarkWalkableTriangles(&ctx, cfg.walkableSlopeAngle, flatVerts.data(), nverts,
-							flatTris.data(), ntris, triAreas.data());
-	if (!rcRasterizeTriangles(&ctx, flatVerts.data(), nverts, flatTris.data(),
-							  triAreas.data(), ntris, *solid.p, cfg.walkableClimb)) {
-		throw std::runtime_error("NavMesh::build: failed to rasterize triangles");
-	}
-
-	// Step 3: Filter walkable surfaces.
-	if (settings.filterLowHangingWalkableObstacles) {
+	const NavMeshBuildSettings& s = *in.settings;
+	if (s.filterLowHangingWalkableObstacles) {
 		rcFilterLowHangingWalkableObstacles(&ctx, cfg.walkableClimb, *solid.p);
 	}
-	if (settings.filterLedgeSpans) {
+	if (s.filterLedgeSpans) {
 		rcFilterLedgeSpans(&ctx, cfg.walkableHeight, cfg.walkableClimb, *solid.p);
 	}
-	if (settings.filterWalkableLowHeightSpans) {
+	if (s.filterWalkableLowHeightSpans) {
 		rcFilterWalkableLowHeightSpans(&ctx, cfg.walkableHeight, *solid.p);
 	}
 
-	// Step 4: Compact heightfield and erode walkable area by agent radius.
-	struct RcCompactGuard {
-		rcCompactHeightfield* p = nullptr;
-		~RcCompactGuard() { rcFreeCompactHeightfield(p); }
-	} chf{rcAllocCompactHeightfield()};
-
+	struct CompactGuard {
+		rcCompactHeightfield* p = rcAllocCompactHeightfield();
+		~CompactGuard() { rcFreeCompactHeightfield(p); }
+	} chf;
 	if (!chf.p || !rcBuildCompactHeightfield(&ctx, cfg.walkableHeight,
 											 cfg.walkableClimb, *solid.p, *chf.p)) {
-		throw std::runtime_error(
-			"NavMesh::build: failed to build compact heightfield");
+		throw std::runtime_error("failed to build a compact heightfield");
 	}
-	if (!rcErodeWalkableArea(&ctx, cfg.walkableRadius, *chf.p)) {
-		throw std::runtime_error("NavMesh::build: failed to erode walkable area");
-	}
-
-	// Step 5: Build distance field and watershed regions.
-	if (!rcBuildDistanceField(&ctx, *chf.p)) {
-		throw std::runtime_error("NavMesh::build: failed to build distance field");
-	}
-	if (!rcBuildRegions(&ctx, *chf.p, 0, cfg.minRegionArea, cfg.mergeRegionArea)) {
-		throw std::runtime_error("NavMesh::build: failed to build watershed regions");
+	if (chf.p->spanCount == 0) return {};
+	if (!rcErodeWalkableArea(&ctx, cfg.walkableRadius, *chf.p) ||
+		!rcBuildDistanceField(&ctx, *chf.p) ||
+		!rcBuildRegions(&ctx, *chf.p, cfg.borderSize, cfg.minRegionArea,
+						cfg.mergeRegionArea)) {
+		throw std::runtime_error("failed to build tile regions");
 	}
 
-	// Step 6: Trace and simplify contours.
-	struct RcContourGuard {
-		rcContourSet* p = nullptr;
-		~RcContourGuard() { rcFreeContourSet(p); }
-	} cset{rcAllocContourSet()};
-
+	struct ContourGuard {
+		rcContourSet* p = rcAllocContourSet();
+		~ContourGuard() { rcFreeContourSet(p); }
+	} cset;
 	if (!cset.p || !rcBuildContours(&ctx, *chf.p, cfg.maxSimplificationError,
 									cfg.maxEdgeLen, *cset.p)) {
-		throw std::runtime_error("NavMesh::build: failed to build contours");
+		throw std::runtime_error("failed to build tile contours");
 	}
+	if (cset.p->nconts == 0) return {};
 
-	// Step 7: Build polygon mesh and detail mesh.
-	struct RcPolyMeshGuard {
-		rcPolyMesh* p = nullptr;
-		~RcPolyMeshGuard() { rcFreePolyMesh(p); }
-	} pmesh{rcAllocPolyMesh()};
-
+	struct PolyMeshGuard {
+		rcPolyMesh* p = rcAllocPolyMesh();
+		~PolyMeshGuard() { rcFreePolyMesh(p); }
+	} pmesh;
 	if (!pmesh.p || !rcBuildPolyMesh(&ctx, *cset.p, cfg.maxVertsPerPoly, *pmesh.p)) {
-		throw std::runtime_error("NavMesh::build: failed to build polygon mesh");
-	}
-	if (pmesh.p->npolys == 0) {
 		throw std::runtime_error(
-			"NavMesh::build: no walkable polygons generated (check geometry size and build settings)");
+			"failed to build a tile polygon mesh (reduce tileSize)");
 	}
-
-	// Mark every walkable polygon with the walk flag so Detour filters include it.
+	if (pmesh.p->npolys == 0) return {};
 	for (int i = 0; i < pmesh.p->npolys; ++i) {
 		if (pmesh.p->areas[i] == RC_WALKABLE_AREA) {
 			pmesh.p->flags[i] = kNavPolyFlagWalk;
 		}
 	}
 
-	struct RcDetailGuard {
-		rcPolyMeshDetail* p = nullptr;
-		~RcDetailGuard() { rcFreePolyMeshDetail(p); }
-	} dmesh{rcAllocPolyMeshDetail()};
-
-	if (!dmesh.p ||
-		!rcBuildPolyMeshDetail(&ctx, *pmesh.p, *chf.p, cfg.detailSampleDist,
-							   cfg.detailSampleMaxError, *dmesh.p)) {
-		throw std::runtime_error("NavMesh::build: failed to build detail mesh");
+	struct DetailGuard {
+		rcPolyMeshDetail* p = rcAllocPolyMeshDetail();
+		~DetailGuard() { rcFreePolyMeshDetail(p); }
+	} dmesh;
+	if (!dmesh.p || !rcBuildPolyMeshDetail(&ctx, *pmesh.p, *chf.p,
+										   cfg.detailSampleDist,
+										   cfg.detailSampleMaxError, *dmesh.p)) {
+		throw std::runtime_error("failed to build a tile detail mesh");
 	}
 
-	// Step 8: Package into Detour NavMesh data.
+	// Detour addresses tile vertices with 16-bit indices.
+	if (pmesh.p->nverts >= 0xffff) {
+		throw std::runtime_error(
+			"a tile has more than 65,534 vertices (reduce tileSize)");
+	}
+
 	dtNavMeshCreateParams params{};
 	params.verts = pmesh.p->verts;
 	params.vertCount = pmesh.p->nverts;
@@ -371,47 +414,254 @@ _ref<NavMesh> NavMesh::build(const std::vector<Vector3>& vertices,
 	params.detailVertsCount = dmesh.p->nverts;
 	params.detailTris = dmesh.p->tris;
 	params.detailTriCount = dmesh.p->ntris;
-	params.walkableHeight = settings.agentHeight;
-	params.walkableRadius = settings.agentRadius;
-	params.walkableClimb = settings.agentMaxClimb;
+	params.walkableHeight = s.agentHeight;
+	params.walkableRadius = s.agentRadius;
+	params.walkableClimb = s.agentMaxClimb;
+	params.tileX = tx;
+	params.tileY = ty;
+	params.tileLayer = 0;
 	rcVcopy(params.bmin, pmesh.p->bmin);
 	rcVcopy(params.bmax, pmesh.p->bmax);
 	params.cs = cfg.cs;
 	params.ch = cfg.ch;
 	params.buildBvTree = true;
 
-	unsigned char* navData = nullptr;
-	int navDataSize = 0;
-	if (!dtCreateNavMeshData(&params, &navData, &navDataSize)) {
-		throw std::runtime_error(
-			"NavMesh::build: failed to create Detour navmesh data");
+	BakedTile tile;
+	if (!dtCreateNavMeshData(&params, &tile.data, &tile.size)) {
+		throw std::runtime_error("failed to create Detour data for a tile");
+	}
+	return tile;
+}
+
+int ceilLog2(unsigned int v) {
+	int bits = 0;
+	while ((1u << bits) < v) ++bits;
+	return bits;
+}
+
+}  // namespace
+
+_ref<NavMesh> NavMesh::buildTiled(const std::vector<Vector3>& vertices,
+						 const std::vector<uint32_t>& indices,
+						 const std::vector<uint8_t>& roles,
+						 const NavMeshBuildSettings& settings) {
+	const size_t triCount = indices.size() / 3;
+	std::vector<float> flatVerts(vertices.size() * 3);
+	for (size_t i = 0; i < vertices.size(); ++i) {
+		flatVerts[i * 3 + 0] = vertices[i].x;
+		flatVerts[i * 3 + 1] = vertices[i].y;
+		flatVerts[i * 3 + 2] = vertices[i].z;
+	}
+	std::vector<int> flatTris(indices.size());
+	for (size_t i = 0; i < indices.size(); ++i) {
+		if (indices[i] >= vertices.size()) {
+			throw std::invalid_argument("NavMesh::build: triangle index out of range");
+		}
+		flatTris[i] = static_cast<int>(indices[i]);
+	}
+
+	TiledBakeInput in;
+	rcConfig& cfg = in.base;
+	cfg.cs = settings.cellSize;
+	cfg.ch = settings.cellHeight;
+	cfg.walkableSlopeAngle = settings.agentMaxSlope;
+	cfg.walkableHeight = static_cast<int>(std::ceil(settings.agentHeight / cfg.ch));
+	cfg.walkableClimb = static_cast<int>(std::floor(settings.agentMaxClimb / cfg.ch));
+	cfg.walkableRadius = static_cast<int>(std::ceil(settings.agentRadius / cfg.cs));
+	cfg.maxEdgeLen = static_cast<int>(settings.edgeMaxLen / cfg.cs);
+	cfg.maxSimplificationError = settings.edgeMaxError;
+	cfg.minRegionArea = static_cast<int>(rcSqr(settings.regionMinSize));
+	cfg.mergeRegionArea = static_cast<int>(rcSqr(settings.regionMergeSize));
+	cfg.maxVertsPerPoly = settings.vertsPerPoly;
+	cfg.detailSampleDist =
+		settings.detailSampleDist < 0.9f ? 0.0f : cfg.cs * settings.detailSampleDist;
+	cfg.detailSampleMaxError = cfg.ch * settings.detailSampleMaxError;
+	cfg.tileSize = settings.tileSize;
+	cfg.borderSize = cfg.walkableRadius + 3;  // Recast's recommended margin
+	cfg.width = cfg.tileSize + cfg.borderSize * 2;
+	cfg.height = cfg.tileSize + cfg.borderSize * 2;
+
+	rcCalcBounds(flatVerts.data(), static_cast<int>(vertices.size()),
+				 in.boundsMin, in.boundsMax);
+	int gridW = 0;
+	int gridH = 0;
+	rcCalcGridSize(in.boundsMin, in.boundsMax, cfg.cs, &gridW, &gridH);
+	const int tilesX = (gridW + cfg.tileSize - 1) / cfg.tileSize;
+	const int tilesY = (gridH + cfg.tileSize - 1) / cfg.tileSize;
+	const int tileCount = std::max(1, tilesX) * std::max(1, tilesY);
+	// 32-bit poly refs: tile bits + poly bits share 22 bits.
+	const int tileBits = ceilLog2(static_cast<unsigned int>(tileCount));
+	if (tileBits > 14) {
+		throw std::invalid_argument(
+			"NavMesh::build: the area needs " + std::to_string(tileCount) +
+			" tiles (limit 16384); increase tileSize or cellSize");
+	}
+	const int polyBits = 22 - tileBits;
+	in.tilesX = std::max(1, tilesX);
+
+	// Walkability by slope, then obstacles forced to never be walkable.
+	std::vector<unsigned char> areas(triCount, 0);
+	rcContext ctx(false);
+	rcMarkWalkableTriangles(&ctx, cfg.walkableSlopeAngle, flatVerts.data(),
+							static_cast<int>(vertices.size()), flatTris.data(),
+							static_cast<int>(triCount), areas.data());
+	for (size_t t = 0; t < triCount; ++t) {
+		if (roles[t] == kRoleObstacle) areas[t] = RC_NULL_AREA;
+	}
+
+	// Bucket triangles into every tile their XZ bounds touch (incl. border).
+	std::vector<std::vector<int>> tileTriangles(static_cast<size_t>(tileCount));
+	const float tileWorld = static_cast<float>(cfg.tileSize) * cfg.cs;
+	const float border = static_cast<float>(cfg.borderSize) * cfg.cs;
+	for (size_t t = 0; t < triCount; ++t) {
+		float minX = flatVerts[static_cast<size_t>(flatTris[t * 3]) * 3];
+		float maxX = minX;
+		float minZ = flatVerts[static_cast<size_t>(flatTris[t * 3]) * 3 + 2];
+		float maxZ = minZ;
+		for (int k = 1; k < 3; ++k) {
+			const size_t v = static_cast<size_t>(flatTris[t * 3 + k]) * 3;
+			minX = std::min(minX, flatVerts[v]);
+			maxX = std::max(maxX, flatVerts[v]);
+			minZ = std::min(minZ, flatVerts[v + 2]);
+			maxZ = std::max(maxZ, flatVerts[v + 2]);
+		}
+		auto tileIndex = [&](float world, float origin, int count) {
+			const int i = static_cast<int>(std::floor((world - origin) / tileWorld));
+			return std::clamp(i, 0, std::max(1, count) - 1);
+		};
+		const int x0 = tileIndex(minX - border, in.boundsMin[0], tilesX);
+		const int x1 = tileIndex(maxX + border, in.boundsMin[0], tilesX);
+		const int z0 = tileIndex(minZ - border, in.boundsMin[2], tilesY);
+		const int z1 = tileIndex(maxZ + border, in.boundsMin[2], tilesY);
+		for (int z = z0; z <= z1; ++z) {
+			for (int x = x0; x <= x1; ++x) {
+				tileTriangles[static_cast<size_t>(z * in.tilesX + x)].push_back(
+					static_cast<int>(t));
+			}
+		}
+	}
+
+	in.verts = &flatVerts;
+	in.tris = &flatTris;
+	in.areas = &areas;
+	in.tileTriangles = &tileTriangles;
+	in.settings = &settings;
+
+	// Bake tiles on worker threads pulling from a shared counter.
+	std::vector<BakedTile> tiles(static_cast<size_t>(tileCount));
+	std::atomic<int> next{0};
+	std::mutex errorMutex;
+	std::string firstError;
+	auto worker = [&]() {
+		for (;;) {
+			const int index = next.fetch_add(1);
+			if (index >= tileCount) return;
+			{
+				std::lock_guard<std::mutex> lock(errorMutex);
+				if (!firstError.empty()) return;
+			}
+			try {
+				tiles[static_cast<size_t>(index)] =
+					bakeTile(in, index % in.tilesX, index / in.tilesX);
+			} catch (const std::exception& e) {
+				std::lock_guard<std::mutex> lock(errorMutex);
+				if (firstError.empty()) {
+					firstError = "tile (" + std::to_string(index % in.tilesX) +
+								 ", " + std::to_string(index / in.tilesX) +
+								 "): " + e.what();
+				}
+			}
+		}
+	};
+	const unsigned hardware = std::max(1u, std::thread::hardware_concurrency());
+	const int workerCount =
+		std::min(tileCount, static_cast<int>(std::min(hardware, 16u)));
+	std::vector<std::thread> threads;
+	for (int i = 1; i < workerCount; ++i) threads.emplace_back(worker);
+	worker();  // the calling thread works too
+	for (std::thread& t : threads) t.join();
+
+	auto freeTiles = [&tiles]() {
+		for (BakedTile& tile : tiles) {
+			dtFree(tile.data);
+			tile.data = nullptr;
+		}
+	};
+	if (!firstError.empty()) {
+		freeTiles();
+		throw std::runtime_error("NavMesh::build: " + firstError);
 	}
 
 	auto result = _ref_mk<NavMesh>();
-	result->m_impl->navMesh = dtAllocNavMesh();
-	if (!result->m_impl->navMesh) {
-		dtFree(navData);
+	NavMeshImpl& impl = *result->m_impl;
+	impl.navMesh = dtAllocNavMesh();
+	if (!impl.navMesh) {
+		freeTiles();
 		throw std::runtime_error("NavMesh::build: failed to allocate dtNavMesh");
 	}
-
-	dtStatus status =
-		result->m_impl->navMesh->init(navData, navDataSize, DT_TILE_FREE_DATA);
-	if (dtStatusFailed(status)) {
-		dtFree(navData);
+	dtNavMeshParams params{};
+	rcVcopy(params.orig, in.boundsMin);
+	params.tileWidth = tileWorld;
+	params.tileHeight = tileWorld;
+	params.maxTiles = 1 << tileBits;
+	params.maxPolys = 1 << polyBits;
+	if (dtStatusFailed(impl.navMesh->init(&params))) {
+		freeTiles();
 		throw std::runtime_error("NavMesh::build: failed to initialize dtNavMesh");
 	}
+	int added = 0;
+	for (BakedTile& tile : tiles) {
+		if (!tile.data) continue;
+		if (dtStatusFailed(impl.navMesh->addTile(tile.data, tile.size,
+												 DT_TILE_FREE_DATA, 0, nullptr))) {
+			freeTiles();
+			throw std::runtime_error("NavMesh::build: failed to add a tile");
+		}
+		tile.data = nullptr;  // owned by the navmesh now
+		++added;
+	}
+	if (added == 0) {
+		throw std::runtime_error(
+			"NavMesh::build: no walkable polygons generated (check geometry size "
+			"and build settings)");
+	}
 
-	result->m_impl->navQuery = dtAllocNavMeshQuery();
-	if (!result->m_impl->navQuery ||
-		dtStatusFailed(
-			result->m_impl->navQuery->init(result->m_impl->navMesh, kNavMaxQueryNodes))) {
+	impl.navQuery = dtAllocNavMeshQuery();
+	if (!impl.navQuery ||
+		dtStatusFailed(impl.navQuery->init(impl.navMesh, kNavMaxQueryNodes))) {
 		throw std::runtime_error(
 			"NavMesh::build: failed to initialize dtNavMeshQuery");
 	}
-
-	result->m_impl->buildSettings = settings;
-	result->m_impl->version = DebugDrawList::newVersion();
+	impl.buildSettings = settings;
+	impl.version = DebugDrawList::newVersion();
 	return result;
+}
+
+namespace {
+
+/** Shared input validation for every public build entry point. */
+void validateGeometry(const std::vector<Vector3>& vertices,
+					  const std::vector<uint32_t>& indices, const char* what) {
+	if (vertices.empty() || indices.empty()) {
+		throw std::invalid_argument(std::string("NavMesh::") + what +
+									": input geometry is empty");
+	}
+	if (indices.size() % 3 != 0) {
+		throw std::invalid_argument(std::string("NavMesh::") + what +
+									": index count must be a multiple of 3");
+	}
+}
+
+}  // namespace
+
+_ref<NavMesh> NavMesh::build(const std::vector<Vector3>& vertices,
+							 const std::vector<uint32_t>& indices,
+							 const NavMeshBuildSettings& settings) {
+	validateBuildSettings(settings);
+	validateGeometry(vertices, indices, "build");
+	return buildTiled(vertices, indices,
+					  std::vector<uint8_t>(indices.size() / 3, kRoleWalkable),
+					  settings);
 }
 
 _ref<NavMesh> NavMesh::buildFromMeshes(const std::vector<_ref<Mesh>>& meshes,
@@ -433,14 +683,16 @@ _ref<NavMesh> NavMesh::buildFromScene(Scene* scene,
 	if (scene == nullptr) {
 		throw std::invalid_argument("NavMesh::buildFromScene: scene is null");
 	}
+	validateBuildSettings(settings);
 	std::vector<Vector3> verts;
 	std::vector<uint32_t> indices;
-	collectSceneGeometry(scene, verts, indices);
+	std::vector<uint8_t> roles;
+	collectSceneGeometry(scene, verts, indices, roles);
 	if (verts.empty() || indices.empty()) {
 		throw std::invalid_argument(
 			"NavMesh::buildFromScene: scene contains no bakeable MeshComponent geometry");
 	}
-	return build(verts, indices, settings);
+	return buildTiled(verts, indices, roles, settings);
 }
 
 std::vector<uint8_t> NavMesh::serialize() const {
@@ -471,6 +723,7 @@ std::vector<uint8_t> NavMesh::serialize() const {
 	writer.write(static_cast<uint8_t>(s.filterLowHangingWalkableObstacles ? 1 : 0));
 	writer.write(static_cast<uint8_t>(s.filterLedgeSpans ? 1 : 0));
 	writer.write(static_cast<uint8_t>(s.filterWalkableLowHeightSpans ? 1 : 0));
+	writer.write(static_cast<int32_t>(s.tileSize));
 
 	// Detour navmesh params
 	const dtNavMeshParams* params = mesh->getParams();
@@ -509,7 +762,9 @@ _ref<NavMesh> NavMesh::deserialize(const uint8_t* data, size_t size) {
 	uint32_t magic = 0;
 	uint32_t version = 0;
 	if (!reader.read(magic) || !reader.read(version)) return nullptr;
-	if (magic != kNavBinaryMagic || version != kNavBinaryVersion) return nullptr;
+	if (magic != kNavBinaryMagic || version < 1 || version > kNavBinaryVersion) {
+		return nullptr;
+	}
 
 	NavMeshBuildSettings s{};
 	int32_t vertsPerPoly = 6;
@@ -530,6 +785,11 @@ _ref<NavMesh> NavMesh::deserialize(const uint8_t* data, size_t size) {
 	s.filterLowHangingWalkableObstacles = fLowHanging != 0;
 	s.filterLedgeSpans = fLedge != 0;
 	s.filterWalkableLowHeightSpans = fLowHeight != 0;
+	if (version >= 2) {
+		int32_t tileSize = 0;
+		if (!reader.read(tileSize)) return nullptr;
+		s.tileSize = static_cast<int>(tileSize);
+	}
 
 	dtNavMeshParams params{};
 	int32_t numTiles = 0;

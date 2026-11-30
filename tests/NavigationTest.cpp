@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <stdexcept>
@@ -11,6 +13,10 @@
 #include "navigation/NavTypes.h"
 #include "navigation/NavWorld.h"
 #include "renders/DebugDraw.h"
+#include "renders/generic/Buffer.h"
+#include "renders/generic/Material.h"
+#include "renders/generic/Mesh.h"
+#include "scene/components/MeshComponent.h"
 #include "scene/Scene.h"
 #include "scene/WorldObject.h"
 
@@ -409,4 +415,180 @@ TEST_F(NavigationTest, DebugDrawCachesNavMeshAndDrawsAgentPaths) {
 	dbgSettings.navMeshColor = Vector4(1.0f, 0.0f, 0.0f, 1.0f);
 	root->getNavWorld()->debugDraw(debugDraw, dbgSettings);
 	EXPECT_NE(debugDraw.cachedLayers().begin()->second.version, cachedVersion);
+}
+
+// ------------------------------------------- large scenes (issue #32)
+
+namespace {
+
+/**
+ * A size x size metre terrain grid with gentle rolling height, cellSize
+ * metres per quad; returns the height function so tests can probe it.
+ */
+void appendTerrain(std::vector<Vector3>& verts, std::vector<uint32_t>& indices,
+				   float size, float quad) {
+	const int n = static_cast<int>(size / quad);
+	const uint32_t base = static_cast<uint32_t>(verts.size());
+	const float half = size * 0.5f;
+	for (int z = 0; z <= n; ++z) {
+		for (int x = 0; x <= n; ++x) {
+			const float wx = -half + x * quad;
+			const float wz = -half + z * quad;
+			// Rolling bowls up to 1.5 m, slopes well under 45 degrees.
+			const float h = 1.5f * std::sin(wx * 0.05f) * std::cos(wz * 0.04f);
+			verts.push_back({wx, h, wz});
+		}
+	}
+	for (int z = 0; z < n; ++z) {
+		for (int x = 0; x < n; ++x) {
+			const uint32_t i = base + static_cast<uint32_t>(z * (n + 1) + x);
+			const uint32_t row = static_cast<uint32_t>(n + 1);
+			indices.insert(indices.end(), {i, i + row, i + 1, i + 1, i + row, i + row + 1});
+		}
+	}
+}
+
+/** Uploads a triangle soup as a CPU-only mesh (no graphics context). */
+_ref<Mesh> hostMesh(const std::vector<Vector3>& verts,
+					const std::vector<uint32_t>& indices) {
+	auto positions = std::make_unique<float[]>(verts.size() * 3);
+	for (size_t i = 0; i < verts.size(); ++i) {
+		positions[i * 3] = verts[i].x;
+		positions[i * 3 + 1] = verts[i].y;
+		positions[i * 3 + 2] = verts[i].z;
+	}
+	auto idx = std::make_unique<uint32_t[]>(indices.size());
+	std::copy(indices.begin(), indices.end(), idx.get());
+	MeshBuilder builder;
+	builder.setVertexBuffer(BufferBuilder<float>(BUFFER_STAGED | BUFFER_ARRAY)
+								.data(std::move(positions), verts.size() * 3)
+								.build());
+	builder.setIndexBuffer(
+		BufferBuilder<uint32_t>(BUFFER_STAGED | BUFFER_ELEMENT_ARRAY)
+			.data(std::move(idx), indices.size())
+			.build());
+	return builder.build();
+}
+
+/** Adds a static object with one mesh and an optional material. */
+MeshComponent* addStatic(Scene& scene, _ref<Mesh> mesh,
+						 NavContribution contribution = NavContribution::Auto,
+						 _ref<Material> material = nullptr) {
+	auto object = _own_mk<WorldObject>();
+	auto component = _own_mk<MeshComponent>(std::move(mesh));
+	MeshComponent* raw = component.get();
+	component->setNavContribution(contribution);
+	if (material) component->setMaterial(0, material);
+	object->addComponent(std::move(component));
+	scene.addChild(std::move(object));
+	return raw;
+}
+
+/** Terrain plus a ring of box props, like a Far Reach arena. */
+void appendArena(std::vector<Vector3>& verts, std::vector<uint32_t>& indices,
+				 float size, int props) {
+	appendTerrain(verts, indices, size, 2.0f);
+	for (int i = 0; i < props; ++i) {
+		const float angle = 6.2831853f * static_cast<float>(i) / props;
+		const float radius = size * 0.3f;
+		const Vector3 c(std::cos(angle) * radius, 0.0f, std::sin(angle) * radius);
+		appendBox(verts, indices, c - Vector3(1.5f, 1.0f, 1.5f),
+				  c + Vector3(1.5f, 4.0f, 1.5f));
+	}
+}
+
+}  // namespace
+
+TEST(NavMeshLargeSceneTest, Bakes280MetreArenaAsTilesAndPathsAcrossIt) {
+	std::vector<Vector3> verts;
+	std::vector<uint32_t> indices;
+	appendArena(verts, indices, 280.0f, 40);
+	const auto start = std::chrono::steady_clock::now();
+	const _ref<NavMesh> nav = NavMesh::build(verts, indices);
+	const double seconds = std::chrono::duration<double>(
+							   std::chrono::steady_clock::now() - start)
+							   .count();
+	ASSERT_TRUE(nav->isValid());
+	EXPECT_GT(nav->getTileCount(), 100);  // 280 m / 19.2 m tiles per axis
+	EXPECT_LT(seconds, 60.0);			  // regression guard against hangs
+	const NavPath path =
+		nav->findPath(Vector3(-130.0f, 0.0f, -130.0f), Vector3(130.0f, 0.0f, 130.0f));
+	ASSERT_TRUE(path.isValid());
+	EXPECT_FALSE(path.isPartial());
+	EXPECT_GT(path.getLength(), 360.0f);  // at least the diagonal
+}
+
+TEST(NavMeshLargeSceneTest, SceneBakeHonorsContributionsAndSkipsClutter) {
+	Scene scene;
+	scene.init(nullptr);
+	// 80 m ground with props, as in the reported hang.
+	std::vector<Vector3> verts;
+	std::vector<uint32_t> indices;
+	appendArena(verts, indices, 80.0f, 30);
+	addStatic(scene, hostMesh(verts, indices));
+
+	// A dense "grass" mesh marked Ignore: 160k triangles that must not be
+	// rasterized (they used to swamp the bake).
+	std::vector<Vector3> grassVerts;
+	std::vector<uint32_t> grassIndices;
+	appendTerrain(grassVerts, grassIndices, 80.0f, 0.2f);
+	for (Vector3& v : grassVerts) v.y += 0.3f;
+	addStatic(scene, hostMesh(grassVerts, grassIndices), NavContribution::Ignore);
+
+	// A transparent "water" slab is excluded automatically.
+	std::vector<Vector3> waterVerts;
+	std::vector<uint32_t> waterIndices;
+	appendBox(waterVerts, waterIndices, {10.0f, 2.0f, 10.0f}, {20.0f, 2.2f, 20.0f});
+	auto water = Material::create();
+	water->setBlendMode(BlendMode::Transparent);
+	addStatic(scene, hostMesh(waterVerts, waterIndices), NavContribution::Auto,
+			  water);
+
+	// A wide, low "rock" marked Obstacle: blocks, but its top is not walkable.
+	std::vector<Vector3> rockVerts;
+	std::vector<uint32_t> rockIndices;
+	appendBox(rockVerts, rockIndices, {-30.0f, 0.0f, -30.0f}, {-20.0f, 3.0f, -20.0f});
+	addStatic(scene, hostMesh(rockVerts, rockIndices), NavContribution::Obstacle);
+
+	const auto start = std::chrono::steady_clock::now();
+	const _ref<NavMesh> nav = NavMesh::buildFromScene(&scene);
+	const double seconds = std::chrono::duration<double>(
+							   std::chrono::steady_clock::now() - start)
+							   .count();
+	ASSERT_TRUE(nav->isValid());
+	EXPECT_LT(seconds, 30.0);
+
+	// Ground under the water is walkable (water itself was skipped).
+	const auto underWater =
+		nav->findNearestPoint(Vector3(15.0f, 1.0f, 15.0f), Vector3(0.5f, 3.0f, 0.5f));
+	ASSERT_TRUE(underWater.has_value());
+	EXPECT_LT(underWater->position.y, 2.0f);
+	// Nothing walkable on top of the obstacle rock.
+	const auto onRock =
+		nav->findNearestPoint(Vector3(-25.0f, 3.0f, -25.0f), Vector3(1.0f, 0.5f, 1.0f));
+	EXPECT_FALSE(onRock.has_value());
+}
+
+TEST(NavMeshLargeSceneTest, RejectsTileGridsBeyondDetourLimits) {
+	std::vector<Vector3> verts;
+	std::vector<uint32_t> indices;
+	appendBox(verts, indices, {0.0f, -1.0f, 0.0f}, {5000.0f, 0.0f, 5000.0f});
+	NavMeshBuildSettings tiny;
+	tiny.tileSize = 16;	 // 5 km / 4.8 m tiles: over a million tiles
+	EXPECT_THROW(NavMesh::build(verts, indices, tiny), std::invalid_argument);
+	NavMeshBuildSettings bad;
+	bad.tileSize = 4;
+	EXPECT_THROW(NavMesh::build(verts, indices, bad), std::invalid_argument);
+}
+
+TEST(NavMeshLargeSceneTest, TiledMeshSurvivesSerializationRoundTrip) {
+	std::vector<Vector3> verts;
+	std::vector<uint32_t> indices;
+	appendArena(verts, indices, 80.0f, 10);
+	const _ref<NavMesh> nav = NavMesh::build(verts, indices);
+	const std::vector<uint8_t> bytes = nav->serialize();
+	const _ref<NavMesh> loaded = NavMesh::deserialize(bytes.data(), bytes.size());
+	ASSERT_TRUE(loaded && loaded->isValid());
+	EXPECT_EQ(loaded->getTileCount(), nav->getTileCount());
+	EXPECT_TRUE(loaded->findPath(Vector3(-35, 0, -35), Vector3(35, 0, 35)).isValid());
 }

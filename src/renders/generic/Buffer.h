@@ -8,6 +8,7 @@
 #include <stdexcept>
 
 #include "../opengl/GLBuffer.h"
+#include "HostRawBuffer.h"
 #include "RawBuffer.h"
 
 namespace bird {
@@ -175,6 +176,11 @@ class BufferBuilder {
 									m_mode, m_pData.get(), m_count, sizeof(T))
 							  : std::make_unique<gl::GLBuffer>(m_mode, m_count,
 															   sizeof(T));
+				break;
+			case GRAPHICS_PIPELINE_NONE:
+				// No graphics context: keep the data on the CPU only.
+				raw = std::make_unique<HostRawBuffer>(m_mode, m_pData.get(),
+													  m_count, sizeof(T));
 				break;
 			default:
 				throw std::runtime_error(

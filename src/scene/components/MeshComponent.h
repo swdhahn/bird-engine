@@ -1,7 +1,9 @@
 #ifndef H_BIRD_MESH_COMPONENT
 #define H_BIRD_MESH_COMPONENT
 
+#include <cstdint>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "Component.h"
@@ -10,6 +12,22 @@ namespace bird {
 
 class Mesh;
 class Material;
+
+/** How a MeshComponent's geometry feeds NavMesh::buildFromScene. */
+enum class NavContribution : uint8_t {
+	/**
+	 * Walkable where flat enough, except geometry that cannot be static
+	 * ground: skinned meshes and meshes with a Transparent or Additive
+	 * material (water, glass, effects).
+	 */
+	Auto = 0,
+	/** Always rasterized; walkable where the slope allows. */
+	Walkable = 1,
+	/** Blocks agents but is never walkable (rocks, props, walls). */
+	Obstacle = 2,
+	/** Not baked at all (grass, decoration, effects). */
+	Ignore = 3
+};
 
 /**
  * 3D mesh rendering component attached to a WorldObject.
@@ -78,11 +96,18 @@ class MeshComponent : public Component {
 	/** Records the source asset path associated with this mesh component. */
 	void setAssetPath(const std::string& path) { m_assetPath = path; }
 
+	/** Sets how this mesh feeds navigation baking (default Auto). */
+	void setNavContribution(NavContribution contribution) {
+		m_navContribution = contribution;
+	}
+	NavContribution getNavContribution() const { return m_navContribution; }
+
    protected:
 	std::string m_assetPath;
 	std::vector<_ref<Mesh>> m_meshes;
 	/** Per-mesh overrides; empty or null entries fall back to the mesh. */
 	std::vector<_ref<Material>> m_materialOverrides;
+	NavContribution m_navContribution = NavContribution::Auto;
 };
 
 }  // namespace bird

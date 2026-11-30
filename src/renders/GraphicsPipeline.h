@@ -19,6 +19,7 @@
 #include "Window.h"
 #include "generic/Buffer.h"
 #include "generic/FrameBuffer.h"
+#include "generic/FrameStats.h"
 #include "generic/FrustumCuller.h"
 #include "generic/GpuLayouts.h"
 #include "generic/LightList.h"
@@ -127,7 +128,24 @@ class GraphicsPipeline {
 	/** Shared full-screen quad mesh used for post-processing passes. */
 	static std::shared_ptr<Mesh> s_quad_mesh;
 
+	/**
+	 * Counters of the most recently completed frame (draw calls,
+	 * triangles, culling, shadows, lights). frameMilliseconds is filled
+	 * in by Application::getFrameStats.
+	 */
+	const FrameStats& getFrameStats() const { return m_lastFrameStats; }
+
+	/**
+	 * Advances the clock shaders read (GlobalUBOData::timeParams).
+	 * @param seconds Real time since start; wrapped hourly for precision.
+	 * @param delta Seconds since the previous frame.
+	 */
+	void setFrameTime(double seconds, float delta);
+
    protected:
+	/** Copies this frame's counters into the published snapshot. */
+	void publishFrameStats();
+
 	/** Packs camera, screen, and environment constants for this frame. */
 	GlobalUBOData buildGlobalData() const;
 
@@ -157,6 +175,14 @@ class GraphicsPipeline {
 	std::vector<RenderItem> m_shadowCasters;
 	std::vector<std::unique_ptr<FrameBuffer>> m_framebuffers;
 	DebugDrawList m_debugDraw;
+	FrameStats m_lastFrameStats;
+	/** Meshes skipped this frame because their object is hidden. */
+	uint32_t m_hiddenMeshes = 0;
+	/** Lights evaluated in the last frame (for FrameStats). */
+	uint32_t m_lastLightCount = 0;
+	double m_shaderTime = 0.0;
+	float m_shaderDelta = 0.0f;
+	uint64_t m_shaderFrame = 0;
 };
 
 }  // namespace bird

@@ -15,7 +15,15 @@ namespace bird {
 
 Scene::Scene() : WorldObject(), m_childrenScenes(), m_children() {}
 
-Scene::~Scene() = default;
+Scene::~Scene() {
+	// A scene destroyed while live (a dropped sub-scene, a level swap) must
+	// unregister its children from the renderer, physics and scripts first;
+	// otherwise those systems keep pointers into freed objects (issue #27).
+	// The scene's own physics world dies with the scene, so its removals stay
+	// silent: event callbacks may reference state that no longer exists.
+	if (m_physicsWorld) m_physicsWorld->_beginTeardown();
+	Scene::deinit();
+}
 
 void Scene::deinit() {
 	for (auto& child : m_children) {

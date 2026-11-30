@@ -26,6 +26,10 @@ Bird Engine renders through an abstract pipeline interface (`bird::GraphicsPipel
  9. UI               orthographic overlay, untouched by post-processing
 ```
 
+**Shadow range:** `WorldEnvironment::shadowDistance` (default 120 m) sets how far directional cascades reach; the value is clamped to `[1, camera far plane]`. Smaller values give sharper shadows nearby.
+
+**Camera projection:** `Camera::setFieldOfViewDegrees` (default 70) and `Camera::setClipPlanes` (default 0.1 to 1000) change the projection at runtime. `worldToScreen` / `worldToViewport` project a world point for nameplates and markers (the `z` component is the distance in front of the camera, negative behind); `isOnScreen` tests visibility; `viewportToWorldDirection` builds picking rays.
+
 Each pass occupies its own class under `src/renders/opengl/passes/`; `GLPipeline::renderWorld` only orchestrates them. `GLRenderState` caches fixed-function state, and each pass declares the complete state upon which the pass depends.
 
 ---
@@ -86,7 +90,7 @@ Every block is mirrored by a C++ struct whose std140 offsets are pinned with `st
 
 | Binding | Block / sampler | Contents |
 |---|---|---|
-| UBO 0 | `Global` | projection, view, their inverses, camera position, screen size, ambient, exposure, near/far, debug view |
+| UBO 0 | `Global` | projection, view, their inverses, camera position, screen size, ambient, exposure, near/far, debug view, `timeParams` (x: seconds since start, wrapped hourly; y: frame delta; z: frame index) |
 | UBO 1 | `Material` | PBR factors, texture mask, flags |
 | UBO 2 | `Lights` | 32 `GpuLight` entries, counts |
 | UBO 3 | `Shadows` | 64 shadow matrices, atlas rectangles, texel sizes, cascade splits |
@@ -103,6 +107,7 @@ Shared GLSL lives in `assets/shaders/include/` (`globals`, `material`, `pbr`, `l
 ## 6. Debugging
 
 - **G-buffer views:** set `WorldEnvironment::debugView` to 1 (albedo), 2 (normals), 3 (roughness/metallic), or 4 (linear depth). The demos cycle views with **V** and accept `BIRD_DEBUG_VIEW=n`.
+- **Frame statistics:** `APPLICATION->getFrameStats()` (C++ and Dart) returns the last completed frame's draw calls, triangles, shadow and UI draw calls, visible, culled and hidden meshes, shadow casters, lights, and frame time. Backends count draws through `frame_stats::recordDraw`.
 - **Frame capture:** `BIRD_CAPTURE=/path/frame.ppm BIRD_CAPTURE_FRAME=120` writes the finished frame as a binary PPM.
 - **Shader variant:** `BIRD_GL_SHADER_TARGET=410`, `460` or `es300` forces the GLSL variant a context uses.
 - **Capability fallbacks:** `BIRD_GL_CAPS_DISABLE=depthClamp,srgbWriteControl,linearDepthFiltering` forces the fallback paths that OpenGL ES devices take, on any context.

@@ -26,7 +26,8 @@ constexpr int kNavMaxCrowdAgents = 128;
 /** Binary serialization header magic ("BNAV" in little-endian). */
 constexpr uint32_t kNavBinaryMagic = 0x56414E42u;
 /** Current binary NavMesh serialization format version. */
-constexpr uint32_t kNavBinaryVersion = 1u;
+/** 2 adds tileSize to the stored settings; version 1 files still load. */
+constexpr uint32_t kNavBinaryVersion = 2u;
 
 /** Poly area and flag constants used during Recast baking and Detour filtering. */
 constexpr unsigned char kNavAreaWalkable = RC_WALKABLE_AREA;

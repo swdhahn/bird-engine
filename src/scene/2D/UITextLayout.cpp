@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "../../renders/generic/Font.h"
+#include "../../util/Utf8.h"
 
 namespace bird {
 
@@ -11,12 +12,17 @@ void UITextLayout::build(const Font* font, const std::string& text,
 	m_lines.clear();
 	m_x.assign(text.size() + 1, 0.0f);
 
-	// Pen positions per paragraph: m_x[i] is the x before character i.
-	for (size_t i = 0; i < text.size(); i++) {
-		const bool newline = text[i] == '\n';
+	// Pen positions per paragraph: m_x[i] is the x before byte i. Bytes
+	// inside a multi-byte character share the character's start position.
+	for (size_t i = 0; i < text.size();) {
+		const size_t start = i;
+		const uint32_t codepoint = utf8::decode(text, i);
+		const bool newline = codepoint == '\n';
 		const float advance =
-			(font && !newline) ? font->advance(text[i], pixelHeight) : 0.0f;
-		m_x[i + 1] = newline ? 0.0f : m_x[i] + advance;
+			(font && !newline) ? font->advanceCodepoint(codepoint, pixelHeight)
+							   : 0.0f;
+		for (size_t b = start + 1; b < i; ++b) m_x[b] = m_x[start];
+		m_x[i] = newline ? 0.0f : m_x[start] + advance;
 	}
 
 	size_t paragraph = 0;
@@ -26,9 +32,11 @@ void UITextLayout::build(const Font* font, const std::string& text,
 
 		size_t lineStart = paragraph;
 		size_t lastSpace = std::string::npos;  // index of last space seen
-		for (size_t i = paragraph; i < paragraphEnd; i++) {
+		// Walk whole characters so a line never breaks inside one.
+		for (size_t i = paragraph; i < paragraphEnd;) {
+			const size_t after = utf8::next(text, i);
 			if (text[i] == ' ') lastSpace = i;
-			const float width = m_x[i + 1] - m_x[lineStart];
+			const float width = m_x[after] - m_x[lineStart];
 			if (maxWidth > 0.0f && width > maxWidth && i > lineStart) {
 				// An overflowing space stays on this line; otherwise break
 				// after the line's last space, else mid-word.
@@ -43,8 +51,10 @@ void UITextLayout::build(const Font* font, const std::string& text,
 					{lineStart, breakAt, m_x[breakAt] - m_x[lineStart]});
 				lineStart = breakAt;
 				lastSpace = std::string::npos;
-				i = breakAt - 1;  // re-scan from the new line start
+				i = breakAt;  // re-scan from the new line start
+				continue;
 			}
+			i = after;
 		}
 		m_lines.push_back(
 			{lineStart, paragraphEnd, m_x[paragraphEnd] - m_x[lineStart]});

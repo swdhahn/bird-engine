@@ -8,6 +8,7 @@
 #include <cctype>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <unordered_map>
 
@@ -596,8 +597,33 @@ constexpr unsigned char kFontSdfOnEdge = 128;
 constexpr float kFontSdfPixelDistScale =
 	static_cast<float>(kFontSdfOnEdge) / kFontSdfPadding;
 constexpr uint32_t kFontAtlasWidth = 1024;
-constexpr uint32_t kFontFirstCodepoint = 32;  // space
-constexpr uint32_t kFontGlyphCount = 95;	  // through '~'
+/**
+ * Codepoint ranges baked into every font (inclusive). ASCII is always
+ * baked; other characters are skipped when the font lacks them, and then
+ * draw as '?' at runtime.
+ */
+constexpr std::pair<uint32_t, uint32_t> kFontRanges[] = {
+	{0x0020, 0x007E},  // ASCII
+	{0x00A0, 0x00FF},  // Latin-1 Supplement: accents, (c), degree, guillemets
+	{0x0152, 0x0153},  // OE ligatures
+	{0x0160, 0x0161},  // S caron
+	{0x0178, 0x0178},  // Y diaeresis
+	{0x017D, 0x017E},  // Z caron
+	{0x2010, 0x2027},  // dashes, curly quotes, daggers, bullet, ellipsis
+	{0x2030, 0x203A},  // per mille, primes, single guillemets
+	{0x20AC, 0x20AC},  // euro
+	{0x2122, 0x2122},  // trade mark
+	{0x2190, 0x2193},  // arrows
+	{0x2212, 0x2212},  // minus sign
+	{0x221E, 0x221E},  // infinity
+	{0x2264, 0x2265},  // less/greater than or equal
+	{0x25A0, 0x25A1},  // squares
+	{0x25B2, 0x25BC},  // triangles
+	{0x25CF, 0x25CF},  // black circle
+	{0x2605, 0x2606},  // stars
+	{0x2713, 0x2717},  // check marks and crosses
+	{0xFFFD, 0xFFFD},  // replacement character
+};
 constexpr uint32_t kFontWhiteBlockSize = 4;	  // fully inside, for solid quads
 constexpr uint32_t kFontGlyphGap = 1;
 
@@ -618,7 +644,15 @@ void AssetLoader::loadFont(const std::string& path) {
 	const std::string baked = path + ".bird";
 	if (!m_forceRebuild && fs::exists(baked)) {
 		std::error_code ec;
-		if (fs::last_write_time(baked, ec) >= fs::last_write_time(path, ec) &&
+		// A bake from an older format version is stale even when newer
+		// than its source (the format gained the codepoint table).
+		format::FontHeader existing{};
+		std::ifstream probe(baked, std::ios::binary);
+		probe.read(reinterpret_cast<char*>(&existing), sizeof(existing));
+		const bool currentFormat =
+			probe && existing.version == format::FONT_FORMAT_VERSION;
+		if (currentFormat &&
+			fs::last_write_time(baked, ec) >= fs::last_write_time(path, ec) &&
 			!ec) {
 			return;
 		}
@@ -634,17 +668,28 @@ void AssetLoader::loadFont(const std::string& path) {
 	}
 	const float scale = stbtt_ScaleForPixelHeight(&info, kFontBakedPixelHeight);
 
+	// Every ASCII character, plus the extended characters the font has.
+	std::vector<uint32_t> codepoints;
+	for (const auto& [first, last] : kFontRanges) {
+		for (uint32_t c = first; c <= last; c++) {
+			if (c < 0x80 || stbtt_FindGlyphIndex(&info, static_cast<int>(c)) != 0) {
+				codepoints.push_back(c);
+			}
+		}
+	}
+	const uint32_t glyphCount = static_cast<uint32_t>(codepoints.size());
+
 	// Generate every glyph's distance field, then shelf-pack them in order.
-	std::vector<SdfBitmap> bitmaps(kFontGlyphCount);
-	for (uint32_t i = 0; i < kFontGlyphCount; i++) {
+	std::vector<SdfBitmap> bitmaps(glyphCount);
+	for (uint32_t i = 0; i < glyphCount; i++) {
 		SdfBitmap& bmp = bitmaps[i];
 		bmp.pixels = stbtt_GetCodepointSDF(
-			&info, scale, kFontFirstCodepoint + i, kFontSdfPadding,
+			&info, scale, static_cast<int>(codepoints[i]), kFontSdfPadding,
 			kFontSdfOnEdge, kFontSdfPixelDistScale, &bmp.width, &bmp.height,
 			&bmp.offsetX, &bmp.offsetY);
 	}
 
-	std::vector<format::FontGlyph> glyphs(kFontGlyphCount);
+	std::vector<format::FontGlyph> glyphs(glyphCount);
 	uint32_t penX = 0, penY = 0, shelfHeight = 0;
 	auto place = [&](uint32_t width, uint32_t height) {
 		if (width + 2 * kFontGlyphGap > kFontAtlasWidth) {
@@ -661,8 +706,8 @@ void AssetLoader::loadFont(const std::string& path) {
 		shelfHeight = std::max(shelfHeight, height);
 		return std::make_pair(x, y);
 	};
-	std::vector<std::pair<uint32_t, uint32_t>> origins(kFontGlyphCount);
-	for (uint32_t i = 0; i < kFontGlyphCount; i++) {
+	std::vector<std::pair<uint32_t, uint32_t>> origins(glyphCount);
+	for (uint32_t i = 0; i < glyphCount; i++) {
 		if (bitmaps[i].pixels) {
 			origins[i] = place(bitmaps[i].width, bitmaps[i].height);
 		}
@@ -672,10 +717,10 @@ void AssetLoader::loadFont(const std::string& path) {
 		nextPowerOfTwo(penY + shelfHeight + 2 * kFontGlyphGap);
 
 	std::vector<uint8_t> atlas(kFontAtlasWidth * atlasHeight, 0);
-	for (uint32_t i = 0; i < kFontGlyphCount; i++) {
+	for (uint32_t i = 0; i < glyphCount; i++) {
 		int advance = 0, leftBearing = 0;
-		stbtt_GetCodepointHMetrics(&info, kFontFirstCodepoint + i, &advance,
-								   &leftBearing);
+		stbtt_GetCodepointHMetrics(&info, static_cast<int>(codepoints[i]),
+								   &advance, &leftBearing);
 		const SdfBitmap& bmp = bitmaps[i];
 		format::FontGlyph& glyph = glyphs[i];
 		glyph = {0, 0, 0, 0, 0.0f, 0.0f, advance * scale};
@@ -711,8 +756,8 @@ void AssetLoader::loadFont(const std::string& path) {
 	header.lineGap = lineGap * scale;
 	header.atlasWidth = kFontAtlasWidth;
 	header.atlasHeight = atlasHeight;
-	header.firstCodepoint = kFontFirstCodepoint;
-	header.glyphCount = kFontGlyphCount;
+	header.firstCodepoint = codepoints.front();
+	header.glyphCount = glyphCount;
 	header.whiteTexelX = static_cast<uint16_t>(whiteOrigin.first + 1);
 	header.whiteTexelY = static_cast<uint16_t>(whiteOrigin.second + 1);
 
@@ -723,12 +768,14 @@ void AssetLoader::loadFont(const std::string& path) {
 	file.write(reinterpret_cast<const char*>(&header), sizeof(header));
 	file.write(reinterpret_cast<const char*>(glyphs.data()),
 			   glyphs.size() * sizeof(format::FontGlyph));
+	file.write(reinterpret_cast<const char*>(codepoints.data()),
+			   codepoints.size() * sizeof(uint32_t));
 	file.write(reinterpret_cast<const char*>(atlas.data()), atlas.size());
 	file.close();
 	std::filesystem::rename(tempFontPath, finalFontPath);
 
-	std::cout << "Font saved (" << kFontAtlasWidth << "x" << atlasHeight
-			  << " SDF atlas)." << std::endl;
+	std::cout << "Font saved (" << glyphCount << " glyphs, " << kFontAtlasWidth
+			  << "x" << atlasHeight << " SDF atlas)." << std::endl;
 }
 
 void AssetLoader::loadSound(const std::string& path) {

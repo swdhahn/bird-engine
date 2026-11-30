@@ -12,6 +12,11 @@
 namespace bird {
 
 WorldObject::~WorldObject() {
+	// Unregister components from every engine system before they are
+	// freed. A no-op when the object was already deinitialized. Qualified
+	// call: derived parts are gone, and Scene deinitializes its children in
+	// its own destructor.
+	WorldObject::deinit();
 	hotreload::EntityHandleRegistry::get().unregisterEntity(m_id);
 	// Tweens hold raw pointers to their target; none may outlive it.
 	if (ANIMATION_SYSTEM) ANIMATION_SYSTEM->cancelOwner(this);
@@ -56,6 +61,14 @@ void WorldObject::deinit() {
 
 bool WorldObject::isInitiated() const {
 	return m_isInitiated;
+}
+
+bool WorldObject::isVisibleInHierarchy() const {
+	for (const WorldObject* node = this; node != nullptr;
+		 node = node->m_parent) {
+		if (!node->m_visible) return false;
+	}
+	return true;
 }
 
 const uint64_t& WorldObject::getID() const {
