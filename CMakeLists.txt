@@ -119,6 +119,9 @@ set(BIRD_FILES
     src/Application.h
     src/util/ResourceManager.cpp
     src/util/ResourceManager.h
+    src/util/Utf8.cpp
+    src/util/Utf8.h
+    src/util/IterationSafeList.h
     src/util/Resource.cpp
     src/util/Resource.h)
 # Browsers cannot load native shared libraries, so the web build links the

@@ -1,4 +1,5 @@
 #include "GLParticleRenderer.h"
+#include "../generic/FrameStats.h"
 
 #include "GLApi.h"
 
@@ -159,6 +160,7 @@ void GLParticleRenderer::draw(const std::vector<ParticleEmitter*>& emitters,
 			vertexCount, 0);
 		glDrawElements(GL_TRIANGLES, static_cast<GLsizei>(quadCount * 6),
 					   GL_UNSIGNED_INT, nullptr);
+		frame_stats::recordDraw(static_cast<uint64_t>(quadCount) * 2);
 	}
 
 	glBindVertexArray(0);

@@ -149,14 +149,18 @@ struct ShaderDependencyInfo {
 
 /*
  * FontHeader
- * FontGlyph[glyphCount]                  // codepoints firstCodepoint..
+ * FontGlyph[glyphCount]
+ * uint32_t codepoints[glyphCount]        // version 3+, ascending; version 2
+ *                                        // files cover firstCodepoint..
  * uint8_t atlas[atlasWidth * atlasHeight] // single-channel SDF
  *
  * The atlas is a signed distance field: 128 lies on the glyph outline,
  * larger values are inside. Glyph rectangles include the SDF padding, so
  * the same quads serve every display size.
  */
-constexpr uint32_t FONT_FORMAT_VERSION = 2;
+constexpr uint32_t FONT_FORMAT_VERSION = 3;
+/** Oldest font format the runtime still reads (contiguous codepoints). */
+constexpr uint32_t FONT_FORMAT_MIN_VERSION = 2;
 
 struct FontHeader {
 	uint32_t version;

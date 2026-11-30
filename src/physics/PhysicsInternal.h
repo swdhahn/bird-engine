@@ -246,6 +246,9 @@ class ContactQueue final : public JPH::ContactListener {
 
 struct PhysicsWorldImpl {
 	PhysicsServerImpl* server = nullptr;
+	// Set while the owning scene is destroyed: removals stay silent, because
+	// event partners and their callbacks may already be gone.
+	bool tearingDown = false;
 	JPH::PhysicsSystem system;
 	ContactQueue contacts;
 
@@ -365,6 +368,18 @@ struct Joint::Native {
 };
 
 /** Native state of a character controller. */
+/**
+ * CharacterVirtual whose supporting volume can follow a resized capsule
+ * (Jolt only sets it at construction).
+ */
+class BirdCharacterVirtual final : public JPH::CharacterVirtual {
+   public:
+	using JPH::CharacterVirtual::CharacterVirtual;
+	void setSupportingVolume(const JPH::Plane& plane) {
+		mSupportingVolume = plane;
+	}
+};
+
 struct CharacterControllerComponent::Native {
 	struct Touch {
 		bool sensor = false;
@@ -375,7 +390,7 @@ struct CharacterControllerComponent::Native {
 	// Everything touched during the current step (keyed by body ID or the
 	// other character's inner body ID).
 	std::unordered_map<uint32_t, Touch> touches;
-	JPH::Ref<JPH::CharacterVirtual> character;
+	JPH::Ref<BirdCharacterVirtual> character;
 	JPH::CharacterVirtual::ExtendedUpdateSettings update;
 	JPH::ObjectLayer layer = 0;
 };

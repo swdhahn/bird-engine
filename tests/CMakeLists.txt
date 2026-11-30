@@ -12,6 +12,10 @@ add_executable(Bird_unit_tests
   AudioTest.cpp
   AdvancedAnimationTest.cpp
   LevelEditorTest.cpp
+  LifetimeTest.cpp
+  CameraTest.cpp
+  TextUtf8Test.cpp
+  VisibilityAndStatsTest.cpp
 )
 target_include_directories(Bird_unit_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(Bird_unit_tests PRIVATE Bird_core GTest::gtest_main)

@@ -18,6 +18,7 @@ set(BIRD_SCRIPT_HEADERS
     ${CMAKE_SOURCE_DIR}/src/scene/components/ProcessScript.h
     ${CMAKE_SOURCE_DIR}/src/scene/components/MeshComponent.h
     ${CMAKE_SOURCE_DIR}/src/renders/generic/Material.h
+    ${CMAKE_SOURCE_DIR}/src/renders/generic/FrameStats.h
     ${CMAKE_SOURCE_DIR}/src/physics/PhysicsLayers.h
     ${CMAKE_SOURCE_DIR}/src/physics/ContactEvent.h
     ${CMAKE_SOURCE_DIR}/src/physics/FixedStepClock.h

@@ -51,6 +51,12 @@ class WorldEnvironment {
 	 * cubemap as a background skybox before the forward transparency pass.
 	 */
 	bool renderSkybox;
+	/**
+	 * Distance in metres covered by directional (sun) shadows; cascades
+	 * spread over this range, so shorter distances give sharper shadows.
+	 * Clamped to [1, far plane] when rendering. Default 120.
+	 */
+	float shadowDistance;
 
 	WorldEnvironment()
 		: clearColor(0, 0, 0),
@@ -60,15 +66,17 @@ class WorldEnvironment {
 		  debugView(0),
 		  environmentMap(nullptr),
 		  iblIntensity(1.0f),
-		  renderSkybox(true) {}
+		  renderSkybox(true),
+		  shadowDistance(120.0f) {}
 };
 
 /**
  * 3D perspective camera entity.
  *
  * Inherits from WorldObject to allow spatial positioning and rotation within
- * the scene tree. Computes the 3D perspective projection matrix (FOV 70°,
- * near 0.1, far 1000.0) and supplies view matrix data to shaders.
+ * the scene tree. Computes the 3D perspective projection matrix (default
+ * vertical FOV 70°, near 0.1, far 1000.0; all adjustable at runtime) and
+ * supplies view matrix data to shaders.
  */
 class Camera : public WorldObject {
 	BIRD_OBJECT(CAMERA)
@@ -107,18 +115,73 @@ class Camera : public WorldObject {
 	WorldEnvironment& getWorldEnvironment();
 
 	/** Vertical field of view in radians. */
-	float getFieldOfView() const { return kFieldOfView; }
-	float getNearPlane() const { return kNearPlane; }
-	float getFarPlane() const { return kFarPlane; }
+	float getFieldOfView() const { return m_fieldOfView; }
+	/** Vertical field of view in degrees. */
+	float getFieldOfViewDegrees() const;
+	/**
+	 * Sets the vertical field of view and rebuilds the projection.
+	 * @param radians Angle in (0, pi).
+	 * @throws std::invalid_argument outside that range or when not finite.
+	 */
+	void setFieldOfView(float radians);
+	/** Degree convenience for setFieldOfView; range (0, 180). */
+	void setFieldOfViewDegrees(float degrees);
+
+	float getNearPlane() const { return m_nearPlane; }
+	float getFarPlane() const { return m_farPlane; }
+	/**
+	 * Sets the clip planes and rebuilds the projection.
+	 * @throws std::invalid_argument unless 0 < nearPlane < farPlane, finite.
+	 */
+	void setClipPlanes(float nearPlane, float farPlane);
+
+	/** Render target size in pixels, as last given to setViewportSize. */
+	uint32_t getViewportWidth() const { return m_viewportWidth; }
+	uint32_t getViewportHeight() const { return m_viewportHeight; }
+
+	/**
+	 * Eye position used by getViewMatrix (rays start here).
+	 */
+	Vector3 getEyePosition() const;
+
+	/**
+	 * Projects a world point into normalized viewport coordinates.
+	 *
+	 * @return x, y in [0, 1] from the top-left corner when the point is in
+	 *         view (outside that range when off-screen), z = distance in
+	 *         front of the camera in metres (negative when behind it).
+	 *         Multiply x, y by the UI viewport size to place HUD elements.
+	 */
+	Vector3 worldToViewport(const Vector3& world) const;
+	/**
+	 * worldToViewport scaled to this camera's render target pixels.
+	 */
+	Vector3 worldToScreen(const Vector3& world) const;
+	/**
+	 * True when the point lies in front of the camera, between the clip
+	 * planes, and inside the viewport.
+	 */
+	bool isOnScreen(const Vector3& world) const;
+	/**
+	 * Unit world-space direction of the ray through a normalized viewport
+	 * point (top-left origin), starting at getEyePosition(). Use it for
+	 * picking and aiming.
+	 */
+	Vector3 viewportToWorldDirection(const Vector2& viewport) const;
 
    protected:
 	WorldEnvironment m_env;
 
    private:
-	// Vertical field of view in radians (70 degrees).
-	static constexpr float kFieldOfView = 70.0f * 3.14159265358979f / 180.0f;
-	static constexpr float kNearPlane = 0.1f;
-	static constexpr float kFarPlane = 1000.0f;
+	void rebuildProjection();
+
+	static constexpr float kDefaultFieldOfView =
+		70.0f * 3.14159265358979f / 180.0f;
+	float m_fieldOfView = kDefaultFieldOfView;
+	float m_nearPlane = 0.1f;
+	float m_farPlane = 1000.0f;
+	uint32_t m_viewportWidth = 1;
+	uint32_t m_viewportHeight = 1;
 
 	Matrix4 m_perspectiveMatrix;
 };

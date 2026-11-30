@@ -26,6 +26,27 @@ camera->enable();
 object()->addChild(std::move(camera));
 ```
 
+### Projection and Screen Mapping
+
+The projection adjusts at runtime, which suits zoom and sprint effects:
+
+```cpp
+camera->setFieldOfViewDegrees(90.0f);   // vertical FOV, default 70
+camera->setClipPlanes(0.1f, 500.0f);    // near, far
+camera->getWorldEnvironment().shadowDistance = 60.0f;  // sharper close shadows
+```
+
+To place a nameplate or a waypoint marker over a world point, project the point into the viewport:
+
+```cpp
+const bird::Vector3 v = camera->worldToViewport(enemyHead);  // x, y in [0, 1] from top left
+if (v.z > 0.0f) {                       // z: metres in front of the camera
+    label->setVisualOffset(bird::Vector2(v.x * uiWidth, v.y * uiHeight));
+}
+```
+
+`worldToScreen` returns pixels instead, `isOnScreen` tests whether the point lies inside the view and between the clip planes, and `viewportToWorldDirection` builds a picking ray from a cursor position.
+
 ---
 
 ## 2. Binding Input Actions

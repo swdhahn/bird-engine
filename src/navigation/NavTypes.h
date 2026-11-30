@@ -58,6 +58,13 @@ struct NavMeshBuildSettings {
 	bool filterLedgeSpans = true;
 	/** Marks walkable spans as non-walkable if the clearance above them is less than agentHeight. */
 	bool filterWalkableLowHeightSpans = true;
+
+	/**
+	 * Tile edge length in cells (16..1024). Large maps bake as a grid of
+	 * independent tiles, in parallel, each inside Detour's per-tile limits;
+	 * 64 cells at the default cellSize is a 19.2 m tile.
+	 */
+	int tileSize = 64;
 };
 
 /**

@@ -958,3 +958,94 @@ TEST_F(PhysicsTest, InterpolationBlendsTheLastTwoPoses) {
 	world().interpolate(0.5f);
 	EXPECT_EQ(Vector3(ball.object->getTransformMatrix()[3]), Vector3(5, 5, 5));
 }
+
+// -------------------------------------------- knockback and resizing
+
+TEST_F(CharacterTest, ImpulseKnocksBackThenFadesOnTheGround) {
+	addFloor();
+	Walker w = addCharacter({0, 1, 0});
+	run(10);
+	// 70 kg character, 350 N*s: a 5 m/s shove along +x.
+	w.character->addImpulse({350, 0, 0});
+	run(1);
+	EXPECT_GT(w.character->getKnockbackVelocity().x, 3.0f);
+	run(120);
+	const float travelled = w.object->getWorldPosition().x;
+	// v / damping = 5 / 8 = 0.625 m for exponential decay, give or take.
+	EXPECT_GT(travelled, 0.4f);
+	EXPECT_LT(travelled, 1.0f);
+	EXPECT_EQ(w.character->getKnockbackVelocity(), Vector3(0.0f));
+	EXPECT_TRUE(w.character->isOnGround());
+}
+
+TEST_F(CharacterTest, ImpulseAddsToSteeringAndLaunchesUpward) {
+	addFloor();
+	Walker w = addCharacter({0, 1, 0});
+	run(10);
+	w.character->setMoveVelocity({0, 0, 2});
+	w.character->addImpulse({0, 350, 0});  // 5 m/s straight up
+	float peak = 0;
+	for (int i = 0; i < 40; i++) {
+		run(1);
+		peak = std::max(peak, w.object->getWorldPosition().y);
+	}
+	EXPECT_NEAR(peak - 1.0f, 25.0f / (2 * 9.81f), 0.2f);
+	EXPECT_GT(w.object->getWorldPosition().z, 1.0f);  // still steering
+	EXPECT_THROW(w.character->addImpulse({NAN, 0, 0}), std::invalid_argument);
+}
+
+TEST_F(CharacterTest, WallsAbsorbKnockback) {
+	addFloor();
+	addStaticBox({0.5f, 2, 2}, {2, 3, 0});	// wall face at x = 1.5
+	Walker w = addCharacter({0, 1, 0});
+	run(10);
+	w.character->addImpulse({1400, 0, 0});	// 20 m/s into the wall
+	run(30);
+	EXPECT_LT(w.object->getWorldPosition().x, 1.5f - 0.3f + 0.05f);
+	EXPECT_EQ(w.character->getKnockbackVelocity(), Vector3(0.0f));
+}
+
+TEST_F(CharacterTest, CapsuleShrinksForASlideAndRefusesToStandUnderALedge) {
+	addFloor();
+	// A slab whose underside is 1.2 m above the floor, from x = 2 to 6.
+	addStaticBox({2, 0.5f, 2}, {4, 2.7f, 0});
+	Walker w = addCharacter({0, 1, 0});
+	run(10);
+	ASSERT_TRUE(w.character->setHeight(0.9f));	// slide
+	EXPECT_FLOAT_EQ(w.character->getHeight(), 0.9f);
+	w.character->setMoveVelocity({3, 0, 0});
+	run(60);
+	EXPECT_GT(w.object->getWorldPosition().x, 2.5f);  // under the slab
+	w.character->setMoveVelocity({0, 0, 0});
+	run(5);
+	// No room to stand: the old capsule stays.
+	EXPECT_FALSE(w.character->setHeight(1.8f));
+	EXPECT_FLOAT_EQ(w.character->getHeight(), 0.9f);
+	EXPECT_TRUE(w.character->isOnGround());	 // grounding survived the resize
+	// Out in the open again, standing up succeeds.
+	w.character->setMoveVelocity({3, 0, 0});
+	run(120);
+	w.character->setMoveVelocity({0, 0, 0});
+	run(5);
+	EXPECT_GT(w.object->getWorldPosition().x, 6.5f);
+	EXPECT_TRUE(w.character->setHeight(1.8f));
+	run(10);
+	EXPECT_TRUE(w.character->isOnGround());
+	EXPECT_NEAR(w.object->getWorldPosition().y, 1.0f, 0.05f);
+}
+
+TEST_F(CharacterTest, CapsuleGrowsForAnOgreAndValidatesSizes) {
+	addFloor();
+	Walker w = addCharacter({0, 1, 0});
+	run(10);
+	ASSERT_TRUE(w.character->setCapsule(2.3f, 0.5f));
+	run(30);
+	EXPECT_TRUE(w.character->isOnGround());
+	EXPECT_NEAR(w.object->getWorldPosition().y, 1.0f, 0.05f);
+	addStaticBox({0.5f, 2, 2}, {3, 3, 0});	// wall face at x = 2.5
+	w.character->setMoveVelocity({3, 0, 0});
+	run(120);
+	EXPECT_NEAR(w.object->getWorldPosition().x, 2.5f - 0.5f, 0.1f);  // new radius
+	EXPECT_THROW(w.character->setCapsule(0.5f, 0.3f), std::invalid_argument);
+	EXPECT_THROW(w.character->setRadius(0.0f), std::invalid_argument);
+}

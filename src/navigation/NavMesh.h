@@ -193,6 +193,17 @@ class NavMesh {
 
    private:
 	std::unique_ptr<NavMeshImpl> m_impl;
+
+	/**
+	 * Bakes a tiled navmesh from a triangle soup; roles[i] is 1 for a
+	 * walkable-by-slope triangle and 0 for an obstacle. Tiles bake in
+	 * parallel, each an independent Recast run sized by tileSize.
+	 */
+	BIRD_NO_EXPORT static _ref<NavMesh> buildTiled(
+		const std::vector<Vector3>& vertices,
+		const std::vector<uint32_t>& indices,
+		const std::vector<uint8_t>& roles,
+		const NavMeshBuildSettings& settings);
 };
 
 }  // namespace bird

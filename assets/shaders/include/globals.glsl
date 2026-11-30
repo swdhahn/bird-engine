@@ -8,4 +8,5 @@ layout(std140, binding = 0) uniform Global {
     vec4 screenSize;          // w, h, 1/w, 1/h
     vec4 ambientAndExposure;  // rgb ambient * intensity, w exposure
     vec4 cameraParams;        // near, far, debug view, IBL intensity (0 = off)
+    vec4 timeParams;          // seconds (wraps hourly), delta, frame, unused
 };

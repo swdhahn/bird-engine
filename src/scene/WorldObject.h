@@ -80,6 +80,22 @@ class WorldObject : public Object {
 	/** True between init() and deinit(). */
 	bool isInitiated() const;
 
+	/**
+	 * Shows or hides this object and, through inheritance, every object in
+	 * it when it is a Scene. A hidden object is skipped by rendering,
+	 * shadows, lights and particle drawing, but keeps running: scripts,
+	 * physics, navigation and animation are unaffected. Unlike removing
+	 * the object, nothing is deinitialized.
+	 */
+	void setVisible(bool visible) { m_visible = visible; }
+	/** This object's own flag (ignores parents). */
+	bool isVisible() const { return m_visible; }
+	/**
+	 * True when this object and every enclosing scene are visible.
+	 * O(depth of the scene tree).
+	 */
+	bool isVisibleInHierarchy() const;
+
 	const uint64_t& getID() const;
 	bool operator==(const WorldObject& e);
 
@@ -200,6 +216,7 @@ class WorldObject : public Object {
 	 */
 	bool m_needsMatrixUpdate;
 	bool m_isInitiated;
+	bool m_visible = true;
 	uint64_t m_transformRevision = 0;
 
 	/** Marks the matrix dirty and bumps the transform revision. */

@@ -48,6 +48,12 @@ struct CharacterSettings {
 	/** Largest force (N) the character applies when pushing dynamic bodies. */
 	float pushStrength = 100.0f;
 	float gravityFactor = 1.0f;
+	/**
+	 * How fast knockback (addImpulse) fades, per second, on the ground
+	 * (friction) and in the air (drag). Higher stops sooner.
+	 */
+	float knockbackGroundDamping = 8.0f;
+	float knockbackAirDamping = 0.5f;
 	PhysicsLayerMask layers = 0x01;	 // layer 0
 	PhysicsLayerMask mask = kAllPhysicsLayers;
 };
@@ -112,8 +118,43 @@ class CharacterControllerComponent : public Component {
 
 	/** Actual velocity after the last step. @throws std::logic_error outside a world. */
 	Vector3 getVelocity() const;
-	/** Overrides the full velocity for the next step (knockback, launch pads). */
+	/**
+	 * Overrides the full velocity for the next step (launch pads, scripted
+	 * moves). Clears any knockback in progress.
+	 */
 	void setVelocity(const Vector3& velocity);
+
+	/**
+	 * Applies an impulse in N*s (velocity change = impulse / mass) on the
+	 * next step: a hit, an explosion, a shove. Unlike setVelocity, the
+	 * horizontal part persists and fades with knockbackGroundDamping or
+	 * knockbackAirDamping, adding to the move velocity instead of
+	 * replacing it; walls absorb it. The upward part launches the
+	 * character off the ground.
+	 * @throws std::invalid_argument when any component is not finite.
+	 */
+	void addImpulse(const Vector3& impulse);
+	/** Horizontal knockback velocity still in effect (m/s). */
+	const Vector3& getKnockbackVelocity() const { return m_knockback; }
+	/** Cancels knockback immediately (a grab, a stun lock). */
+	void clearKnockback();
+
+	/**
+	 * Resizes the capsule, keeping the feet in place and preserving
+	 * velocity, grounding and contacts. Fails (and keeps the old shape)
+	 * when the new capsule would penetrate geometry: standing up under a
+	 * ledge after a slide returns false until there is room.
+	 * A custom CharacterSettings::shape is replaced by the capsule.
+	 * @return true when applied.
+	 * @throws std::invalid_argument unless radius > 0 and height > 2 * radius.
+	 */
+	bool setCapsule(float height, float radius);
+	/** setCapsule with the current radius. */
+	bool setHeight(float height);
+	/** setCapsule with the current height. */
+	bool setRadius(float radius);
+	float getHeight() const { return m_settings.height; }
+	float getRadius() const { return m_settings.radius; }
 
 	/** @throws std::logic_error outside a world (for all ground queries). */
 	GroundState getGroundState() const;
@@ -170,6 +211,10 @@ class CharacterControllerComponent : public Component {
 	float m_jumpSpeed = 0.0f;
 	bool m_jumpRequested = false;
 	bool m_hasVelocityOverride = false;
+	/** Impulse velocity change waiting for the next step. */
+	Vector3 m_pendingImpulse{0.0f};
+	/** Horizontal knockback velocity, decaying each step. */
+	Vector3 m_knockback{0.0f};
 	Vector3 m_velocityOverride{0.0f};
 	uint64_t m_syncedRevision = 0;
 	Vector3 m_previousPosition{0.0f};

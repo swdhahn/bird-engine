@@ -202,6 +202,9 @@ class PhysicsWorld {
 	void _addBody(RigidBodyComponent* body);
 	/** A static body moved or changed shape: rebuild cached static wireframes. */
 	void _staticGeometryChanged();
+	/// Suppresses contact-end and trigger-exit events from later removals;
+	/// called by the owning scene before the scene tears its children down.
+	void _beginTeardown();
 	/**
 	 * Unregisters a body. With notify, partners receive end events first
 	 * (explicit removal); destructor cleanup passes false, because partner

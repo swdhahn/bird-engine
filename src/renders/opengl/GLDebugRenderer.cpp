@@ -1,4 +1,5 @@
 #include "GLDebugRenderer.h"
+#include "../generic/FrameStats.h"
 
 #include "GLApi.h"
 
@@ -41,6 +42,7 @@ void GLDebugRenderer::LineBuffer::draw() const {
 	if (count == 0) return;
 	glBindVertexArray(vao);
 	glDrawArrays(GL_LINES, 0, static_cast<GLsizei>(count));
+	frame_stats::recordDraw(0);	 // lines, not triangles
 	glBindVertexArray(0);
 }
 

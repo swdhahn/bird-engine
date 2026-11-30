@@ -4,6 +4,7 @@
 
 #include "GraphicsPipeline.h"
 
+#include <cmath>
 #include <cstring>
 #include <memory>
 
@@ -169,6 +170,12 @@ GlobalUBOData GraphicsPipeline::buildGlobalData() const {
 	global.cameraParams =
 		Vector4(m_camera->getNearPlane(), m_camera->getFarPlane(),
 				static_cast<float>(env.debugView), iblIntensity);
+	// Wrapping keeps float precision for sin/cos-driven effects; an hour
+	// is far longer than any authored cycle.
+	global.timeParams =
+		Vector4(static_cast<float>(std::fmod(m_shaderTime, 3600.0)),
+				m_shaderDelta,
+				static_cast<float>(m_shaderFrame % (1u << 24)), 0.0f);
 	return global;
 }
 
@@ -190,11 +197,16 @@ SkeletalAnimationComponent* findSkeletalAnimation(WorldObject* object) {
 void GraphicsPipeline::buildRenderQueue(const Frustum& frustum) {
 	m_renderQueue.clear();
 	m_shadowCasters.clear();
+	m_hiddenMeshes = 0;
 	m_visibleParticleEmitters.clear();
 	m_frustumCuller.beginFrame(frustum);
 	const Matrix4 view = m_camera->getViewMatrix();
 	for (MeshComponent* component : m_meshes) {
 		WorldObject* object = component->world_object();
+		if (!object->isVisibleInHierarchy()) {
+			m_hiddenMeshes += static_cast<uint32_t>(component->getMeshCount());
+			continue;
+		}
 		const Matrix4& model = object->getTransformMatrix();
 		// Skinned meshes without an animation component draw in bind pose.
 		SkeletalAnimationComponent* skeletal = findSkeletalAnimation(object);
@@ -227,6 +239,11 @@ void GraphicsPipeline::buildRenderQueue(const Frustum& frustum) {
 
 	for (ParticleEmitter* emitter : m_particleEmitters) {
 		if (emitter == nullptr || emitter->getActiveCount() == 0) continue;
+		// Hidden emitters keep simulating; they are only not drawn.
+		if (emitter->world_object() &&
+			!emitter->world_object()->isVisibleInHierarchy()) {
+			continue;
+		}
 		if (!m_frustumCuller.testParticleEmitter(emitter->getWorldBounds())) {
 			continue;
 		}
@@ -238,8 +255,29 @@ std::vector<LightSnapshot> GraphicsPipeline::snapshotLights() {
 	std::vector<LightSnapshot> snapshots;
 	snapshots.reserve(m_lights.size());
 	for (LightComponent* light : m_lights) {
+		if (light->world_object() &&
+			!light->world_object()->isVisibleInHierarchy()) {
+			continue;
+		}
 		snapshots.push_back(snapshotLight(*light));
 	}
 	return snapshots;
+}
+
+void GraphicsPipeline::setFrameTime(double seconds, float delta) {
+	m_shaderTime = seconds;
+	m_shaderDelta = delta;
+	++m_shaderFrame;
+}
+
+void GraphicsPipeline::publishFrameStats() {
+	FrameStats stats = frame_stats::current();
+	const CullingStats& culling = m_frustumCuller.getStats();
+	stats.visibleMeshes = culling.rendered;
+	stats.culledMeshes = culling.culled;
+	stats.hiddenMeshes = m_hiddenMeshes;
+	stats.shadowCasters = static_cast<uint32_t>(m_shadowCasters.size());
+	stats.lights = m_lastLightCount;
+	m_lastFrameStats = stats;
 }
 }  // namespace bird

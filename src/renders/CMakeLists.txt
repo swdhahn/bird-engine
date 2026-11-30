@@ -13,6 +13,10 @@ add_library(
   generic/ShaderBinary.h
   generic/Buffer.h
   generic/RawBuffer.h
+  generic/HostRawBuffer.h
+  generic/HostMesh.h
+  generic/FrameStats.h
+  generic/FrameStats.cpp
   generic/RawBuffer.cpp
   generic/Mesh.cpp
   generic/Mesh.h
