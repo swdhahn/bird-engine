@@ -666,4 +666,19 @@ void runJointAccessIntegrationChecks(int animationAddr) {
   if ((swordPos.x - 4).abs() > 1e-4 || swordPos.y.abs() > 1e-4) {
     throw StateError('Attachment did not follow the joint: $swordPos');
   }
+
+  // Invalid input surfaces as a catchable exception (exception bridge).
+  try {
+    animation.setJointLocalRotations(
+        Uint32List.fromList([0, 1]), Float32List.fromList([0, 0, 0, 1]));
+    throw StateError('Mismatched bulk sizes should have thrown');
+  } on BirdNativeException catch (e) {
+    if (e.type != 'std::invalid_argument') throw StateError('Got $e');
+  }
+  try {
+    animation.getJointWorldPosition(99);
+    throw StateError('Out-of-range joint should have thrown');
+  } on BirdNativeException catch (e) {
+    if (e.type != 'std::out_of_range') throw StateError('Got $e');
+  }
 }
