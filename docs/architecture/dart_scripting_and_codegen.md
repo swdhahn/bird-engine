@@ -94,6 +94,29 @@ During normal C++ compilation, `BIRD_NO_EXPORT` expands to nothing. When `DartAp
 
 ---
 
+## C++ Exceptions Across the FFI Boundary
+
+An exception must never unwind through an `extern "C"` frame into the Dart VM, because doing so terminates the process. Every generated method, constructor and free-function wrapper therefore runs its body inside `try { ... } catch (...)`:
+
+1. **C++ side:** the catch records the demangled exception type and `what()` text, sets a pending-error flag, and returns a zero value (`nullptr`, `0`, `{}`).
+2. **Dart side:** each binding in `bindings.dart` reads the flag right after the native call. The read is a single memory load through a pointer cached from `bird_error_pending_flag()`, so the success path adds no extra FFI call. When the flag is set, the binding reads the error, clears it and throws `BirdNativeException(type, message)`.
+
+```dart
+try {
+  createMeshFromArrays(positions, Uint32List.fromList([0, 1, 99]), material);
+} on BirdNativeException catch (e) {
+  print(e.type);     // std::invalid_argument
+  print(e.message);  // createMeshFromArrays: indices[2] = 99 exceeds vertex count 4
+}
+```
+
+An uncaught `BirdNativeException` inside a `BirdScript` lifecycle method is handled like any other script error: it is logged, and that script is disabled while the engine keeps running.
+
+> [!NOTE]
+> Field getters and setters, shared-ref helpers and destructors are not wrapped; they do not throw. The flag is reached through its address rather than an exported variable, because with `-Bsymbolic` copy relocation an executable would read its own duplicate. Error state is process-global, which assumes engine calls come from one isolate thread, as they do today.
+
+---
+
 ## Memory & Ownership Across C++ and Dart
 
 All generated proxy classes inherit from `BirdNativeObject`:
