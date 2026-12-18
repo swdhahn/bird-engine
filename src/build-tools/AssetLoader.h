@@ -66,6 +66,13 @@ class AssetLoader {
 	 * Reads an image file and writes a serialized .bird texture file.
 	 */
 	void loadTexture(const std::string& path);
+	/**
+	 * Bakes a grayscale <name>.height.png (8- or 16-bit) into the 16-bit
+	 * heightmap format read by HeightField::loadHeightmap.
+	 *
+	 * @throws std::runtime_error when the image cannot be read or written.
+	 */
+	void loadHeightmap(const std::string& path);
 
 	void loadSound(const std::string& path);
 

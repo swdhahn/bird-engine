@@ -15,10 +15,15 @@
 #include <platform/Clock.h>
 #include <renders/GraphicsPipeline.h>
 #include <renders/generic/EnvironmentMap.h>
+#include <renders/generic/ShaderMaterial.h>
 #include <scene/components/ParticleEmitter.h>
 #include <serialization/Json.h>
 #include <serialization/SaveGame.h>
 #include <serialization/SceneSerializer.h>
+#include <terrain/HeightField.h>
+#include <terrain/TerrainComponent.h>
+#include <terrain/TerrainMaterial.h>
+#include <terrain/TerrainNoise.h>
 #include <physics/CharacterControllerComponent.h>
 #include <physics/CollisionShape.h>
 #include <physics/PhysicsWorld.h>
@@ -1461,6 +1466,147 @@ void build(bird::Scene* scene) {
 
 }  // namespace patrol
 
+namespace landscape {
+
+constexpr const char* kValleyHeightmap = "assets/terrain/valley.height.png";
+constexpr const char* kLavaShader = "assets/shaders/showcase_lava.frag";
+/** 16 x 16 chunks of 32 quads at 2 m: a 1024 m square around the village. */
+constexpr uint32_t kSamples = 16 * 32 + 1;
+constexpr float kSpacing = 2.0f;
+constexpr float kSize = (kSamples - 1) * kSpacing;
+constexpr float kValleyFloor = -16.0f;
+constexpr float kMountainHeight = 150.0f;
+/** Centered on the village map (at z = 30). */
+const bird::Vector3 kOrigin(-kSize * 0.5f, 0.0f, 30.0f - kSize * 0.5f);
+
+/** Feeds elapsed time to a ShaderMaterial's customParams[0].x. */
+class ShaderClockScript : public bird::ProcessScript<bird::WorldObject> {
+   public:
+	explicit ShaderClockScript(std::shared_ptr<bird::ShaderMaterial> material)
+		: m_material(std::move(material)) {}
+
+	void init() override {}
+	void deinit() override {}
+
+	void process(float delta) override {
+		m_time += delta;
+		m_material->setParameter(0, bird::Vector4(m_time, 0.0f, 0.0f, 0.0f));
+	}
+
+   private:
+	std::shared_ptr<bird::ShaderMaterial> m_material;
+	float m_time = 0.0f;
+};
+
+/**
+ * Both height sources together: the baked valley heightmap (an authored
+ * 16-bit PNG) gives the mountain ring, and seeded fractal noise adds
+ * detail that grows with altitude so the valley floor stays smooth.
+ */
+bird::_ref<bird::HeightField> buildHeights() {
+	using namespace bird;
+	const auto valley = HeightField::loadHeightmap(kValleyHeightmap, kSize / 256.0f,
+												   kMountainHeight, kValleyFloor);
+	TerrainNoiseSettings detail;
+	detail.seed = 2026;
+	detail.amplitude = 9.0f;
+	detail.frequency = 0.015f;
+	detail.octaves = 5;
+	detail.ridged = true;
+	const TerrainNoise noise(detail);
+	auto heights = std::make_shared<HeightField>(kSamples, kSamples, kSpacing);
+	for (uint32_t z = 0; z < kSamples; z++) {
+		for (uint32_t x = 0; x < kSamples; x++) {
+			const float lx = x * kSpacing, lz = z * kSpacing;
+			const float h = valley->getHeightAt(lx, lz);
+			const float rise = std::clamp((h - kValleyFloor) / 40.0f, 0.0f, 1.0f);
+			heights->setSample(x, z, h + noise.sample(lx, lz) * rise);
+		}
+	}
+	return heights;
+}
+
+/** Grass on gentle lowland, dirt on slopes, rock on cliffs, snow on peaks. */
+bird::_ref<bird::TerrainMaterial> buildMaterial(const bird::HeightField& heights) {
+	using namespace bird;
+	auto material = TerrainMaterial::create(512);
+	const struct {
+		Vector3 tint;
+		float roughness;
+	} looks[4] = {{{0.20f, 0.34f, 0.11f}, 0.95f},
+				  {{0.36f, 0.27f, 0.17f}, 0.9f},
+				  {{0.33f, 0.32f, 0.31f}, 0.8f},
+				  {{0.88f, 0.90f, 0.95f}, 0.55f}};
+	for (uint32_t i = 0; i < 4; i++) {
+		TerrainLayer layer;
+		layer.tint = looks[i].tint;
+		layer.roughness = looks[i].roughness;
+		material->setLayer(i, layer);
+	}
+	TerrainSplatMap& splat = material->getSplatMap();
+	TerrainSplatRule grass;
+	grass.maxSlope = 24.0f;
+	grass.maxHeight = 60.0f;
+	grass.blend = 10.0f;
+	TerrainSplatRule dirt;
+	dirt.minSlope = 18.0f;
+	dirt.maxSlope = 36.0f;
+	dirt.blend = 6.0f;
+	dirt.strength = 0.8f;
+	TerrainSplatRule rock;
+	rock.minSlope = 34.0f;
+	rock.blend = 6.0f;
+	TerrainSplatRule snow;
+	snow.minHeight = 95.0f;
+	snow.maxSlope = 45.0f;
+	snow.blend = 18.0f;
+	splat.setRule(0, grass);
+	splat.setRule(1, dirt);
+	splat.setRule(2, rock);
+	splat.setRule(3, snow);
+	splat.generateFromRules(heights);
+	return material;
+}
+
+/**
+ * The valley terrain (LOD, splatting, colliders) and a lava cube drawn by a
+ * custom ShaderMaterial.
+ *
+ * @return The terrain, painted by the showcase controls.
+ * @throws std::runtime_error when the heightmap bake is missing.
+ */
+bird::TerrainComponent* build(bird::Scene* scene) {
+	using namespace bird;
+	const auto heights = buildHeights();
+	TerrainSettings settings;
+	settings.chunkQuads = 32;
+	settings.lodLevels = 4;
+	settings.lodDistance = 120.0f;
+	auto terrainComponent =
+		_own_mk<TerrainComponent>(heights, buildMaterial(*heights), settings);
+	TerrainComponent* terrain = terrainComponent.get();
+	auto terrainObject = _own_mk<Scene>();
+	terrainObject->setName("Valley Terrain");
+	terrainObject->setWorldPosition(kOrigin);
+	terrainObject->addComponent(std::move(terrainComponent));
+	scene->addChild(std::move(terrainObject));
+
+	auto lava = ShaderMaterial::create(kLavaShader);
+	lava->setParameter(1, Vector4(1.0f, 0.32f, 0.05f, 6.0f));  // glow color, strength
+	auto mesh = _own_mk<MeshComponent>(RESOURCE_MANAGER->loadMesh("assets/models/cube.obj"));
+	mesh->setAllMaterials(lava);
+	auto cube = _own_mk<WorldObject>();
+	cube->setName("Lava Cube (ShaderMaterial)");
+	cube->addComponent(std::move(mesh));
+	cube->addComponent(_own_mk<ShaderClockScript>(lava));
+	cube->setWorldPosition(Vector3(9.5f, -1.0f, -11.0f));
+	cube->setScale(Vector3(0.7f));
+	scene->addChild(std::move(cube));
+	return terrain;
+}
+
+}  // namespace landscape
+
 namespace showcase {
 
 constexpr const char* kAppName = "BirdShowcase";
@@ -1478,10 +1624,12 @@ constexpr size_t kHudLines = 5;
 class ShowcaseScript : public bird::ProcessScript<bird::WorldObject> {
    public:
 	ShowcaseScript(bird::Camera* camera, bird::ParticleEmitter* sparks,
+				   bird::TerrainComponent* terrain,
 				   std::array<bird::UILabel*, kHudLines> hud)
-		: m_camera(camera), m_sparks(sparks), m_hud(hud) {
+		: m_camera(camera), m_sparks(sparks), m_terrain(terrain), m_hud(hud) {
 		m_hud[kHudLines - 1]->setText(
-			"N: navmesh   B: sparks   M: mute   F9: save   F10: load camera");
+			"N: navmesh   B: sparks   P: paint terrain   M: mute   F9: save   "
+			"F10: load camera");
 	}
 
 	void init() override {
@@ -1508,6 +1656,8 @@ class ShowcaseScript : public bird::ProcessScript<bird::WorldObject> {
 			m_sparks->emitBurst(160);
 			m_message = "Particles: 160-spark burst";
 		}
+		// Held, not edge-triggered: dragging the view paints a trail.
+		if (input()->getActionValue("showcase_paint") > 0.5f) paintTerrain();
 		if (pressed("showcase_mute", m_muteHeld)) toggleMute();
 		if (pressed("showcase_save", m_saveHeld)) save();
 		if (pressed("showcase_load", m_loadHeld)) loadCamera();
@@ -1531,6 +1681,21 @@ class ShowcaseScript : public bird::ProcessScript<bird::WorldObject> {
 			audio->playOneShot3D(kImpactSound, payload.getVector3("point"),
 								 bird::AudioBus::kSFX, 0.5f);
 		}
+	}
+
+	/** Paints the dirt layer where the camera looks, on the full-resolution surface. */
+	void paintTerrain() {
+		const bird::Quaternion rotation =
+			m_camera->getWorldRotation() * m_camera->getLocalRotation();
+		const bird::Vector3 forward = rotation * bird::Vector3(0, 0, -1);
+		const auto hit = m_terrain->raycast(m_camera->getWorldPosition(), forward, 900.0f);
+		if (!hit) {
+			m_message = "Paint: aim at the terrain";
+			return;
+		}
+		m_terrain->paintLayer(hit->position, 10.0f, 1, 0.25f);
+		m_message = "Paint: dirt at " + std::to_string(int(hit->position.x)) + ", " +
+					std::to_string(int(hit->position.z));
 	}
 
 	void toggleMute() {
@@ -1585,7 +1750,8 @@ class ShowcaseScript : public bird::ProcessScript<bird::WorldObject> {
 		m_hud[1]->setText("Profiler  " + std::to_string(int(profile.averageFps)) +
 						  " fps   p95 " + std::to_string(int(profile.p95FrameTimeMs)) +
 						  " ms   agents " +
-						  std::to_string(scene()->getNavWorld()->getAgentCount()));
+						  std::to_string(scene()->getNavWorld()->getAgentCount()) +
+						  "   terrain tris " + std::to_string(m_terrain->getTriangleCount()));
 		m_hud[2]->setText("Events  contacts " + std::to_string(m_contacts) +
 						  "   footsteps " + std::to_string(m_footsteps));
 		m_hud[3]->setText(m_message);
@@ -1593,6 +1759,7 @@ class ShowcaseScript : public bird::ProcessScript<bird::WorldObject> {
 
 	bird::Camera* m_camera;
 	bird::ParticleEmitter* m_sparks;
+	bird::TerrainComponent* m_terrain;
 	std::array<bird::UILabel*, kHudLines> m_hud;
 	std::string m_message = "Edit assets/ in a Debug build to hot-reload them";
 	uint64_t m_contacts = 0;
@@ -1609,6 +1776,7 @@ class ShowcaseScript : public bird::ProcessScript<bird::WorldObject> {
 void addActions() {
 	bird::INPUT->addAction(bird::Action("showcase_nav").addKey(KEY_N));
 	bird::INPUT->addAction(bird::Action("showcase_sparks").addKey(KEY_B));
+	bird::INPUT->addAction(bird::Action("showcase_paint").addKey(KEY_P));
 	bird::INPUT->addAction(bird::Action("showcase_mute").addKey(KEY_M));
 	bird::INPUT->addAction(bird::Action("showcase_save").addKey(KEY_F9));
 	bird::INPUT->addAction(bird::Action("showcase_load").addKey(KEY_F10));
@@ -1616,7 +1784,7 @@ void addActions() {
 
 /** Adds the bottom-left systems overlay and its controller. */
 void build(bird::Scene* scene, bird::Camera* camera, bird::ParticleEmitter* sparks,
-		   bird::UIManager* ui, const HudInsets& insets) {
+		   bird::TerrainComponent* terrain, bird::UIManager* ui, const HudInsets& insets) {
 	using namespace bird;
 	addActions();
 	auto* column = ui->getRoot()->add<UIStack>(UIAxis::Vertical);
@@ -1631,7 +1799,7 @@ void build(bird::Scene* scene, bird::Camera* camera, bird::ParticleEmitter* spar
 	}
 	auto controller = _own_mk<WorldObject>();
 	controller->setName("Showcase Controller");
-	controller->addComponent(_own_mk<ShowcaseScript>(camera, sparks, hud));
+	controller->addComponent(_own_mk<ShowcaseScript>(camera, sparks, terrain, hud));
 	scene->addChild(std::move(controller));
 }
 
@@ -1898,7 +2066,8 @@ class MainScript : public bird::Script<bird::Scene> {
 		playground::build(object(), camera, ui, insets);
 		bird::ParticleEmitter* sparks = effects::build(object());
 		patrol::build(object());
-		showcase::build(object(), camera, sparks, ui, insets);
+		bird::TerrainComponent* terrain = landscape::build(object());
+		showcase::build(object(), camera, sparks, terrain, ui, insets);
 		fixes::build(object(), camera, ui, insets);
 		// BIRD_PHYSICS_DEBUG=1 starts with collider wireframes on (G toggles).
 		if (std::getenv("BIRD_PHYSICS_DEBUG") != nullptr) {

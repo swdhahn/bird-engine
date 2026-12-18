@@ -162,6 +162,10 @@ Buffer<MaterialUBOData>* Material::acquireUniformBuffer() {
 	return m_uniformBuffer.get();
 }
 
+Shader* Material::getSurfaceProgram(bool /*skinned*/) {
+	return nullptr;
+}
+
 void Material::swapFrom(Material& other) {
 	m_baseColor = other.m_baseColor;
 	m_emissive = other.m_emissive;

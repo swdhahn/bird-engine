@@ -18,7 +18,8 @@ GLBuffer::GLBuffer(BufferMode bufferMode, void* pData, size_t size,
 				   uint16_t dataSize)
 	: RawBuffer(bufferMode, pData, size, dataSize),
 	  m_bufferId(0),
-	  m_bufferTarget(0) {
+	  m_bufferTarget(0),
+	  m_storageAllocated(false) {
 	glGenBuffers(1, &m_bufferId);
 
 	if (bufferMode & BUFFER_ARRAY) {
@@ -59,6 +60,7 @@ void GLBuffer::initialize() {
 		glBindBufferRange(m_bufferTarget, m_bindingPoint, m_bufferId, 0,
 						  m_size * m_dataSize);
 	}
+	m_storageAllocated = true;
 }
 
 void GLBuffer::initialize(void* pData, size_t size) {
@@ -72,6 +74,7 @@ void GLBuffer::initialize(void* pData, size_t size) {
 		glBindBufferRange(m_bufferTarget, m_bindingPoint, m_bufferId, 0,
 						  size * m_dataSize);
 	}
+	m_storageAllocated = true;
 }
 
 void GLBuffer::update(void* pData, size_t size, uint32_t offset) {

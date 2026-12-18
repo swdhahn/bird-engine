@@ -43,6 +43,13 @@ struct SerializationContext {
 	PrefabManager* prefabManager = nullptr;
 
 	/**
+	 * Directory of the scene file being saved or loaded. Empty for an
+	 * in-memory archive. Terrain packages written beside the scene resolve
+	 * relative paths against this directory.
+	 */
+	std::string assetDirectory;
+
+	/**
 	 * Remaps an EntityRef using uuidRemap if present.
 	 * External references not in uuidRemap are returned unchanged.
 	 */

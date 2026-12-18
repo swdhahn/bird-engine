@@ -3,6 +3,7 @@
 #include <stdexcept>
 
 #include "../../animation/skeletal/Skeleton.h"
+#include "../generic/Material.h"
 
 namespace bird::gl {
 
@@ -40,18 +41,24 @@ void GLSkinningBlock::upload(const std::vector<Matrix3x4>& palette) {
 
 GLMeshPrograms::GLMeshPrograms(std::shared_ptr<Shader> rigid,
 							   std::shared_ptr<Shader> skinned,
-							   GLSkinningBlock& skinning)
+							   GLSkinningBlock& skinning,
+							   SurfaceOverride surfaceOverride)
 	: m_rigid(std::move(rigid)),
 	  m_skinned(std::move(skinned)),
-	  m_skinning(skinning) {
+	  m_skinning(skinning),
+	  m_surfaceOverride(surfaceOverride) {
 	if (!m_rigid || !m_skinned) {
 		throw std::invalid_argument("GLMeshPrograms: both programs required");
 	}
 }
 
 GLShader& GLMeshPrograms::prepare(const RenderItem& item) {
-	auto& program =
-		static_cast<GLShader&>(item.isSkinned() ? *m_skinned : *m_rigid);
+	Shader* custom = nullptr;
+	if (m_surfaceOverride == SurfaceOverride::Allow && item.material != nullptr) {
+		custom = item.material->getSurfaceProgram(item.isSkinned());
+	}
+	auto& program = static_cast<GLShader&>(
+		custom != nullptr ? *custom : (item.isSkinned() ? *m_skinned : *m_rigid));
 	if (&program != m_bound) {
 		program.bind();
 		m_bound = &program;

@@ -27,6 +27,8 @@ constexpr uint32_t UBO_BINDING_MATERIAL = 1;
 constexpr uint32_t UBO_BINDING_LIGHTS = 2;
 constexpr uint32_t UBO_BINDING_SHADOWS = 3;
 constexpr uint32_t UBO_BINDING_SKINNING = 4;
+/** ShaderMaterial parameter block (include/custom_material.glsl). */
+constexpr uint32_t UBO_BINDING_CUSTOM_MATERIAL = 5;
 
 constexpr uint32_t SAMPLER_BINDING_GBUFFER_ALBEDO = 5;
 constexpr uint32_t SAMPLER_BINDING_GBUFFER_NORMAL = 6;
@@ -101,6 +103,15 @@ struct MaterialUBOData {
 static_assert(offsetof(MaterialUBOData, metallic) == 32, "std140 drift");
 static_assert(offsetof(MaterialUBOData, textureMask) == 52, "std140 drift");
 static_assert(sizeof(MaterialUBOData) == 64, "std140 drift");
+
+/** Number of vec4 parameters a ShaderMaterial exposes to its shader. */
+constexpr uint32_t CUSTOM_MATERIAL_PARAMETER_COUNT = 16;
+
+/** std140 mirror of the CustomMaterial block in include/custom_material.glsl. */
+struct CustomMaterialUBOData {
+	Vector4 params[CUSTOM_MATERIAL_PARAMETER_COUNT];
+};
+static_assert(sizeof(CustomMaterialUBOData) == 256, "std140 drift");
 
 /**
  * Per-draw object transform (push constants). The normal matrix occupies

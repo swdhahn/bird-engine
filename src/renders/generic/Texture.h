@@ -149,6 +149,18 @@ class Texture : public Resource {
 	 */
 	BIRD_NO_EXPORT virtual void swapFrom(Texture& other);
 
+	/**
+	 * Replaces a rectangle of an existing FORMAT_8RGBA image.
+	 * `pixels` is tightly packed RGBA, `width` * `height` * 4 bytes.
+	 *
+	 * @throws std::invalid_argument when the rectangle is empty or outside
+	 *         the image, or the format is not FORMAT_8RGBA.
+	 * @throws std::logic_error when the texture has mipmaps or the backend
+	 *         cannot update a sub-rectangle.
+	 */
+	virtual void updateRegion(uint32_t x, uint32_t y, uint32_t width, uint32_t height,
+							  const uint8_t* pixels);
+
    protected:
 	uint8_t* m_pData;
 	uint32_t m_width, m_height;

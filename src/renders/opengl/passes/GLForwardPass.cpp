@@ -13,7 +13,7 @@ GLForwardPass::GLForwardPass(ResourceManager& resources,
 									  "assets/shaders/forward.frag"),
 				 resources.loadShader("assets/shaders/mesh_skinned.vert",
 									  "assets/shaders/forward.frag"),
-				 skinning),
+				 skinning, GLMeshPrograms::SurfaceOverride::Allow),
 	  m_particleRenderer(resources) {}
 
 void GLForwardPass::execute(

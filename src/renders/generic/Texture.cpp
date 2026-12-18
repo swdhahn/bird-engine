@@ -237,4 +237,9 @@ void Texture::swapFrom(Texture& other) {
 	std::swap(m_format, other.m_format);
 }
 
+void Texture::updateRegion(uint32_t, uint32_t, uint32_t, uint32_t, const uint8_t*) {
+	throw std::logic_error(
+		"Texture::updateRegion: this texture cannot accept a partial upload");
+}
+
 }  // namespace bird
