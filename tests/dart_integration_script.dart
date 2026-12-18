@@ -615,6 +615,21 @@ void runMeshArraysIntegrationChecks() {
     throw StateError('Mesh built from arrays lost its material');
   }
 
+  // A C++ exception surfaces as a catchable Dart exception, and the next
+  // call starts clean.
+  try {
+    createMeshFromArrays(positions, Uint32List.fromList([0, 1, 9]), material);
+    throw StateError('Out-of-range index should have thrown');
+  } on BirdNativeException catch (e) {
+    if (e.type != 'std::invalid_argument' ||
+        !e.message.contains('exceeds vertex count')) {
+      throw StateError('Unexpected native exception: $e');
+    }
+  }
+  final recovered = createMeshFromArrays(positions, indices, material);
+  if (recovered == null) throw StateError('Call after an exception failed');
+  recovered.dispose();
+
   entity.dispose();
   computed.dispose();
   textured.dispose();

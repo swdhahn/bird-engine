@@ -55,6 +55,33 @@ TEST(DartIntegrationTest, GeneratedCWrapperRoundTrip) {
 	bird_Scene_delete(scenePtr);
 }
 
+TEST(DartIntegrationTest, CWrapperReportsCppExceptionsInsteadOfTerminating) {
+	void* material = bird_Material_create();
+	ASSERT_NE(material, nullptr);
+	const float positions[] = {0, 0, 0, 1, 0, 0, 0, 0, 1};
+	const uint32_t badIndices[] = {0, 1, 7};
+	const int32_t* pending = bird_error_pending_flag();
+	ASSERT_EQ(*pending, 0);
+
+	void* mesh = bird_fn_createMeshFromArrays(
+			positions, 9, badIndices, 3, material, nullptr, 0, nullptr, 0);
+	EXPECT_EQ(mesh, nullptr);
+	EXPECT_EQ(*pending, 1);
+	EXPECT_STREQ(bird_error_type(), "std::invalid_argument");
+	EXPECT_NE(std::string(bird_error_message()).find("exceeds vertex count"), std::string::npos);
+	bird_error_clear();
+	EXPECT_EQ(*pending, 0);
+	EXPECT_STREQ(bird_error_message(), "");
+
+	const uint32_t goodIndices[] = {0, 2, 1};
+	mesh = bird_fn_createMeshFromArrays(
+			positions, 9, goodIndices, 3, material, nullptr, 0, nullptr, 0);
+	EXPECT_NE(mesh, nullptr);
+	EXPECT_EQ(*pending, 0);
+	bird_Mesh_ref_delete(mesh);
+	bird_Material_ref_delete(material);
+}
+
 TEST(DartIntegrationTest, GeneratedDartContainsCppDocumentation) {
 	fs::path genDir = fs::path(BIRD_SOURCE_DIR) / "dart" / "bird_engine" /
 					  "lib" / "src" / "generated";

@@ -283,7 +283,7 @@ scene.addChild(ground);
 - `normals`, when given, matches `positions` in length; `textureCoords` holds one uv pair per vertex.
 - A material is required, because a mesh without one is never drawn. `MeshComponent.setMaterial` can swap it later.
 - Any `List<double>` / `List<int>` works, but `Float32List` / `Uint32List` copy across the FFI boundary in one block, which matters for large meshes.
-- Malformed input (wrong lengths, out-of-range indices, NaN or infinite values) is rejected with `std::invalid_argument` in C++, so check sizes in Dart before calling.
+- Malformed input (wrong lengths, out-of-range indices, NaN or infinite values) throws a `BirdNativeException` whose `type` is `std::invalid_argument`; catch it like any Dart exception.
 
 ---
 
