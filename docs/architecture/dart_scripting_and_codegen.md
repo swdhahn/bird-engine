@@ -44,6 +44,7 @@ flowchart TD
 | `_ref<T>` (`std::shared_ptr<T>`) | `void*` (`std::shared_ptr<T>*`) | `<T>Ref` (`BirdNativeObject`) | Heap-allocated shared pointer handle freed by `NativeFinalizer`. |
 | `std::optional<T>` return | `void*` (`nullptr` when empty) | `T?` (`owned: true`) | Used for queries like `PhysicsWorld.raycast()` and `shapeCast()`. |
 | `std::vector<int>` / `std::vector<std::string>` | `BInt32List` / `BStrList` | `List<int>` / `List<String>` | Freed immediately after copying to Dart `List`. |
+| `std::vector<float>` / `std::vector<uint32_t>` (params only) | `(const float*, int32_t)` / `(const uint32_t*, int32_t)` | `List<double>` / `List<int>` | Bulk-copied into an arena buffer per call; `Float32List` / `Uint32List` arguments copy as one block. A `= {}` default becomes an optional `const []`. |
 | `std::vector<T*>` / `std::vector<_own<T>>` / `std::vector<T>` / `std::vector<_ref<T>>` | `BPtrList` (return), `(void* const*, int32_t)` (param) | `List<T>` / `List<TRef>` | Preserves ownership semantics per element kind. |
 | `std::function<void(Args...)>` | `void*` (function pointer) | `void Function(Args...)` | Backed by `NativeCallable.isolateLocal` + `BirdScopedDartIsolate` in C++. |
 | Public fields & `static constexpr` | `*_get_<field>` / `*_set_<field>` | `get` / `set` properties | `const` / `constexpr` fields emit read-only getters (e.g. `UIAlignment.TopLeft`). |

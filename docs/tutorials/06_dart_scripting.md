@@ -256,6 +256,37 @@ Events.emitImmediate('ui.play_sound', {'clip': 'coin_pickup'});
 
 ---
 
+## Step 6: Building Meshes from Raw Vertex Data
+
+`createMeshFromArrays` turns flat vertex arrays into a mesh at runtime, for procedural or generated geometry:
+
+```dart
+import 'dart:typed_data';
+
+final material = Material.create()!; // or resourceManager!.loadMaterial(path)
+
+// Unit quad in the XZ plane: xyz per vertex, three indices per triangle.
+final positions = Float32List.fromList([0, 0, 0, 0, 0, 1, 1, 0, 1, 1, 0, 0]);
+final indices = Uint32List.fromList([0, 1, 2, 0, 2, 3]);
+final uvs = Float32List.fromList([0, 0, 0, 1, 1, 1, 1, 0]);
+
+// Normals and UVs are optional; omitted normals are computed (smooth,
+// area-weighted). Pass `const []` to skip normals but still supply UVs.
+final mesh = createMeshFromArrays(positions, indices, material, const [], uvs)!;
+
+final ground = WorldObject();
+ground.addComponent(MeshComponent.fromMeshRef(mesh));
+scene.addChild(ground);
+```
+
+- `positions` holds xyz triplets; `indices` is a triangle list (a multiple of 3, each index below the vertex count).
+- `normals`, when given, matches `positions` in length; `textureCoords` holds one uv pair per vertex.
+- A material is required, because a mesh without one is never drawn. `MeshComponent.setMaterial` can swap it later.
+- Any `List<double>` / `List<int>` works, but `Float32List` / `Uint32List` copy across the FFI boundary in one block, which matters for large meshes.
+- Malformed input (wrong lengths, out-of-range indices, NaN or infinite values) is rejected with `std::invalid_argument` in C++, so check sizes in Dart before calling.
+
+---
+
 ## Further Reading
 
 - **[Event & Messaging System Architecture](../architecture/event_bus.md)**: Queued vs. immediate events, payload conventions, C++/Dart interoperability, and automatic lifecycle cleanup.

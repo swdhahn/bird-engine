@@ -45,7 +45,9 @@ add_library(
   generic/ShadowPlanner.h
   generic/ShadowPlanner.cpp
   generic/PrimitiveMeshes.h
-  generic/PrimitiveMeshes.cpp)
+  generic/PrimitiveMeshes.cpp
+  generic/MeshArrays.cpp
+  generic/MeshArrays.h)
 
 # add_subdirectory(vulkan)
 

@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:bird_engine/bird_engine.dart';
 
 void main() {}
@@ -587,4 +588,35 @@ void runNavigationIntegrationChecks() {
   agentSettings.dispose();
   navMesh.dispose();
   navServer.dispose();
+}
+
+/// Builds a quad from raw vertex arrays in Dart and attaches it to an entity.
+@pragma('vm:entry-point')
+void runMeshArraysIntegrationChecks() {
+  final material = Material.create()!;
+  final positions = Float32List.fromList([0, 0, 0, 0, 0, 1, 1, 0, 1, 1, 0, 0]);
+  final indices = Uint32List.fromList([0, 1, 2, 0, 2, 3]);
+  final uvs = <double>[0, 0, 0, 1, 1, 1, 1, 0];
+
+  final computed = createMeshFromArrays(positions, indices, material);
+  final textured =
+      createMeshFromArrays(positions, indices, material, const [], uvs);
+  if (computed == null || textured == null) {
+    throw StateError('createMeshFromArrays returned null');
+  }
+
+  final entity = WorldObject();
+  final meshes = MeshComponent.fromMeshRefList([computed, textured]);
+  entity.addComponent(meshes);
+  if (meshes.getMeshCount() != 2) {
+    throw StateError('Expected 2 meshes, got ${meshes.getMeshCount()}');
+  }
+  if (meshes.getMaterial(0) == null) {
+    throw StateError('Mesh built from arrays lost its material');
+  }
+
+  entity.dispose();
+  computed.dispose();
+  textured.dispose();
+  material.dispose();
 }
