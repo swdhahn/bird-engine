@@ -1,11 +1,11 @@
+#include <assimp/postprocess.h>
+#include <assimp/scene.h>
 #include <gtest/gtest.h>
 
 #include <assimp/Importer.hpp>
-#include <assimp/postprocess.h>
-#include <assimp/scene.h>
-
 #include <memory>
 #include <sstream>
+#include <string>
 
 #include "../src/animation/skeletal/SkeletalAnimator.h"
 #include "../src/animation/skeletal/SkeletalAsset.h"
@@ -93,6 +93,35 @@ TEST(SkeletalImport, ExtractsSkeletonClipsAndSkinFromGltf) {
 		EXPECT_NEAR(weights[0] + weights[1] + weights[2] + weights[3], 1.0f,
 					1e-5f);
 	}
+}
+
+TEST(SkeletalImport, KeepsUnweightedJointsUnderTheRig) {
+	// Adds "socket" under tip and "prop" (a mesh node) under socket; no
+	// vertex is weighted to either, like Chest_Attachment on a character.
+	std::string data(kRiggedTriangle);
+	const std::string tipNode = R"({"name":"tip","translation":[0,1,0]})";
+	const size_t at = data.find(tipNode);
+	ASSERT_NE(at, std::string::npos);
+	data.replace(at, tipNode.size(), R"({"name":"tip","translation":[0,1,0],"children":[4]})");
+	const std::string meshNode = R"({"name":"Mesh","mesh":0,"skin":0})";
+	const size_t meshAt = data.find(meshNode);
+	ASSERT_NE(meshAt, std::string::npos);
+	data.insert(meshAt + meshNode.size(),
+			R"(,{"name":"socket","translation":[0,0.5,0],"children":[5]},)"
+			R"({"name":"prop","mesh":0})");
+
+	Assimp::Importer importer;
+	const aiScene* scene = importer.ReadFileFromMemory(data.data(), data.size(),
+			aiProcess_Triangulate | aiProcess_JoinIdenticalVertices | aiProcess_LimitBoneWeights,
+			"gltf");
+	ASSERT_NE(scene, nullptr) << importer.GetErrorString();
+	const SkeletalAsset asset = extractSkeletalAsset(*scene);
+	const Skeleton& skeleton = *asset.skeleton;
+	const int32_t socket = skeleton.findJoint("socket");
+	ASSERT_GE(socket, 0);
+	EXPECT_EQ(skeleton.getParent(socket), skeleton.findJoint("tip"));
+	EXPECT_NEAR(skeleton.getRestPose().joints[socket].translation.y, 0.5f, 1e-5f);
+	EXPECT_EQ(skeleton.findJoint("prop"), -1);	// a mesh node is not a joint
 }
 
 TEST(SkeletalImport, RoundTripsAndAnimatesTheSkinnedTriangle) {

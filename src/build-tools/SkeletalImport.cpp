@@ -50,6 +50,21 @@ void requireWithAncestors(const aiNode* node,
 	}
 }
 
+/**
+ * Marks a bone node's descendants as joints. Assimp lists only weighted
+ * bones, so unweighted joints of the same rig (sockets such as
+ * Chest_Attachment, toe tips) are found through the hierarchy instead.
+ * Nodes carrying meshes are props, not joints, and end the walk.
+ */
+void requireDescendants(const aiNode* node, std::unordered_set<const aiNode*>& required) {
+	for (unsigned i = 0; i < node->mNumChildren; ++i) {
+		const aiNode* child = node->mChildren[i];
+		if (child->mNumMeshes > 0) continue;
+		required.insert(child);
+		requireDescendants(child, required);
+	}
+}
+
 const aiNode* findNode(const aiScene& scene, const aiString& name) {
 	return scene.mRootNode ? scene.mRootNode->FindNode(name) : nullptr;
 }
@@ -204,6 +219,7 @@ SkeletalAsset extractSkeletalAsset(const aiScene& scene) {
 					"' has no matching node");
 			}
 			requireWithAncestors(node, required);
+			requireDescendants(node, required);
 			inverseBinds.emplace(bone.mName.C_Str(), toMatrix(bone.mOffsetMatrix));
 		}
 	}
