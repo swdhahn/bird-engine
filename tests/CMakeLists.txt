@@ -32,7 +32,7 @@ gtest_discover_tests(Bird_unit_tests)
 # Bake tests link the BuildTools library only; no engine runtime or GL.
 # The import test also plays the baked clip, so it compiles the runtime
 # pieces it needs instead of linking the whole engine.
-add_executable(Bird_bake_tests ShaderBakeTest.cpp SkeletalImportTest.cpp
+add_executable(Bird_bake_tests ShaderBakeTest.cpp SkeletalImportTest.cpp ModelBakeTest.cpp
   ${CMAKE_SOURCE_DIR}/src/animation/PlaybackClock.cpp
   ${CMAKE_SOURCE_DIR}/src/animation/skeletal/AnimationParameters.cpp
   ${CMAKE_SOURCE_DIR}/src/animation/skeletal/BoneMask.cpp

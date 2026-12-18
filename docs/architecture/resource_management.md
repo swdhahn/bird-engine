@@ -38,6 +38,11 @@ flowchart TD
 ### Staleness Checking & Incremental Builds
 `BuildTools` tracks content hashes (FNV-1a 64-bit) of source files and all transitive `#include` dependencies. If neither the shader source nor any included files have changed, baking is skipped.
 
+Models are rebaked when the source is newer than its `.bird`, or when `<model>.bake-version` differs from the importer's `kModelImportVersion` (`AssetLoader.cpp`). Bump that constant whenever import output changes for an unchanged source file, so every project rebakes once; commit the `.bake-version` files with the bakes.
+
+### Texture Coordinate Convention
+Textures are stored top row first, so UV `v = 0` is the **top** edge of an image, matching glTF and Direct3D. Model import uses `aiProcess_FlipUVs`, because Assimp otherwise returns bottom-left UVs for every format (its glTF importer even flips glTF's native top-left UVs). Procedural meshes (`createMeshFromArrays`, terrain) use the same top-left convention.
+
 ---
 
 ## 2. The `.bird` Shader Binary Format

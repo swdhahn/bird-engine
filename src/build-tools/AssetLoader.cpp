@@ -202,13 +202,35 @@ void DebugPrintAllTextures(const aiMaterial* mat) {
 namespace {
 
 /**
- * A baked model is current when newer than its source and its first material
- * already uses the versioned PBR layout; older bakes lack tangents and roles.
+ * Version of the model import itself, stored beside each bake in
+ * <model>.bake-version. Bump it whenever import output changes for an
+ * unchanged source file, so every project rebakes once.
+ *   1: implicit (no file); UVs had a bottom-left origin.
+ *   2: UVs use the engine's top-left origin (aiProcess_FlipUVs).
+ */
+constexpr int kModelImportVersion = 2;
+
+std::string bakeVersionPath(const std::string& path) {
+	return path + ".bake-version";
+}
+
+int readBakeVersion(const std::string& path) {
+	std::ifstream in(bakeVersionPath(path));
+	int version = 1;
+	if (in >> version) return version;
+	return 1;
+}
+
+/**
+ * A baked model is current when newer than its source, baked by the current
+ * import version, and its first material already uses the versioned PBR
+ * layout; older bakes lack tangents and roles.
  */
 bool isModelBakeCurrent(const std::string& path) {
 	namespace fs = std::filesystem;
 	const std::string baked = path + ".bird";
 	if (!fs::exists(baked)) return false;
+	if (readBakeVersion(path) != kModelImportVersion) return false;
 	if (fs::last_write_time(baked) < fs::last_write_time(path)) return false;
 	// A skinned model is current only if its skeleton bake is too; static
 	// models never write one, so its absence alone proves nothing.
@@ -356,9 +378,15 @@ void AssetLoader::loadModel(const std::string& path) {
 	// Import without flattening first: PreTransformVertices discards the
 	// node hierarchy, bones and animations that skinned models need.
 	const aiScene* scene = importer.ReadFile(
-		path, aiProcess_CalcTangentSpace | aiProcess_Triangulate |
-				  aiProcess_SortByPType | aiProcess_JoinIdenticalVertices |
-				  aiProcess_FixInfacingNormals | aiProcess_LimitBoneWeights);
+			path, aiProcess_CalcTangentSpace | aiProcess_Triangulate | aiProcess_SortByPType |
+						  aiProcess_JoinIdenticalVertices | aiProcess_FixInfacingNormals |
+						  aiProcess_LimitBoneWeights |
+						  // Textures are stored top row first, so v = 0 is the image's
+						  // top edge. Assimp hands out bottom-left UVs (its glTF
+						  // importer even flips glTF's native top-left ones); this
+						  // converts every format to top-left. It runs before
+						  // CalcTangentSpace, so tangents match the final UVs.
+						  aiProcess_FlipUVs);
 	if (scene == nullptr) {
 		std::cout << "Error loading scene" << std::endl;
 		std::cout << importer.GetErrorString() << std::endl;
@@ -539,6 +567,8 @@ void AssetLoader::loadModel(const std::string& path) {
 	}
 
 	std::cout << "Model Materials Saved!" << std::endl;
+	// Written last, so an interrupted bake is retried.
+	std::ofstream(bakeVersionPath(path), std::ios::trunc) << kModelImportVersion << '\n';
 }
 
 void AssetLoader::loadHeightmap(const std::string& path) {
