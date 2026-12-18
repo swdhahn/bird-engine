@@ -88,6 +88,7 @@ set(BIRD_SCRIPT_HEADERS
     ${CMAKE_SOURCE_DIR}/src/animation/skeletal/RootMotion.h
     ${CMAKE_SOURCE_DIR}/src/animation/skeletal/SkeletalDebugDraw.h
     ${CMAKE_SOURCE_DIR}/src/animation/skeletal/SkeletalAnimationComponent.h
+    ${CMAKE_SOURCE_DIR}/src/animation/skeletal/BoneAttachmentComponent.h
     ${CMAKE_SOURCE_DIR}/src/serialization/PrefabManager.h
     ${CMAKE_SOURCE_DIR}/src/serialization/SceneSerializer.h
     ${CMAKE_SOURCE_DIR}/src/serialization/SaveGame.h

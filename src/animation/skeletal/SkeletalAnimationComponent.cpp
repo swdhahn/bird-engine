@@ -1,10 +1,14 @@
 #include "SkeletalAnimationComponent.h"
 
+#include <algorithm>
 #include <stdexcept>
+#include <string>
 #include <utility>
 
 #include "../../Application.h"
 #include "../../scene/WorldObject.h"
+#include "BoneAttachmentComponent.h"
+#include "SkeletalPoseMath.h"
 
 namespace bird {
 
@@ -48,6 +52,8 @@ void SkeletalAnimationComponent::process(float delta) {
 	if (m_autoApplyRootMotion) {
 		applyRootMotionToOwner();
 	}
+	// After root motion moved the owner, so attachments see its final pose.
+	updateAttachments();
 	if (m_debugDraw && APPLICATION && APPLICATION->getGraphicsPipeline()) {
 		debugDraw(APPLICATION->getGraphicsPipeline()->getDebugDraw());
 	}
@@ -111,6 +117,125 @@ int32_t SkeletalAnimationComponent::findJoint(const std::string& name) const {
 
 Matrix4 SkeletalAnimationComponent::getJointModelMatrix(int32_t joint) const {
 	return m_animator.getJointModelMatrix(joint);
+}
+
+int32_t SkeletalAnimationComponent::getJointCount() const {
+	return m_asset->skeleton->getJointCount();
+}
+
+std::string SkeletalAnimationComponent::getJointName(int32_t joint) const {
+	return m_asset->skeleton->getJointName(joint);
+}
+
+int32_t SkeletalAnimationComponent::getJointParent(int32_t joint) const {
+	return m_asset->skeleton->getParent(joint);
+}
+
+Vector3 SkeletalAnimationComponent::getJointRestPosition(int32_t joint) const {
+	getJointParent(joint);	// validates the index
+	return m_asset->skeleton->getRestPose().joints[static_cast<size_t>(joint)].translation;
+}
+
+Quaternion SkeletalAnimationComponent::getJointRestRotation(int32_t joint) const {
+	getJointParent(joint);	// validates the index
+	return m_asset->skeleton->getRestPose().joints[static_cast<size_t>(joint)].rotation;
+}
+
+void SkeletalAnimationComponent::setJointLocalRotation(int32_t joint, const Quaternion& rotation) {
+	m_animator.setJointOverrideRotation(joint, rotation);
+}
+
+void SkeletalAnimationComponent::setJointLocalPosition(int32_t joint, const Vector3& position) {
+	m_animator.setJointOverrideTranslation(joint, position);
+}
+
+void SkeletalAnimationComponent::setJointLocalScale(int32_t joint, const Vector3& scale) {
+	m_animator.setJointOverrideScale(joint, scale);
+}
+
+void SkeletalAnimationComponent::setJointLocalRotations(
+		const std::vector<uint32_t>& joints, const std::vector<float>& rotationsXyzw) {
+	if (rotationsXyzw.size() != joints.size() * 4) {
+		throw std::invalid_argument(
+				"setJointLocalRotations: expected " + std::to_string(joints.size() * 4) +
+				" floats (xyzw per joint), got " + std::to_string(rotationsXyzw.size()));
+	}
+	for (size_t i = 0; i < joints.size(); i++) {
+		const float* q = &rotationsXyzw[i * 4];
+		// glm::quat's constructor takes w first.
+		m_animator.setJointOverrideRotation(
+				static_cast<int32_t>(joints[i]), Quaternion(q[3], q[0], q[1], q[2]));
+	}
+}
+
+void SkeletalAnimationComponent::setJointOverrideWeight(int32_t joint, float weight) {
+	m_animator.setJointOverrideWeight(joint, weight);
+}
+
+bool SkeletalAnimationComponent::hasJointOverride(int32_t joint) const {
+	return m_animator.hasJointOverride(joint);
+}
+
+bool SkeletalAnimationComponent::clearJointOverride(int32_t joint) {
+	return m_animator.clearJointOverride(joint);
+}
+
+void SkeletalAnimationComponent::clearJointOverrides() {
+	m_animator.clearJointOverrides();
+}
+
+Matrix4 SkeletalAnimationComponent::getJointWorldMatrix(int32_t joint) const {
+	const Matrix4 model = m_animator.getJointModelMatrix(joint);
+	// world_object() is non-const; the owner is only read here.
+	WorldObject* owner = const_cast<SkeletalAnimationComponent*>(this)->world_object();
+	if (owner == nullptr) {
+		throw std::logic_error("getJointWorldMatrix: component is not attached to an object");
+	}
+	// Built fresh: the cached matrix may lag a transform change this frame.
+	return createTransformMatrix(owner) * model;
+}
+
+Vector3 SkeletalAnimationComponent::getJointWorldPosition(int32_t joint) const {
+	return Vector3(getJointWorldMatrix(joint)[3]);
+}
+
+Quaternion SkeletalAnimationComponent::getJointWorldRotation(int32_t joint) const {
+	return rotationOf(getJointWorldMatrix(joint));
+}
+
+SkeletalAnimationComponent::~SkeletalAnimationComponent() {
+	detachAllAttachments();
+}
+
+void SkeletalAnimationComponent::deinit() {
+	detachAllAttachments();
+}
+
+void SkeletalAnimationComponent::registerAttachment(BoneAttachmentComponent* attachment) {
+	m_attachments.push_back(attachment);
+}
+
+void SkeletalAnimationComponent::unregisterAttachment(BoneAttachmentComponent* attachment) {
+	m_attachments.erase(std::remove(m_attachments.begin(), m_attachments.end(), attachment),
+			m_attachments.end());
+}
+
+void SkeletalAnimationComponent::updateAttachments() {
+	if (m_attachments.empty()) return;
+	WorldObject* owner = world_object();
+	if (owner == nullptr) return;
+	const Matrix4 ownerWorld = createTransformMatrix(owner);
+	for (BoneAttachmentComponent* attachment : m_attachments) {
+		attachment->applyJointWorldMatrix(
+				ownerWorld * m_animator.getJointModelMatrix(attachment->getJoint()));
+	}
+}
+
+void SkeletalAnimationComponent::detachAllAttachments() {
+	for (BoneAttachmentComponent* attachment : m_attachments) {
+		attachment->onSkeletonDetached();
+	}
+	m_attachments.clear();
 }
 
 void SkeletalAnimationComponent::setFloat(const std::string& name,

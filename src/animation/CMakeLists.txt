@@ -45,7 +45,10 @@ add_library(
   skeletal/SkeletalAsset.h
   skeletal/SkeletalAsset.cpp
   skeletal/SkeletalAnimationComponent.h
-  skeletal/SkeletalAnimationComponent.cpp)
+  skeletal/SkeletalAnimationComponent.cpp
+  skeletal/BoneAttachmentComponent.h
+  skeletal/BoneAttachmentComponent.cpp
+  skeletal/SkeletalPoseMath.h)
 
 target_link_libraries(animation PRIVATE glm)
 set_target_properties(animation PROPERTIES POSITION_INDEPENDENT_CODE TRUE)
