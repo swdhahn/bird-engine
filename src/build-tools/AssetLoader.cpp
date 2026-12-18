@@ -207,8 +207,9 @@ namespace {
  * unchanged source file, so every project rebakes once.
  *   1: implicit (no file); UVs had a bottom-left origin.
  *   2: UVs use the engine's top-left origin (aiProcess_FlipUVs).
+ *   3: skeletons keep unweighted joints (sockets, toe tips).
  */
-constexpr int kModelImportVersion = 2;
+constexpr int kModelImportVersion = 3;
 
 std::string bakeVersionPath(const std::string& path) {
 	return path + ".bake-version";
