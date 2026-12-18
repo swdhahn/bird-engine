@@ -95,6 +95,13 @@ class WorldObject : public Object {
 	 * O(depth of the scene tree).
 	 */
 	bool isVisibleInHierarchy() const;
+	/**
+	 * Marks the object as runtime-only. Scene saves skip an ephemeral object.
+	 * Terrain chunks use this so a saved scene keeps the terrain component
+	 * without a copy of every chunk.
+	 */
+	void setEphemeral(bool ephemeral);
+	bool isEphemeral() const;
 
 	const uint64_t& getID() const;
 	bool operator==(const WorldObject& e);
@@ -217,6 +224,8 @@ class WorldObject : public Object {
 	bool m_needsMatrixUpdate;
 	bool m_isInitiated;
 	bool m_visible = true;
+	/** Runtime-only. Scene serialization skips the object. */
+	bool m_ephemeral = false;
 	uint64_t m_transformRevision = 0;
 
 	/** Marks the matrix dirty and bumps the transform revision. */

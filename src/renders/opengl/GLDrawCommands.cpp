@@ -18,6 +18,7 @@ void bindTextureUnit(uint32_t unit, const Texture& texture) {
 
 void bindMaterial(Material& material, GLRenderState& state) {
 	material.acquireUniformBuffer()->bindToBindingPoint();
+	material.bindCustomResources();
 	for (uint32_t slot = 0; slot < static_cast<uint32_t>(TextureSlot::Count);
 		 slot++) {
 		const auto& texture = material.getTexture(static_cast<TextureSlot>(slot));

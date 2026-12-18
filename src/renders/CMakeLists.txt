@@ -22,6 +22,8 @@ add_library(
   generic/Mesh.h
   generic/Material.cpp
   generic/Material.h
+  generic/ShaderMaterial.cpp
+  generic/ShaderMaterial.h
   generic/Shader.cpp
   generic/Shader.h
   generic/FrameBuffer.h

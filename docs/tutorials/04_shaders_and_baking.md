@@ -8,6 +8,7 @@ In this tutorial, you will learn:
 3. How to use `#include` in shaders.
 4. Baking shaders with `BuildTools`.
 5. Loading shaders and binding them to materials at runtime.
+6. Writing a surface shader with `surface()` instead of a full vertex and fragment pair.
 
 ---
 
@@ -137,6 +138,38 @@ wood->setBaseColor(bird::Vector4(1.0f, 0.8f, 0.8f, 1.0f))
 auto meshComponent = bird::_own_mk<bird::MeshComponent>("assets/models/cube.obj");
 meshComponent->setAllMaterials(wood);
 ```
+
+---
+
+## 6. Surface Shaders (`surface()`)
+
+Most materials should not replace the vertex stage or the lighting pass. A `ShaderMaterial` keeps the engine vertex shader (rigid or skinned) and asks the fragment shader only for a surface sample. The shader defines `SurfaceSample surface(SurfaceInput i)`, then includes one entry point:
+
+```glsl
+#version 450
+
+#include "include/custom_material.glsl"
+
+SurfaceSample surface(SurfaceInput i) {
+    SurfaceSample s = standardSurface(i);
+    s.albedo.rgb *= vec3(0.7, 0.9, 1.0);
+    return s;
+}
+
+#include "include/surface_deferred.glsl"
+```
+
+`surface_deferred.glsl` writes an opaque lit material into the G-buffer. Use `include/surface_forward.glsl` instead for an unlit, transparent or additive material (or after `setForceForward(true)`). Exactly one of those two includes belongs at the end of the file.
+
+`SurfaceInput` carries the world position, the viewer-facing normal, the tangent and the uv. `customParams[16]` is a block of `vec4` values set from C++ with `setParameter`. `customTexture0` through `customTexture4` are the five standard material slots, bound with `setCustomTexture`. `standardSurface(i)` returns the sample the built-in PBR shader would have produced, which a surface shader can adjust. Shadows keep using the engine depth shader, so a surface shader does not cast a custom shadow.
+
+```cpp
+auto water = bird::ShaderMaterial::create("assets/shaders/water.frag");
+water->setParameter(0, bird::Vector4(0.1f, 0.4f, 0.8f, 1.0f));
+water->setCustomTexture(0, resource_manager()->loadColorTexture("assets/textures/water.png"));
+```
+
+Bake the fragment shader with `BuildTools` before the first load, the same as any other shader in this tutorial. The terrain material (`assets/shaders/terrain.frag`) is a surface shader of this kind; its layout is described in [Terrain](../architecture/terrain.md).
 
 ---
 

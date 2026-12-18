@@ -10,10 +10,12 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 
 #include "FormatHeaders.h"
 #include "MaterialFormat.h"
+#include "../terrain/HeightmapFormat.h"
 
 #include <assimp/GltfMaterial.h>
 #include "ShaderBaker.h"
@@ -76,6 +78,23 @@ bool AssetLoader::compileFile(const std::string& filePath, bool force) {
 	std::string extLower = fsPath.extension().string();
 	std::transform(extLower.begin(), extLower.end(), extLower.begin(),
 				   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+
+	// Heightmaps are PNGs too, but bake to 16-bit height samples.
+	std::string nameLower = fsPath.filename().string();
+	std::transform(nameLower.begin(), nameLower.end(), nameLower.begin(),
+				   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+	constexpr std::string_view kHeightmapSuffix = ".height.png";
+	if (nameLower.size() > kHeightmapSuffix.size() &&
+		nameLower.compare(nameLower.size() - kHeightmapSuffix.size(),
+						  kHeightmapSuffix.size(), kHeightmapSuffix) == 0) {
+		try {
+			loadHeightmap(filePath);
+		} catch (const std::exception& error) {
+			std::cerr << "FAILED: " << error.what() << std::endl;
+			return false;
+		}
+		return true;
+	}
 
 	int matchedType = -1;
 	for (size_t i = 0; i < supportedFileTypes.size(); i++) {
@@ -520,6 +539,37 @@ void AssetLoader::loadModel(const std::string& path) {
 	}
 
 	std::cout << "Model Materials Saved!" << std::endl;
+}
+
+void AssetLoader::loadHeightmap(const std::string& path) {
+	namespace fs = std::filesystem;
+	const std::string baked = path + ".bird";
+	if (!m_forceRebuild && fs::exists(baked)) {
+		std::error_code ec;
+		if (fs::last_write_time(baked, ec) >= fs::last_write_time(path, ec) &&
+			!ec) {
+			return;
+		}
+	}
+	std::cout << "Compiling Heightmap: " << path << std::endl;
+	// 8-bit sources are widened by stb, so both depths bake the same way.
+	int32_t width = 0, height = 0, channels = 0;
+	uint16_t* pixels = stbi_load_16(path.c_str(), &width, &height, &channels, 1);
+	if (pixels == nullptr) {
+		throw std::runtime_error("Error loading heightmap: " + path);
+	}
+	format::HeightmapFileData data;
+	data.width = static_cast<uint32_t>(width);
+	data.depth = static_cast<uint32_t>(height);
+	data.samples.assign(pixels, pixels + static_cast<size_t>(width) * height);
+	stbi_image_free(pixels);
+
+	const std::vector<uint8_t> bytes = format::writeHeightmap(data);
+	std::ofstream out(baked, std::ios::binary | std::ios::trunc);
+	if (!out.write(reinterpret_cast<const char*>(bytes.data()),
+				   static_cast<std::streamsize>(bytes.size()))) {
+		throw std::runtime_error("Error writing heightmap bake: " + baked);
+	}
 }
 
 void AssetLoader::loadTexture(const std::string& path) {

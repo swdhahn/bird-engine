@@ -4,6 +4,8 @@
 
 #include "GLMesh.h"
 
+#include <stdexcept>
+
 #include "GLApi.h"
 
 namespace bird::gl {
@@ -52,6 +54,26 @@ GLMesh::GLMesh(std::unique_ptr<Buffer<uint32_t>> indexBuffer,
 
 GLMesh::~GLMesh() {
 	glDeleteVertexArrays(1, &m_vao);
+}
+
+void GLMesh::uploadIndices(std::unique_ptr<uint32_t[]> indices, size_t count) {
+	glBindVertexArray(m_vao);
+	m_indexBuffer->initialize(std::move(indices), count);
+	glBindVertexArray(0);
+}
+
+void GLMesh::bindSharedIndices() {
+	// Element-array binding is VAO state, and a core profile rejects that
+	// bind when no VAO is bound. Upload while this VAO is bound, once.
+	auto* glBuffer = dynamic_cast<GLBuffer*>(m_sharedIndexBuffer->m_rawBuffer.get());
+	if (glBuffer == nullptr || glBuffer->id() == 0) {
+		throw std::logic_error("GLMesh::bindSharedIndices: index buffer has no GL name");
+	}
+	glBindVertexArray(m_vao);
+	glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, glBuffer->id());
+	if (!glBuffer->hasStorage()) glBuffer->initialize();
+	glBindVertexArray(0);
+	m_indexBuffer.reset();
 }
 
 void GLMesh::onSkinAttached() {

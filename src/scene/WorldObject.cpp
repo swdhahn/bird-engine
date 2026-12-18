@@ -36,7 +36,8 @@ WorldObject::WorldObject()
 	  m_transformMatrix(1),
 	  m_parent(nullptr),
 	  m_needsMatrixUpdate(true),
-	  m_isInitiated(false) {
+	  m_isInitiated(false),
+	  m_ephemeral(false) {
 	hotreload::EntityHandleRegistry::get().registerEntity(m_id, this);
 }
 
@@ -69,6 +70,14 @@ bool WorldObject::isVisibleInHierarchy() const {
 		if (!node->m_visible) return false;
 	}
 	return true;
+}
+
+void WorldObject::setEphemeral(bool ephemeral) {
+	m_ephemeral = ephemeral;
+}
+
+bool WorldObject::isEphemeral() const {
+	return m_ephemeral;
 }
 
 const uint64_t& WorldObject::getID() const {

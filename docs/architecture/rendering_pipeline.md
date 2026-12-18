@@ -102,6 +102,17 @@ Every block is mirrored by a C++ struct whose std140 offsets are pinned with `st
 
 Shared GLSL lives in `assets/shaders/include/` (`globals`, `material`, `pbr`, `lights`, `shadows`, `gbuffer`). The BRDF is Cook-Torrance with GGX distribution, height-correlated Smith visibility, and Schlick Fresnel. Vertex inputs use fixed locations for every mesh: position 0, normal 1, uv 2, tangent 3. Meshes without tangents fall back to a derivative-based tangent frame.
 
+### Surface shaders (`ShaderMaterial`)
+
+A `ShaderMaterial` replaces the standard PBR fragment stage with a shader that defines `SurfaceSample surface(SurfaceInput i)` and then includes exactly one entry point:
+
+- `include/surface_deferred.glsl` for an opaque lit material. The sample is written to the G-buffer and lit by the deferred lights, shadows and image-based lighting.
+- `include/surface_forward.glsl` when the material is unlit, transparent, additive, or `setForceForward(true)`. The same lights shade the sample in the forward pass.
+
+`include/custom_material.glsl` supplies `SurfaceInput` (world position, normal, tangent, uv), `customParams[16]` and `customTexture0` through `customTexture4`. Those five samplers are the standard material slots, so `standardSurface(i)` still reads them as base color, metallic-roughness, normal, occlusion and emissive. The parameter block is a std140 uniform at binding `UBO_BINDING_CUSTOM_MATERIAL` (5). `setParameter` / `getParameter` address one `vec4`. There is no vertex hook: the engine vertex stage (`mesh.vert`, or `mesh_skinned.vert` when the mesh is skinned) stays in place, and shadow casters use the depth path.
+
+Author the shader as Vulkan-style GLSL under `assets/shaders/` and bake it with `BuildTools`, the same way as an engine shader. Debug builds hot-reload the baked program and swap it on the materials that name that path. Terrain uses this path (`assets/shaders/terrain.frag`): layers occupy `customParams[0..7]` and `customTexture1..4`, and the free `customParams[8]` carries height blend, slope projection and macro variation. See [Terrain](terrain.md).
+
 ---
 
 ## 6. Debugging

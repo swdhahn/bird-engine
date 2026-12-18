@@ -159,6 +159,22 @@ CollisionShape CollisionShape::triangleMesh(const std::vector<Vector3>& vertices
 				"triangleMesh");
 }
 
+CollisionShape CollisionShape::heightField(const std::vector<float>& heights,
+										   uint32_t sampleCount, float spacing) {
+	if (sampleCount < 4 || heights.size() != static_cast<size_t>(sampleCount) * sampleCount) {
+		throw std::invalid_argument(
+			"CollisionShape::heightField: needs sampleCount^2 heights, sampleCount >= 4");
+	}
+	if (!(spacing > 0.0f)) {
+		throw std::invalid_argument("CollisionShape::heightField: spacing must be positive");
+	}
+	// Jolt's surface is offset + scale * (x, sample, z); unit vertical scale
+	// keeps samples in meters. Jolt pads the grid to its block size.
+	JPH::HeightFieldShapeSettings settings(heights.data(), JPH::Vec3::sZero(),
+										   JPH::Vec3(spacing, 1.0f, spacing), sampleCount);
+	return wrap(settings, Kind::HeightField, true, "heightField");
+}
+
 CollisionShape CollisionShape::triangleMesh(const std::vector<std::shared_ptr<Mesh>>& meshes) {
 	JPH::VertexList vertices;
 	JPH::IndexedTriangleList triangles;

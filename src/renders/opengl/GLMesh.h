@@ -41,6 +41,14 @@ class GLMesh : public Mesh {
 
    protected:
 	void onSkinAttached() override;
+	/** Binds this mesh's VAO first: the element buffer binding is VAO state. */
+	void uploadIndices(std::unique_ptr<uint32_t[]> indices, size_t count) override;
+	/**
+	 * Binds the shared element buffer onto this VAO. The first mesh to bind
+	 * a buffer allocates its storage; the buffer object, not the VAO, owns
+	 * that storage, so later meshes bind the same name.
+	 */
+	void bindSharedIndices() override;
 
    private:
 	uint32_t m_vao;

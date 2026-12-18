@@ -140,6 +140,7 @@ add_library(
   $<TARGET_OBJECTS:scene>
   $<TARGET_OBJECTS:physics>
   $<TARGET_OBJECTS:navigation>
+  $<TARGET_OBJECTS:terrain>
   $<TARGET_OBJECTS:animation>
   $<TARGET_OBJECTS:serialization>
   $<TARGET_OBJECTS:events>
@@ -417,6 +418,7 @@ include_directories(src/scene)
 add_subdirectory(src/physics)
 include_directories(src/physics)
 add_subdirectory(src/navigation)
+add_subdirectory(src/terrain)
 include_directories(src/navigation)
 add_subdirectory(src/animation)
 add_subdirectory(src/serialization)

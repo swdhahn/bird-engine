@@ -1,7 +1,9 @@
 #include "SceneSerializer.h"
 
+#include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <vector>
 
 #include "../platform/VFS.h"
 #include "../scene/Camera.h"
@@ -366,12 +368,18 @@ void serializeEntityNode(const WorldObject& entity, Archive& ar,
 	if (entity.getType() == SCENE) {
 		auto& scene = const_cast<Scene&>(static_cast<const Scene&>(entity));
 		const auto& children = scene.getChildren();
-		size_t childCount = children.size();
+		// Count first. Skipping inside beginArray would desync element indices.
+		std::vector<const WorldObject*> persistent;
+		persistent.reserve(children.size());
+		for (const auto& child : children) {
+			if (!child || child->isEphemeral()) continue;
+			persistent.push_back(child.get());
+		}
+		size_t childCount = persistent.size();
 		if (ar.beginArray("children", childCount)) {
-			for (size_t i = 0; i < children.size(); ++i) {
-				if (!children[i]) continue;
+			for (size_t i = 0; i < persistent.size(); ++i) {
 				if (ar.beginArrayElement(i)) {
-					serializeEntityNode(*children[i], ar, prefabs,
+					serializeEntityNode(*persistent[i], ar, prefabs,
 										allowPrefabCompression);
 					ar.endArrayElement();
 				}
@@ -599,7 +607,13 @@ _own<Scene> SceneSerializer::deserializeSceneFromJson(
 bool SceneSerializer::saveSceneToFile(const Scene* scene,
 									  const std::string& filePath) {
 	if (!scene) return false;
-	const std::string json = serializeSceneToJson(scene, 2);
+	JsonWriteArchive ar;
+	SerializationContext ctx;
+	ctx.prefabManager = PrefabManager::get();
+	ctx.assetDirectory = std::filesystem::path(filePath).parent_path().string();
+	ar.setContext(&ctx);
+	serializeScene(*scene, ar, ctx.prefabManager);
+	const std::string json = ar.toString(2);
 	std::ofstream out(filePath, std::ios::binary | std::ios::trunc);
 	if (!out.is_open()) return false;
 	out.write(json.data(), static_cast<std::streamsize>(json.size()));
@@ -622,7 +636,18 @@ _own<Scene> SceneSerializer::loadSceneFromFile(const std::string& filePath,
 		oss << in.rdbuf();
 		text = oss.str();
 	}
-	return deserializeSceneFromJson(text, errorOut);
+	auto parsed = JsonValue::parse(text, errorOut);
+	if (!parsed) return nullptr;
+	JsonReadArchive ar(*parsed);
+	SerializationContext ctx;
+	ctx.prefabManager = PrefabManager::get();
+	ctx.assetDirectory = std::filesystem::path(filePath).parent_path().string();
+	ar.setContext(&ctx);
+	auto scene = deserializeScene(ar, ctx.prefabManager);
+	if (!scene && errorOut && errorOut->empty()) {
+		*errorOut = "Scene JSON is missing required 'scene' root object";
+	}
+	return scene;
 }
 
 WorldObject* SceneSerializer::findByUUID(Scene& root, const UUID& uuid) {

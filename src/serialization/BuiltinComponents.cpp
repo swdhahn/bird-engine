@@ -1,9 +1,17 @@
 #include "BuiltinComponents.h"
 
+#include <algorithm>
+#include <cmath>
+#include <filesystem>
 #include <mutex>
+#include <stdexcept>
 
 #include "../scene/components/LightComponent.h"
 #include "../scene/components/MeshComponent.h"
+#include "../terrain/HeightField.h"
+#include "../terrain/TerrainComponent.h"
+#include "../terrain/TerrainFormat.h"
+#include "../util/ResourceManager.h"
 #include "ComponentRegistry.h"
 #include "DartScriptRecord.h"
 
@@ -51,6 +59,136 @@ void readScriptProperties(std::map<std::string, SerializedValue>& props,
 		}
 		ar.endArray();
 	}
+}
+
+bool terrainPathIsAbsolute(const std::string& path) {
+	return !path.empty() && path.front() == '/';
+}
+
+std::string terrainAssetDirectory(const Archive& ar) {
+	const SerializationContext* context = ar.context();
+	return context != nullptr ? context->assetDirectory : std::string();
+}
+
+std::string joinTerrainPath(const std::string& directory, const std::string& stored) {
+	if (terrainPathIsAbsolute(stored) || directory.empty()) return stored;
+	return (std::filesystem::path(directory) / stored).generic_string();
+}
+
+std::string relativeTerrainPath(const std::string& written, const std::string& directory) {
+	std::error_code error;
+	const std::filesystem::path relative =
+		std::filesystem::relative(std::filesystem::path(written), directory, error);
+	const std::string text = relative.generic_string();
+	if (error || text.empty() || text == "." || text.rfind("..", 0) == 0) return written;
+	return text;
+}
+
+uint16_t quantizeHeight(float height, float minHeight, float maxHeight) {
+	if (!(maxHeight > minHeight)) return 0;
+	const double normalized =
+		(static_cast<double>(height) - minHeight) / (static_cast<double>(maxHeight) - minHeight);
+	const long quantized = std::lround(std::clamp(normalized, 0.0, 1.0) * 65535.0);
+	return static_cast<uint16_t>(quantized);
+}
+
+format::TerrainFileData packageFrom(const TerrainComponent& terrain) {
+	const HeightField& field = terrain.getHeightField();
+	const TerrainMaterial& material = terrain.getMaterial();
+	const TerrainSplatMap& splat = material.getSplatMap();
+	const TerrainSettings& settings = terrain.getSettings();
+	format::TerrainFileData data;
+	data.width = field.getWidth();
+	data.depth = field.getDepth();
+	data.spacing = field.getSpacing();
+	data.minHeight = field.getMinHeight();
+	data.maxHeight = field.getMaxHeight();
+	const std::vector<float>& samples = field.getSamples();
+	data.heights.resize(samples.size());
+	for (size_t i = 0; i < samples.size(); i++) {
+		data.heights[i] = quantizeHeight(samples[i], data.minHeight, data.maxHeight);
+	}
+	data.splatWidth = splat.getWidth();
+	data.splatHeight = splat.getHeight();
+	data.splat = splat.getPixels();
+	data.chunkQuads = settings.chunkQuads;
+	data.lodLevels = settings.lodLevels;
+	data.lodDistance = settings.lodDistance;
+	data.collision = settings.collision ? 1 : 0;
+	data.castShadows = settings.castShadows ? 1 : 0;
+	data.heightBlend = material.getHeightBlend();
+	data.triplanarSlope = material.getTriplanarSlope();
+	data.triplanarWidth = material.getTriplanarWidth();
+	data.macroStrength = material.getMacroStrength();
+	for (uint32_t layerIndex = 0; layerIndex < format::TERRAIN_LAYER_COUNT; layerIndex++) {
+		const TerrainLayer& layer = material.getLayer(layerIndex);
+		format::TerrainFileLayer& stored = data.layers[layerIndex];
+		stored.tint[0] = layer.tint.x;
+		stored.tint[1] = layer.tint.y;
+		stored.tint[2] = layer.tint.z;
+		stored.tiling = layer.tiling;
+		stored.roughness = layer.roughness;
+		stored.metallic = layer.metallic;
+		stored.albedoPath = layer.albedoPath;
+	}
+	return data;
+}
+
+_own<TerrainComponent> componentFromPackage(const format::TerrainFileData& data) {
+	const float heightScale =
+		data.maxHeight > data.minHeight ? data.maxHeight - data.minHeight : 0.0f;
+	auto field = HeightField::fromNormalized(data.heights, data.width, data.depth, data.spacing,
+											 heightScale, data.minHeight);
+	auto material = TerrainMaterial::create(data.splatWidth, data.splatHeight);
+	material->getSplatMap().replacePixels(data.splat);
+	material->setHeightBlend(data.heightBlend)
+		.setTriplanarSlope(data.triplanarSlope)
+		.setTriplanarWidth(data.triplanarWidth)
+		.setMacroStrength(data.macroStrength);
+	for (uint32_t layerIndex = 0; layerIndex < format::TERRAIN_LAYER_COUNT; layerIndex++) {
+		const format::TerrainFileLayer& stored = data.layers[layerIndex];
+		TerrainLayer layer;
+		layer.tint = Vector3(stored.tint[0], stored.tint[1], stored.tint[2]);
+		layer.tiling = stored.tiling;
+		layer.roughness = stored.roughness;
+		layer.metallic = stored.metallic;
+		layer.albedoPath = stored.albedoPath;
+		if (!layer.albedoPath.empty() && RESOURCE_MANAGER != nullptr) {
+			layer.albedo = RESOURCE_MANAGER->loadColorTexture(layer.albedoPath);
+		}
+		material->setLayer(layerIndex, layer);
+	}
+	TerrainSettings settings;
+	settings.chunkQuads = data.chunkQuads;
+	settings.lodLevels = data.lodLevels;
+	settings.lodDistance = data.lodDistance;
+	settings.collision = data.collision != 0;
+	settings.castShadows = data.castShadows != 0;
+	return _own_mk<TerrainComponent>(std::move(field), std::move(material), settings);
+}
+
+void writeTerrainAsset(const TerrainComponent& terrain, Archive& ar) {
+	const std::string directory = terrainAssetDirectory(ar);
+	std::string stored = terrain.getAssetPath();
+	std::string absolute;
+	if (stored.empty()) {
+		if (directory.empty()) {
+			throw std::logic_error(
+				"TerrainComponent: saving terrain requires a scene directory or an asset path");
+		}
+		WorldObject* owner = const_cast<TerrainComponent&>(terrain).world_object();
+		if (owner == nullptr) {
+			throw std::logic_error("TerrainComponent: saving terrain requires an owner");
+		}
+		stored = owner->getUUIDString() + ".terrain.bird";
+		absolute = (std::filesystem::path(directory) / stored).generic_string();
+	} else {
+		absolute = joinTerrainPath(directory, stored);
+	}
+	format::writeTerrainFile(absolute, packageFrom(terrain));
+	if (!directory.empty()) stored = relativeTerrainPath(absolute, directory);
+	terrain.rememberAssetPath(stored);
+	ar.field("terrainAsset", stored);
 }
 
 }  // namespace
@@ -124,6 +262,54 @@ void registerBuiltinComponents() {
 				});
 				b.field("assetPath", &MeshComponent::getAssetPath,
 						&MeshComponent::setAssetPath);
+			});
+
+		// ---------------------------------------------------- TerrainComponent
+		reg.registerComponent<TerrainComponent>(
+			"TerrainComponent",
+			[]() -> _own<Component> {
+				TerrainSettings settings;
+				const uint32_t samples = settings.chunkQuads + 1;
+				return _own_mk<TerrainComponent>(
+					std::make_shared<HeightField>(samples, samples, 1.0f),
+					TerrainMaterial::create(64), settings);
+			},
+			[](ComponentMetaBuilder<TerrainComponent>& b) {
+				b.factoryFromArchive([](Archive& ar) -> _own<Component> {
+					std::string stored;
+					if (!ar.field("terrainAsset", stored) || stored.empty()) {
+						throw std::runtime_error(
+							"TerrainComponent: scene is missing terrainAsset");
+					}
+					const std::string absolute =
+						joinTerrainPath(terrainAssetDirectory(ar), stored);
+					auto terrain = componentFromPackage(format::readTerrainFile(absolute));
+					terrain->rememberAssetPath(stored);
+					return terrain;
+				});
+				b.field<float>(
+					"lodDistance",
+					[](const TerrainComponent& terrain) { return terrain.getLodDistance(); },
+					[](TerrainComponent& terrain, const float& distance) {
+						terrain.setLodDistance(distance);
+					});
+				b.field<bool>(
+					"collision",
+					[](const TerrainComponent& terrain) { return terrain.getCollision(); },
+					[](TerrainComponent& terrain, const bool& enabled) {
+						terrain.setCollision(enabled);
+					});
+				b.field<bool>(
+					"castShadows",
+					[](const TerrainComponent& terrain) { return terrain.getCastShadows(); },
+					[](TerrainComponent& terrain, const bool& enabled) {
+						terrain.setCastShadows(enabled);
+					});
+				b.customSerializer(
+					[](const TerrainComponent& terrain, Archive& ar) {
+						writeTerrainAsset(terrain, ar);
+					},
+					[](TerrainComponent&, Archive&) {});
 			});
 
 		// --------------------------------------------------------- DartScript

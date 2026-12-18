@@ -56,6 +56,8 @@ enum class TextureSlot : uint8_t {
  * setter has changed a value. The pipeline selects the shader from the
  * domain and blend mode, so materials carry no shader reference.
  */
+class Shader;
+
 class Material : public Resource {
    public:
 	Material();
@@ -132,6 +134,22 @@ class Material : public Resource {
 	 * @param other Freshly loaded Material whose properties replace *this.
 	 */
 	BIRD_NO_EXPORT void swapFrom(Material& other);
+
+	/**
+	 * Program that draws this material in place of the engine's standard
+	 * surface shader in the G-buffer and forward passes (never in shadow
+	 * passes). ShaderMaterial overrides it; the default is nullptr.
+	 *
+	 * @param skinned True for the skinned vertex-stage variant.
+	 * @return The replacement program, or nullptr for the standard one.
+	 */
+	BIRD_NO_EXPORT virtual Shader* getSurfaceProgram(bool skinned);
+
+	/**
+	 * Binds GPU resources beyond the standard material block, right after
+	 * it. The default binds nothing.
+	 */
+	BIRD_NO_EXPORT virtual void bindCustomResources() {}
 
    private:
 	Material& markDirty();

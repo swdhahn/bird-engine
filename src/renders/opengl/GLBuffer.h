@@ -37,9 +37,16 @@ class GLBuffer : public RawBuffer {
 	void update(void* pData, size_t size, uint32_t offset) override;
 	void bindToBindingPoint() override;
 
+	/** Native buffer name. Zero before the name exists. */
+	uint32_t id() const { return m_bufferId; }
+
+	/** True after initialize() has allocated GPU storage. */
+	bool hasStorage() const { return m_storageAllocated; }
+
    private:
 	uint32_t m_bufferId;
 	uint32_t m_bufferTarget;
+	bool m_storageAllocated = false;
 };
 
 }  // namespace bird::gl

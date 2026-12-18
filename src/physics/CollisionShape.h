@@ -32,7 +32,8 @@ class CollisionShape {
 		Cylinder,
 		ConvexHull,
 		TriangleMesh,
-		Compound
+		Compound,
+		HeightField
 	};
 
 	/** One child of a compound shape, placed in the compound's space. */
@@ -96,6 +97,20 @@ class CollisionShape {
 	/** As above, merging the CPU-side data of rendered meshes first. */
 	static std::vector<CollisionShape> triangleMeshChunks(
 		const std::vector<std::shared_ptr<Mesh>>& meshes, int cellsX, int cellsZ);
+
+	/**
+	 * A square grid of heights, e.g. one terrain chunk. Sample (x, z) lies at
+	 * (x * spacing, heights[z * sampleCount + x], z * spacing) relative to
+	 * the body. Static bodies only, like triangle meshes.
+	 *
+	 * @param heights sampleCount * sampleCount heights in meters, row-major.
+	 * @param sampleCount Samples per side (>= 4).
+	 * @param spacing Meters between samples (> 0).
+	 * @throws std::invalid_argument on a size mismatch, a non-positive
+	 *         spacing, or when Jolt rejects the field.
+	 */
+	static CollisionShape heightField(const std::vector<float>& heights,
+									  uint32_t sampleCount, float spacing);
 
 	/**
 	 * Several shapes rigidly joined.

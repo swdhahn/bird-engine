@@ -33,6 +33,12 @@ set(BIRD_SCRIPT_HEADERS
     ${CMAKE_SOURCE_DIR}/src/navigation/NavServer.h
     ${CMAKE_SOURCE_DIR}/src/navigation/NavWorld.h
     ${CMAKE_SOURCE_DIR}/src/navigation/NavAgent.h
+    ${CMAKE_SOURCE_DIR}/src/renders/generic/ShaderMaterial.h
+    ${CMAKE_SOURCE_DIR}/src/terrain/TerrainNoise.h
+    ${CMAKE_SOURCE_DIR}/src/terrain/HeightField.h
+    ${CMAKE_SOURCE_DIR}/src/terrain/TerrainSplatMap.h
+    ${CMAKE_SOURCE_DIR}/src/terrain/TerrainMaterial.h
+    ${CMAKE_SOURCE_DIR}/src/terrain/TerrainComponent.h
     ${CMAKE_SOURCE_DIR}/src/scene/2D/ScreenObject.h
     ${CMAKE_SOURCE_DIR}/src/scene/2D/UILayout.h
     ${CMAKE_SOURCE_DIR}/src/scene/2D/UIEvents.h

@@ -4,7 +4,9 @@
 
 #include "Mesh.h"
 
+#include <cstring>
 #include <stdexcept>
+#include <string>
 
 #include "../GraphicsPipeline.h"
 #include "GLMesh.h"
@@ -32,6 +34,7 @@ void Mesh::read() {}
 void Mesh::write() {}
 
 Buffer<uint32_t>* Mesh::getIndexBuffer() {
+	if (m_sharedIndexBuffer) return m_sharedIndexBuffer.get();
 	return m_indexBuffer.get();
 }
 
@@ -66,6 +69,74 @@ void Mesh::setSkin(std::unique_ptr<Buffer<uint16_t, 4>> joints,
 	m_jointBuffer = std::move(joints);
 	m_weightBuffer = std::move(weights);
 	onSkinAttached();
+}
+
+void Mesh::replaceIndices(std::unique_ptr<uint32_t[]> indices, size_t count) {
+	if (m_sharedIndexBuffer) {
+		throw std::logic_error(
+			"Mesh::replaceIndices: a shared index buffer is bound");
+	}
+	if (!m_indexBuffer) {
+		throw std::invalid_argument("Mesh::replaceIndices: mesh has no index buffer");
+	}
+	if (count % 3 != 0 || (count > 0 && !indices)) {
+		throw std::invalid_argument(
+			"Mesh::replaceIndices: needs a whole number of triangles");
+	}
+	const size_t vertexCount =
+		m_vertexBuffer ? m_vertexBuffer->getBufferSize() / 3 : 0;
+	for (size_t i = 0; i < count; i++) {
+		if (indices[i] >= vertexCount) {
+			throw std::invalid_argument("Mesh::replaceIndices: index out of range");
+		}
+	}
+	uploadIndices(std::move(indices), count);
+}
+
+void Mesh::uploadIndices(std::unique_ptr<uint32_t[]> indices, size_t count) {
+	m_indexBuffer->m_pData = std::move(indices);
+	m_indexBuffer->m_rawBuffer->m_size = count;
+}
+
+void Mesh::useSharedIndexBuffer(std::shared_ptr<Buffer<uint32_t>> indices) {
+	if (!indices || indices->getBufferSize() == 0 ||
+		indices->getBufferSize() % 3 != 0) {
+		throw std::invalid_argument(
+			"Mesh::useSharedIndexBuffer: needs a whole number of triangles");
+	}
+	m_sharedIndexBuffer = std::move(indices);
+	bindSharedIndices();
+}
+
+void Mesh::bindSharedIndices() {
+	m_indexBuffer.reset();
+}
+
+namespace {
+
+void replaceFloatStream(Buffer<float>* buffer, const float* values, size_t count,
+						const char* what) {
+	if (!buffer || !buffer->m_pData) {
+		throw std::invalid_argument(std::string("Mesh::") + what +
+									": mesh has no stream");
+	}
+	if (values == nullptr || buffer->getBufferSize() != count) {
+		throw std::invalid_argument(std::string("Mesh::") + what +
+									": count must match the existing stream");
+	}
+	std::memcpy(buffer->m_pData.get(), values, count * sizeof(float));
+	buffer->update(buffer->m_pData.get(), count, 0);
+}
+
+}  // namespace
+
+void Mesh::replacePositions(const float* positions, size_t count) {
+	replaceFloatStream(m_vertexBuffer.get(), positions, count, "replacePositions");
+	recomputeBounds();
+}
+
+void Mesh::replaceNormals(const float* normals, size_t count) {
+	replaceFloatStream(m_normalBuffer.get(), normals, count, "replaceNormals");
 }
 
 const AABB& Mesh::getLocalBounds() const {

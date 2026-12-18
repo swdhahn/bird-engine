@@ -14,7 +14,7 @@ GLGBufferPass::GLGBufferPass(ResourceManager& resources,
 									  "assets/shaders/gbuffer.frag"),
 				 resources.loadShader("assets/shaders/mesh_skinned.vert",
 									  "assets/shaders/gbuffer.frag"),
-				 skinning) {}
+				 skinning, GLMeshPrograms::SurfaceOverride::Allow) {}
 
 void GLGBufferPass::execute(const std::vector<RenderItem>& items,
 							GLRenderTargets& targets, const Vector3& clearColor,
