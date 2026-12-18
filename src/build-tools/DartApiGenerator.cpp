@@ -2053,7 +2053,12 @@ static void writeFiles(const fs::path& outDir,
 	src << "    char* d = abi::__cxa_demangle(name, nullptr, nullptr, &status);\n";
 	src << "    if (status == 0 && d != nullptr) { std::string out(d); std::free(d); return out; }\n";
 	src << "#endif\n";
-	src << "    return name;\n";
+	src << "    // MSVC names are readable but prefixed (\"class std::invalid_argument\").\n";
+	src << "    std::string out(name);\n";
+	src << "    for (const char* prefix : {\"class \", \"struct \"}) {\n";
+	src << "        if (out.rfind(prefix, 0) == 0) return out.substr(std::strlen(prefix));\n";
+	src << "    }\n";
+	src << "    return out;\n";
 	src << "}\n";
 	src << "static int32_t g_bird_error_pending = 0;\n";
 	src << "static void bird_record_error(std::exception_ptr ex) noexcept {\n";
