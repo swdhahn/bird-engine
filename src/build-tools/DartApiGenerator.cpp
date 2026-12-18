@@ -323,6 +323,7 @@ enum class TypeCat {
 	OptionalOpaque,	// std::optional<T>
 	VectorInt,		// std::vector<int>
 	VectorString,  // std::vector<std::string>
+	VectorNumeric,	// std::vector<float> / std::vector<uint32_t> (params only)
 	VectorOpaque,  // std::vector<T*>, std::vector<_own<T>>, or std::vector<T>
 	VectorShared,  // std::vector<_ref<T>>
 	StdFunction,   // std::function<void(Args...)>
@@ -341,6 +342,15 @@ struct TypeInfo {
 	bool innerIsValue = false;		// for std::vector<T> (value structs)
 	std::vector<TypeInfo> fnParams;	// for std::function<void(Args...)>
 };
+
+/**
+ * Whether a parameter of this type is passed as (pointer, int32_t count).
+ */
+static bool takesCountArgument(const TypeInfo& t) {
+	return t.cat == TypeCat::VectorShared || t.cat == TypeCat::VectorString ||
+		   t.cat == TypeCat::VectorNumeric ||
+		   (t.cat == TypeCat::VectorOpaque && t.innerIsValue);
+}
 
 static std::string stripCvPtrRef(std::string s) {
 	s = trim(s);
@@ -561,6 +571,16 @@ static TypeInfo translateType(CXType t) {
 				if (elemCanon.kind == CXType_Int) {
 					info.cat = TypeCat::VectorInt;
 					info.cppCanonical = "int";
+					return info;
+				}
+				if (elemCanon.kind == CXType_Float) {
+					info.cat = TypeCat::VectorNumeric;
+					info.cppCanonical = "float";
+					return info;
+				}
+				if (elemCanon.kind == CXType_UInt) {
+					info.cat = TypeCat::VectorNumeric;
+					info.cppCanonical = "uint32_t";
 					return info;
 				}
 				if (elemCanon.kind == CXType_Pointer) {
@@ -822,6 +842,9 @@ static std::string extractDefaultExpr(CXCursor paramCursor) {
 					acc += toStr(clang_getTokenSpelling(tu, tokens[i]));
 				}
 				if (tokens) clang_disposeTokens(tu, tokens, n);
+				// A class-typed `= {}` default (ExprWithCleanups) has an extent
+				// that starts at the '=' token.
+				if (startsWith(acc, "= ")) acc.erase(0, 2);
 				*static_cast<std::string*>(data) = trim(acc);
 				return CXChildVisit_Break;
 			}
@@ -1173,6 +1196,8 @@ static bool isTypeExportable(const TypeInfo& t, Model& model, bool isReturn) {
 			return isReturn && model.classes.count(t.cppCanonical) > 0;
 		case TypeCat::VectorInt:
 			return isReturn;
+		case TypeCat::VectorNumeric:
+			return !isReturn;
 		case TypeCat::VectorString:
 			return true;
 		case TypeCat::VectorOpaque:
@@ -1245,6 +1270,8 @@ static std::string paramTag(const TypeInfo& t) {
 			return lastIdent(t.cppCanonical) + "Ref";
 		case TypeCat::VectorInt:
 			return "IntList";
+		case TypeCat::VectorNumeric:
+			return t.cppCanonical == "float" ? "FloatList" : "UInt32List";
 		case TypeCat::VectorString:
 			return "StrList";
 		case TypeCat::VectorOpaque:
@@ -1529,6 +1556,15 @@ static EmittedType emitType(const TypeInfo& t, const Model& model,
 		case TypeCat::VectorInt:
 			e = {"BInt32List", "BInt32List", "BInt32List", "List<int>", false};
 			return e;
+		case TypeCat::VectorNumeric:
+			if (t.cppCanonical == "float") {
+				e = {"const float*", "ffi.Pointer<ffi.Float>",
+					 "ffi.Pointer<ffi.Float>", "List<double>", false};
+			} else {
+				e = {"const uint32_t*", "ffi.Pointer<ffi.Uint32>",
+					 "ffi.Pointer<ffi.Uint32>", "List<int>", false};
+			}
+			return e;
 		case TypeCat::VectorString:
 			if (isReturn) {
 				e = {"BStrList", "BStrList", "BStrList", "List<String>", false};
@@ -1615,6 +1651,7 @@ static std::string cppArgExpr(const ParamInfo& p) {
 		case TypeCat::VectorShared:
 		case TypeCat::VectorString:
 		case TypeCat::VectorOpaque:
+		case TypeCat::VectorNumeric:
 			return "_vec_" + p.name;
 		case TypeCat::StdFunction:
 			return "_cb_" + p.name;
@@ -1700,6 +1737,12 @@ static void emitVectorParamPrologue(std::ostream& src,
 				<< ".push_back(*static_cast<std::shared_ptr<::"
 				<< p.type.cppCanonical << ">*>(" << p.name << "[_i]));\n";
 			src << "    }\n";
+		} else if (p.type.cat == TypeCat::VectorNumeric) {
+			const std::string& elem = p.type.cppCanonical;
+			src << "    std::vector<" << elem << "> _vec_" << p.name << ";\n";
+			src << "    if (" << p.name << " != nullptr && " << p.name
+				<< "_count > 0) _vec_" << p.name << ".assign(" << p.name << ", "
+				<< p.name << " + " << p.name << "_count);\n";
 		} else if (p.type.cat == TypeCat::VectorString) {
 			src << "    std::vector<std::string> _vec_" << p.name << ";\n";
 			src << "    _vec_" << p.name << ".reserve(" << p.name
@@ -1873,9 +1916,7 @@ static std::string buildCParamList(const EmittedType& ret, bool hasSelf,
 	for (const auto& p : params) {
 		EmittedType pe = emitType(p.type, model, false);
 		add(pe.cType, p.name);
-		if (p.type.cat == TypeCat::VectorShared ||
-			p.type.cat == TypeCat::VectorString ||
-			(p.type.cat == TypeCat::VectorOpaque && p.type.innerIsValue)) {
+		if (takesCountArgument(p.type)) {
 			add("int32_t", p.name + "_count");
 		}
 	}
@@ -2343,10 +2384,7 @@ static void writeFile(const fs::path& outDir, const std::string& libName,
 				}
 				sNat.push_back(setArg.ffiNative);
 				sDart.push_back(setArg.ffiDart);
-				if (field.type.cat == TypeCat::VectorShared ||
-					field.type.cat == TypeCat::VectorString ||
-					(field.type.cat == TypeCat::VectorOpaque &&
-					 field.type.innerIsValue)) {
+				if (takesCountArgument(field.type)) {
 					sNat.push_back("ffi.Int32");
 					sDart.push_back("int");
 				}
@@ -2383,10 +2421,7 @@ static void writeFile(const fs::path& outDir, const std::string& libName,
 				EmittedType pe = emitType(p.type, model, false);
 				natArgs.push_back(pe.ffiNative);
 				dartArgs.push_back(pe.ffiDart);
-				if (p.type.cat == TypeCat::VectorShared ||
-					p.type.cat == TypeCat::VectorString ||
-					(p.type.cat == TypeCat::VectorOpaque &&
-					 p.type.innerIsValue)) {
+				if (takesCountArgument(p.type)) {
 					natArgs.push_back("ffi.Int32");
 					dartArgs.push_back("int");
 				}
@@ -2414,10 +2449,7 @@ static void writeFile(const fs::path& outDir, const std::string& libName,
 				EmittedType pe = emitType(p.type, model, false);
 				natArgs.push_back(pe.ffiNative);
 				dartArgs.push_back(pe.ffiDart);
-				if (p.type.cat == TypeCat::VectorShared ||
-					p.type.cat == TypeCat::VectorString ||
-					(p.type.cat == TypeCat::VectorOpaque &&
-					 p.type.innerIsValue)) {
+				if (takesCountArgument(p.type)) {
 					natArgs.push_back("ffi.Int32");
 					dartArgs.push_back("int");
 				}
@@ -2891,6 +2923,7 @@ static std::optional<std::string> dartDefaultFor(const ParamInfo& p,
 		}
 	}
 	if ((p.type.cat == TypeCat::VectorString ||
+		 p.type.cat == TypeCat::VectorNumeric ||
 		 p.type.cat == TypeCat::VectorOpaque ||
 		 p.type.cat == TypeCat::VectorShared) &&
 		(e == "{ }" || e == "{}")) {
@@ -3084,6 +3117,18 @@ static void emitDartCallArgs(std::ostream& f,
 			case TypeCat::StdString:
 				callArgs.push_back(n + ".toNativeUtf8(allocator: arena)");
 				break;
+			case TypeCat::VectorNumeric: {
+				// One bulk copy into native memory; a typed list copies as memcpy.
+				const bool isFloat = p.type.cppCanonical == "float";
+				f << "      final _" << n << "Ptr = arena<"
+				  << (isFloat ? "ffi.Float" : "ffi.Uint32") << ">(" << n
+				  << ".isEmpty ? 1 : " << n << ".length);\n";
+				f << "      _" << n << "Ptr.asTypedList(" << n
+				  << ".length).setAll(0, " << n << ");\n";
+				callArgs.push_back("_" + n + "Ptr");
+				callArgs.push_back(n + ".length");
+				break;
+			}
 			case TypeCat::VectorString:
 				f << "      final _" << n
 				  << "Ptr = arena<ffi.Pointer<Utf8>>(" << n << ".length);\n";

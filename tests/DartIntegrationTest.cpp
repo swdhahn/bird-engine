@@ -217,6 +217,10 @@ TEST(DartIntegrationTest, EmbeddedDartVmExecutesScriptEndToEnd) {
 		ASSERT_TRUE(navOk) << runtime.lastError();
 	}
 
+	// Procedural meshes built from raw Dart vertex arrays
+	ASSERT_TRUE(runtime.invokeTopLevelVoid("runMeshArraysIntegrationChecks"))
+		<< runtime.lastError();
+
 	// Deinit triggers Dart deinit() and closes NativeCallables cleanly before VM shutdown
 	externalScene.deinit();
 	runtime.shutdown();
