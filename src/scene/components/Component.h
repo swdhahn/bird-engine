@@ -60,7 +60,7 @@ class Component {
 	T* objectAs();
 
    protected:
-	WorldObject* m_object;
+	WorldObject* m_object = nullptr;
 };
 
 }  // namespace bird

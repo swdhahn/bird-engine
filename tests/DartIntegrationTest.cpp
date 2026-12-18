@@ -5,6 +5,8 @@
 #include <sstream>
 #include <string>
 
+#include "animation/skeletal/SkeletalAnimationComponent.h"
+#include "animation/skeletal/SkeletalAsset.h"
 #include "c_wrapper.h"
 #include "dart/DartRuntime.h"
 #include "events/EventBus.h"
@@ -247,6 +249,36 @@ TEST(DartIntegrationTest, EmbeddedDartVmExecutesScriptEndToEnd) {
 	// Procedural meshes built from raw Dart vertex arrays
 	ASSERT_TRUE(runtime.invokeTopLevelVoid("runMeshArraysIntegrationChecks"))
 		<< runtime.lastError();
+
+	// Procedural joint poses, world reads and bone attachment from Dart
+	{
+		auto skeleton = std::make_shared<bird::Skeleton>();
+		skeleton->addJoint("root", -1, bird::Matrix4(1.0f), {});
+		bird::JointTransform tip;
+		tip.translation = bird::Vector3(0, 1, 0);
+		skeleton->addJoint("tip", 0, bird::Matrix4(1.0f), tip);
+		auto asset = std::make_shared<bird::SkeletalAsset>();
+		asset->skeleton = skeleton;
+
+		bird::Scene stage;
+		stage.init(nullptr);
+		auto character = std::make_unique<bird::WorldObject>();
+		character->setWorldPosition(bird::Vector3(5, 0, 0));
+		auto animation = std::make_unique<bird::SkeletalAnimationComponent>(asset);
+		bird::SkeletalAnimationComponent* animationPtr = animation.get();
+		character->addComponent(std::move(animation));
+		stage.addChild(std::move(character));
+
+		ASSERT_TRUE(runtime.invokeTopLevelPtr("runJointAccessIntegrationChecks", animationPtr))
+				<< runtime.lastError();
+		// The Dart-created sword stays attached after Dart returns.
+		ASSERT_EQ(stage.getChildren().size(), 2u);
+		animationPtr->setJointLocalRotation(0, bird::Quaternion(1, 0, 0, 0));
+		animationPtr->process(0.0f);
+		const bird::Vector3 sword = stage.getChildren()[1]->getWorldPosition();
+		EXPECT_NEAR(sword.x, 5.0f, 1e-4f);
+		EXPECT_NEAR(sword.y, 1.0f, 1e-4f);
+	}
 
 	// Deinit triggers Dart deinit() and closes NativeCallables cleanly before VM shutdown
 	externalScene.deinit();

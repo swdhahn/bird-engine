@@ -173,6 +173,46 @@ class SkeletalAnimator {
 		return m_ikConstraints;
 	}
 
+	// ---- Joint pose overrides ----
+	// An override replaces chosen channels of a joint's local transform after
+	// clips, layers and root motion, and before FK and IK. It persists until
+	// cleared and takes effect on the next update(). Each update applies the
+	// k active overrides in O(k).
+
+	/**
+	 * Overrides a joint's local translation.
+	 * @throws std::out_of_range for an invalid joint index.
+	 * @throws std::invalid_argument for a non-finite translation.
+	 */
+	void setJointOverrideTranslation(int32_t joint, const Vector3& translation);
+	/**
+	 * Overrides a joint's local rotation (normalized on entry).
+	 * @throws std::out_of_range for an invalid joint index.
+	 * @throws std::invalid_argument for a non-finite or zero-length rotation.
+	 */
+	void setJointOverrideRotation(int32_t joint, const Quaternion& rotation);
+	/**
+	 * Overrides a joint's local scale.
+	 * @throws std::out_of_range for an invalid joint index.
+	 * @throws std::invalid_argument for a non-finite scale.
+	 */
+	void setJointOverrideScale(int32_t joint, const Vector3& scale);
+	/**
+	 * Blends an override with the animated pose: 0 keeps the animation, 1
+	 * (the default) applies the override fully.
+	 * @throws std::out_of_range when the joint has no override.
+	 * @throws std::invalid_argument for a weight outside [0, 1].
+	 */
+	void setJointOverrideWeight(int32_t joint, float weight);
+	/** @return True when the joint has an active override. */
+	bool hasJointOverride(int32_t joint) const;
+	/** Removes a joint's override. @return False when it had none. */
+	bool clearJointOverride(int32_t joint);
+	/** Removes every joint override. */
+	void clearJointOverrides() {
+		m_jointOverrides.clear();
+	}
+
 	// ---- Debug visualization ----
 
 	/**
@@ -237,7 +277,20 @@ class SkeletalAnimator {
 	/** Seeds out with the rest pose, then samples the layer over it. */
 	void sampleLayer(Layer& layer, Pose& out);
 	void evaluateLayers(float delta);
+	void applyJointOverrides();
 	void computeOutputs();
+
+	struct JointOverride {
+		int32_t joint = -1;
+		JointTransform value;
+		bool translation = false;
+		bool rotation = false;
+		bool scale = false;
+		float weight = 1.0f;
+	};
+	/** Finds or creates the override for a validated joint index. */
+	JointOverride& overrideFor(int32_t joint);
+	void requireJoint(int32_t joint, const char* caller) const;
 
 	std::shared_ptr<const Skeleton> m_skeleton;
 	std::optional<Layer> m_current;
@@ -253,6 +306,7 @@ class SkeletalAnimator {
 	AnimationNotifyCallback m_onNotify;
 	RootMotionExtractor m_rootMotion;
 	std::vector<TwoBoneIKConstraint> m_ikConstraints;
+	std::vector<JointOverride> m_jointOverrides;
 
 	Pose m_local;
 	Pose m_fadePose;

@@ -23,6 +23,8 @@
 
 namespace bird {
 
+class BoneAttachmentComponent;
+
 /**
  * Plays a skinned model's baked clips, state machines, blend trees, layered
  * masks, 2-bone IK, and root motion on a WorldObject.
@@ -59,8 +61,10 @@ class SkeletalAnimationComponent : public ProcessScriptComponent {
 	BIRD_NO_EXPORT explicit SkeletalAnimationComponent(
 		std::shared_ptr<const SkeletalAsset> asset);
 
+	~SkeletalAnimationComponent() override;
 	void init() override {}
-	void deinit() override {}
+	/** Detaches every BoneAttachmentComponent following this skeleton. */
+	void deinit() override;
 	void process(float delta) override;
 
 	// ---- Direct clip playback ----
@@ -97,6 +101,98 @@ class SkeletalAnimationComponent : public ProcessScriptComponent {
 	 * @throws std::out_of_range for an invalid joint index.
 	 */
 	Matrix4 getJointModelMatrix(int32_t joint) const;
+
+	// ---- Skeleton queries ----
+	/** Number of joints in the skeleton. */
+	int32_t getJointCount() const;
+	/** @throws std::out_of_range for an invalid joint index. */
+	std::string getJointName(int32_t joint) const;
+	/**
+	 * @return the parent joint index, or -1 for a root.
+	 * @throws std::out_of_range for an invalid joint index.
+	 */
+	int32_t getJointParent(int32_t joint) const;
+	/**
+	 * Parent-local translation of the joint's rest (bind) pose.
+	 * @throws std::out_of_range for an invalid joint index.
+	 */
+	Vector3 getJointRestPosition(int32_t joint) const;
+	/**
+	 * Parent-local rotation of the joint's rest (bind) pose.
+	 * @throws std::out_of_range for an invalid joint index.
+	 */
+	Quaternion getJointRestRotation(int32_t joint) const;
+
+	// ---- Procedural pose overrides ----
+	// Overrides replace a joint's parent-local channels after clips, layers
+	// and root motion, and before IK. They persist until cleared and take
+	// effect on the next process() update.
+
+	/**
+	 * Replaces the joint's parent-local rotation (normalized on entry).
+	 * @throws std::out_of_range for an invalid joint index.
+	 * @throws std::invalid_argument for a non-finite or zero rotation.
+	 */
+	void setJointLocalRotation(int32_t joint, const Quaternion& rotation);
+	/**
+	 * Replaces the joint's parent-local position.
+	 * @throws std::out_of_range for an invalid joint index.
+	 * @throws std::invalid_argument for a non-finite position.
+	 */
+	void setJointLocalPosition(int32_t joint, const Vector3& position);
+	/**
+	 * Replaces the joint's parent-local scale.
+	 * @throws std::out_of_range for an invalid joint index.
+	 * @throws std::invalid_argument for a non-finite scale.
+	 */
+	void setJointLocalScale(int32_t joint, const Vector3& scale);
+	/**
+	 * Sets many joints' local rotations in one call, for per-frame
+	 * procedural animation. O(n) for n joints.
+	 *
+	 * @param joints Joint indices.
+	 * @param rotationsXyzw Quaternions packed x, y, z, w; four floats per joint.
+	 * @throws std::invalid_argument when rotationsXyzw.size() !=
+	 *         4 * joints.size(), or a rotation is non-finite or zero.
+	 * @throws std::out_of_range for an invalid joint index. Joints before
+	 *         the failing entry keep their new rotation.
+	 */
+	void setJointLocalRotations(
+			const std::vector<uint32_t>& joints, const std::vector<float>& rotationsXyzw);
+	/**
+	 * Blends the joint's override with the animated pose: 0 keeps the
+	 * animation, 1 (the default) applies the override fully.
+	 * @throws std::out_of_range when the joint has no override.
+	 * @throws std::invalid_argument for a weight outside [0, 1].
+	 */
+	void setJointOverrideWeight(int32_t joint, float weight);
+	/** @return True when the joint has an active override. */
+	bool hasJointOverride(int32_t joint) const;
+	/** Removes the joint's override. @return False when it had none. */
+	bool clearJointOverride(int32_t joint);
+	/** Removes every joint override. */
+	void clearJointOverrides();
+
+	// ---- World-space reads of the final pose (after overrides and IK) ----
+	// These combine the owner's current transform with the pose from the
+	// latest process() update.
+
+	/**
+	 * @throws std::out_of_range for an invalid joint index.
+	 * @throws std::logic_error when the component has no owner.
+	 */
+	Matrix4 getJointWorldMatrix(int32_t joint) const;
+	/**
+	 * @throws std::out_of_range for an invalid joint index.
+	 * @throws std::logic_error when the component has no owner.
+	 */
+	Vector3 getJointWorldPosition(int32_t joint) const;
+	/**
+	 * World rotation with scale removed from the basis.
+	 * @throws std::out_of_range for an invalid joint index.
+	 * @throws std::logic_error when the component has no owner.
+	 */
+	Quaternion getJointWorldRotation(int32_t joint) const;
 
 	// ---- Per-entity parameter blackboard (C++ & Dart) ----
 
@@ -231,8 +327,15 @@ class SkeletalAnimationComponent : public ProcessScriptComponent {
 	static std::shared_ptr<const SkeletalAsset> requireAsset(
 		std::shared_ptr<const SkeletalAsset> asset);
 
+	friend class BoneAttachmentComponent;
+	void registerAttachment(BoneAttachmentComponent* attachment);
+	void unregisterAttachment(BoneAttachmentComponent* attachment);
+	void updateAttachments();
+	void detachAllAttachments();
+
 	std::shared_ptr<const SkeletalAsset> m_asset;
 	SkeletalAnimator m_animator;
+	std::vector<BoneAttachmentComponent*> m_attachments;
 	bool m_autoApplyRootMotion = false;
 	bool m_debugDraw = false;
 	SkeletalDebugSettings m_debugSettings;

@@ -13,7 +13,8 @@ flowchart LR
     P["AnimationParameters<br/>(float / bool / int / trigger)"] --> BASE["1. Base PoseNode<br/>(StateMachine / BlendTree / Clip)"]
     BASE --> LAYERS["2. Animation Layers<br/>(Override & Additive + BoneMask)"]
     LAYERS --> RM["3. Root Motion Extraction<br/>(Delta + Zero Root Offset)"]
-    RM --> FK["4. Forward Kinematics<br/>(localToModel)"]
+    RM --> OV["3b. Joint Overrides<br/>(script-set local channels)"]
+    OV --> FK["4. Forward Kinematics<br/>(localToModel)"]
     FK --> IK["5. 2-Bone Analytic IK<br/>(Law of Cosines)"]
     IK --> SKIN["6. Skinning Palette<br/>(buildSkinningPalette mat3x4)"]
     SKIN --> NOTIFY["7. Dispatch Notifies<br/>(AnimationNotifyEvent)"]
@@ -197,6 +198,35 @@ When enabled via `RootMotionConfig`, the animator computes the per-frame transla
 ```cpp
 animComponent->setDebugDraw(true);
 animComponent->getDebugSettings().drawJointAxes = true;
+```
+
+---
+
+## 7b. Procedural Joint Poses & Bone Attachment
+
+`SkeletalAnimationComponent` exposes the skeleton to scripts:
+
+| Need | API |
+|------|-----|
+| Inspect the rig | `findJoint`, `getJointCount`, `getJointName`, `getJointParent`, `getJointRestPosition`, `getJointRestRotation` |
+| Write a pose | `setJointLocalRotation`, `setJointLocalPosition`, `setJointLocalScale`, bulk `setJointLocalRotations(joints, xyzw)`; `setJointOverrideWeight`, `clearJointOverride`, `clearJointOverrides` |
+| Read the final pose | `getJointModelMatrix` (object space); `getJointWorldMatrix`, `getJointWorldPosition`, `getJointWorldRotation` |
+| Follow a joint | `BoneAttachmentComponent(skeleton, joint, offsetPosition, offsetRotation)` on the attached object |
+
+- **Overrides** replace the chosen parent-local channels (stage 3b), so other channels and other joints stay animated. They persist until cleared and take effect on the next update. IK runs afterwards and still corrects its chains. A weight below 1 blends from the animated value (slerp for rotation).
+- **Bulk rotations** pack quaternions as `x, y, z, w`. One call per frame with `Float32List`/`Uint32List` replaces ~60 FFI round trips for a full procedural rig.
+- **World reads** combine the owner's transform, rebuilt on each call so a move earlier in the frame is included, with the pose from the latest update (after overrides and IK). Rotation reads strip scale from the basis.
+- **Attachments** are moved by the skeleton right after it evaluates its pose and applies root motion, so a held item never lags a frame, whatever order the objects process in. The attached object's own local offset is compensated. Either side may be destroyed first: a skeleton that goes away detaches its attachments, which then stay in place (`isAttached()` returns false).
+
+```dart
+final hand = animation.findJoint('hand_r');
+final sword = WorldObject();
+sword.addComponent(BoneAttachmentComponent(
+    animation, hand, Vector3(0, 0.1, 0), Quaternion(0, 0, 0, 1)));
+scene.addChild(sword);
+
+// Each frame: write the procedural pose in one call.
+animation.setJointLocalRotations(jointIndices, packedXyzw);
 ```
 
 ---

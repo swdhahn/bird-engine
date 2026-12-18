@@ -1,3 +1,4 @@
+import 'dart:ffi' as ffi;
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:bird_engine/bird_engine.dart';
@@ -634,4 +635,50 @@ void runMeshArraysIntegrationChecks() {
   computed.dispose();
   textured.dispose();
   material.dispose();
+}
+
+/// Drives a two-joint arm from Dart: bulk overrides, world reads, attachment.
+@pragma('vm:entry-point')
+void runJointAccessIntegrationChecks(int animationAddr) {
+  final animation = SkeletalAnimationComponent.fromHandle(
+      ffi.Pointer.fromAddress(animationAddr));
+  final tip = animation.findJoint('tip');
+  if (animation.getJointCount() != 2 || animation.getJointParent(tip) != 0) {
+    throw StateError('Unexpected skeleton layout');
+  }
+
+  // 90 degrees about Z on the root, packed xyzw.
+  const s = 0.70710678;
+  animation.setJointLocalRotations(
+      Uint32List.fromList([0]), Float32List.fromList([0, 0, s, s]));
+  animation.process(0);
+  final p = animation.getJointWorldPosition(tip);
+  if ((p.x - 4).abs() > 1e-4 || p.y.abs() > 1e-4) {
+    throw StateError('Joint world position after override: $p');
+  }
+
+  final sword = WorldObject();
+  sword.addComponent(BoneAttachmentComponent(
+      animation, tip, Vector3(0, 0, 0), Quaternion(0, 0, 0, 1)));
+  animation.world_object()!.getParent()!.addChild(sword);
+  animation.process(0);
+  final swordPos = sword.getWorldPosition();
+  if ((swordPos.x - 4).abs() > 1e-4 || swordPos.y.abs() > 1e-4) {
+    throw StateError('Attachment did not follow the joint: $swordPos');
+  }
+
+  // Invalid input surfaces as a catchable exception (exception bridge).
+  try {
+    animation.setJointLocalRotations(
+        Uint32List.fromList([0, 1]), Float32List.fromList([0, 0, 0, 1]));
+    throw StateError('Mismatched bulk sizes should have thrown');
+  } on BirdNativeException catch (e) {
+    if (e.type != 'std::invalid_argument') throw StateError('Got $e');
+  }
+  try {
+    animation.getJointWorldPosition(99);
+    throw StateError('Out-of-range joint should have thrown');
+  } on BirdNativeException catch (e) {
+    if (e.type != 'std::out_of_range') throw StateError('Got $e');
+  }
 }
