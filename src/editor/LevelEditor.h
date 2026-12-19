@@ -3,6 +3,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 
@@ -14,6 +15,7 @@
 #include "../util/Input.h"
 #include "EditorCamera.h"
 #include "EditorToolbar.h"
+#include "FoliageBrush.h"
 #include "HierarchyPanel.h"
 #include "InspectorPanel.h"
 #include "TransformGizmo.h"
@@ -134,6 +136,13 @@ class LevelEditor {
 	 */
 	void drawViewportOverlays(DebugDrawList& debugDraw) const;
 
+	/**
+	 * The foliage brush. While active (toggle with B in Edit mode), a left
+	 * drag over a terrain paints the brush's prototype into the root scene's
+	 * FoliageSystem; Shift+drag erases it.
+	 */
+	FoliageBrush& getFoliageBrush() { return m_foliageBrush; }
+
 	void setShowGrid(bool show) { m_showGrid = show; }
 	bool isGridShown() const { return m_showGrid; }
 
@@ -178,6 +187,11 @@ class LevelEditor {
 	UndoStack m_undoStack;
 	EditorCamera m_editorCamera;
 	TransformGizmo m_gizmo;
+	FoliageBrush m_foliageBrush;
+	/** Ground point under the cursor while the foliage brush is active. */
+	std::optional<Vector3> m_brushPoint;
+	bool m_brushErasing = false;
+	float m_lastDelta = 0.0f;
 
 	std::unique_ptr<EditorToolbar> m_toolbar;
 	std::unique_ptr<HierarchyPanel> m_hierarchy;

@@ -73,6 +73,7 @@ void GLPipeline::init() {
 	m_shadowPass = std::make_unique<GLShadowPass>(resources, ShadowSettings{},
 												  *m_skinning);
 	m_gBufferPass = std::make_unique<GLGBufferPass>(resources, *m_skinning);
+	m_foliage = std::make_unique<GLFoliageRenderer>(resources);
 	m_lightingPass = std::make_unique<GLLightingPass>(resources);
 	m_skyboxPass = std::make_unique<GLSkyboxPass>(resources);
 	m_forwardPass = std::make_unique<GLForwardPass>(resources, *m_skinning);
@@ -171,8 +172,28 @@ void GLPipeline::renderWorld() {
 			: 120.0f;
 	const ShadowPlan shadowPlan = planShadows(lights, cameraInfo, frustum,
 											  m_shadowPass->settings());
+	gatherShadowCasters(shadowPlan);
+
+	// Foliage: uploads, impostors, wind, trample map and camera culling.
+	FoliageFrameInfo foliageFrame;
+	foliageFrame.viewProjection = global.perspective * global.view;
+	foliageFrame.cameraPosition = cameraInfo.position;
+	foliageFrame.projectionScale = global.perspective[1][1];
+	foliageFrame.frustum = frustum;
+	foliageFrame.deltaSeconds = m_shaderDelta;
+	foliageFrame.windowWidth = WINDOW_WIDTH;
+	foliageFrame.windowHeight = WINDOW_HEIGHT;
+	const bool drawFoliage = !m_foliageSystems.empty();
+	m_foliage->prepareFrame(m_foliageSystems, foliageFrame, m_camera->getWorldEnvironment(),
+							m_state, m_frustumCuller.mutableStats());
+
 	frame_stats::setCategory(DrawCategory::Shadow);
-	m_shadowPass->execute(shadowPlan, m_shadowCasters, m_state);
+	m_shadowPass->execute(shadowPlan, m_shadowCasters, m_state,
+						  drawFoliage ? std::function<void(const ShadowView&)>(
+											[this](const ShadowView& view) {
+												m_foliage->drawShadowView(view, m_state);
+											})
+									  : nullptr);
 	frame_stats::setCategory(DrawCategory::Scene);
 
 	LightsUBOData lightBlock = buildLightsBlock(
@@ -184,8 +205,10 @@ void GLPipeline::renderWorld() {
 
 	const WorldEnvironment& env = m_camera->getWorldEnvironment();
 	GLIBLEnvironment::bindForSampling(env.environmentMap.get());
-	m_gBufferPass->execute(m_renderQueue.bucket(RenderBucket::Deferred),
-						   *m_targets, env.clearColor, m_state);
+	m_gBufferPass->execute(m_renderQueue.bucket(RenderBucket::Deferred), *m_targets,
+						   env.clearColor, m_state,
+						   drawFoliage ? std::function<void()>([this]() { m_foliage->drawGBuffer(m_state); })
+									   : nullptr);
 	m_targets->gBuffer().blitDepthTo(m_targets->hdr());
 	m_lightingPass->execute(lights, frustum, *m_targets, m_state);
 	if (env.renderSkybox && env.environmentMap) {
@@ -198,6 +221,10 @@ void GLPipeline::renderWorld() {
 	renderDebugLines();
 	m_postProcessPass->execute(*m_targets, WINDOW_WIDTH, WINDOW_HEIGHT,
 							   m_state);
+}
+
+void GLPipeline::onFoliageSystemRemoved(FoliageSystem* foliage) {
+	if (m_foliage) m_foliage->release(foliage);
 }
 
 void GLPipeline::renderDebugLines() {
@@ -240,6 +267,7 @@ void GLPipeline::cleanUp() {
 	m_skyboxPass.reset();
 	m_lightingPass.reset();
 	m_gBufferPass.reset();
+	m_foliage.reset();
 	m_shadowPass.reset();
 	m_skinning.reset();	 // after the passes that reference it
 	GLIBLEnvironment::releaseSharedResources();

@@ -37,7 +37,9 @@ void main() {
     vec3 P = reconstructWorldPosition(fragTexCoord, depth);
     vec3 V = normalize(viewPos.xyz - P);
     float roughness = nrm.z;
-    float metallic = nrm.w;
+    vec2 metallicTranslucency = gbufferMetallicTranslucency(nrm.w);
+    float metallic = metallicTranslucency.x;
+    float translucency = metallicTranslucency.y;
 
     vec3 color;
     if (cameraParams.w > 0.0) {
@@ -58,8 +60,9 @@ void main() {
         vec3 L;
         vec3 radiance = incidentRadiance(lights[i], P, L);
         float visibility = lightShadow(lights[i], P, N);
-        color += evaluateBRDF(N, V, L, albedo, metallic, roughness) * radiance *
-                 visibility;
+        color += (evaluateBRDF(N, V, L, albedo, metallic, roughness) +
+                  evaluateTranslucency(N, V, L, albedo, translucency)) *
+                 radiance * visibility;
     }
     outColor = vec4(color, 1.0);
 }

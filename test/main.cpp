@@ -21,6 +21,10 @@
 #include <serialization/SaveGame.h>
 #include <serialization/SceneSerializer.h>
 #include <terrain/HeightField.h>
+#include <cstdio>
+#include <foliage/FoliageInteractor.h>
+#include <foliage/FoliageMaterial.h>
+#include <foliage/FoliageSystem.h>
 #include <terrain/TerrainComponent.h>
 #include <terrain/TerrainMaterial.h>
 #include <terrain/TerrainNoise.h>
@@ -98,6 +102,18 @@ class POVCamera : public bird::ProcessScript<bird::Camera> {
 		// BIRD_DEBUG_VIEW=1..4 starts in a G-buffer debug view (V cycles).
 		if (const char* view = std::getenv("BIRD_DEBUG_VIEW")) {
 			env.debugView = std::atoi(view);
+		}
+		// BIRD_CAMERA="x,y,z,yawDegrees,pitchDegrees" starts the camera
+		// elsewhere, for frame captures (BIRD_CAPTURE) of a given view.
+		if (const char* start = std::getenv("BIRD_CAMERA")) {
+			float x = 0, y = 0, z = 0, yaw = 0, pitch = 0;
+			if (std::sscanf(start, "%f,%f,%f,%f,%f", &x, &y, &z, &yaw, &pitch) == 5) {
+				object()->setWorldPosition(bird::Vector3(x, y, z));
+				m_yaw = glm::radians(yaw);
+				m_pitch = glm::radians(pitch);
+				object()->setWorldRotation(glm::angleAxis(m_yaw, bird::Vector3(0, 1, 0)) *
+										   glm::angleAxis(m_pitch, bird::Vector3(1, 0, 0)));
+			}
 		}
 	}
 
@@ -1607,6 +1623,81 @@ bird::TerrainComponent* build(bird::Scene* scene) {
 
 }  // namespace landscape
 
+namespace foliage_demo {
+
+constexpr const char* kGrassModel = "assets/models/grass_clump.obj";
+constexpr const char* kTreeModel = "assets/models/Lowpoly_tree_sample.obj";
+
+/**
+ * Foliage on the valley: a meadow of swaying grass around the village
+ * (density falloff, generated levels of detail, translucency, trampling)
+ * and a forest over the whole terrain (tree sway, generated levels,
+ * billboard impostors, collision). The camera pushes grass aside.
+ * BIRD_NO_FOLIAGE=1 leaves it out.
+ */
+void build(bird::Scene* scene, bird::Camera* camera, bird::TerrainComponent* terrain) {
+	using namespace bird;
+	if (std::getenv("BIRD_NO_FOLIAGE") != nullptr || terrain == nullptr) return;
+	auto owned = _own_mk<FoliageSystem>();
+	FoliageSystem* foliage = owned.get();
+	scene->addComponent(std::move(owned));
+
+	auto grass = FoliagePrototype::create(kGrassModel);
+	auto grassMaterial = FoliageMaterial::create(FoliageMaterial::kGrassVertexShader,
+												 FoliageMaterial::kDefaultFragmentShader);
+	grassMaterial->setBaseColor(Vector4(0.16f, 0.38f, 0.07f, 1.0f));
+	grassMaterial->setRoughness(0.85f);
+	grass->setMaterial(grassMaterial);
+	grass->setDensityFalloff(20.0f, 70.0f, 0.35f);
+	grass->setMaxDrawDistance(110.0f);
+	grass->setCastShadows(false);
+	grass->setSwayAmplitude(0.22f);
+	grass->setTranslucency(0.35f);
+	grass->generateLods(2);
+	const uint32_t grassId = foliage->addPrototype(grass);
+	FoliageScatterSettings meadow;
+	meadow.density = 3.0f;
+	meadow.splatLayer = 0;	// the terrain's grass layer
+	meadow.maxSlopeDegrees = 28.0f;
+	meadow.groundAlignment = 0.7f;
+	meadow.seed = 2026;
+	// East of the village, whose own ground covers the terrain beneath it.
+	meadow.areaMin = Vector2(170.0f, -110.0f);
+	meadow.areaMax = Vector2(330.0f, 170.0f);
+	foliage->scatterOnTerrain(terrain, grassId, meadow);
+
+	auto tree = FoliagePrototype::create(kTreeModel);
+	tree->setVertexShader(FoliageMaterial::kTreeVertexShader);
+	tree->generateLods(3);
+	tree->setImpostorMode(FoliageImpostorMode::Billboard);
+	tree->setTranslucency(0.2f);
+	tree->setSwayAmplitude(0.35f);
+	tree->setMaxDrawDistance(700.0f);
+	tree->setShadowDistance(120.0f);
+	const float height = tree->getHeight();
+	tree->setCollision(FoliageCollisionKind::Capsule, std::max(0.05f * height, 0.15f),
+					   std::max(0.45f * height, 0.5f));
+	const uint32_t treeId = foliage->addPrototype(tree);
+	FoliageScatterSettings forest;
+	forest.density = 0.0015f;
+	forest.splatLayer = 0;
+	forest.maxSlopeDegrees = 22.0f;
+	forest.groundAlignment = 0.1f;
+	forest.minScale = 0.8f;
+	forest.maxScale = 1.4f;
+	forest.seed = 7;
+	foliage->scatterOnTerrain(terrain, treeId, forest);
+	// Keep the village and its approaches clear (an edit, as a game would
+	// fell trees): removal rebuilds only the touched chunks.
+	foliage->removeInstancesInRadius(Vector3(0.0f, 0.0f, 30.0f), 160.0f,
+									 static_cast<int32_t>(treeId));
+
+	camera->addComponent(_own_mk<FoliageInteractor>(1.5f, 1.0f));
+	foliage->setTrampleEnabled(true);
+}
+
+}  // namespace foliage_demo
+
 namespace showcase {
 
 constexpr const char* kAppName = "BirdShowcase";
@@ -2067,6 +2158,7 @@ class MainScript : public bird::Script<bird::Scene> {
 		bird::ParticleEmitter* sparks = effects::build(object());
 		patrol::build(object());
 		bird::TerrainComponent* terrain = landscape::build(object());
+		foliage_demo::build(object(), camera, terrain);
 		showcase::build(object(), camera, sparks, terrain, ui, insets);
 		fixes::build(object(), camera, ui, insets);
 		// BIRD_PHYSICS_DEBUG=1 starts with collider wireframes on (G toggles).

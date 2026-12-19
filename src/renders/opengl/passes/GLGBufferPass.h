@@ -1,6 +1,7 @@
 #ifndef BIRD_GL_GBUFFER_PASS_H
 #define BIRD_GL_GBUFFER_PASS_H
 
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -35,7 +36,8 @@ class GLGBufferPass {
 	 * @param clearColor Linear background color.
 	 */
 	void execute(const std::vector<RenderItem>& items, GLRenderTargets& targets,
-				 const Vector3& clearColor, GLRenderState& state);
+				 const Vector3& clearColor, GLRenderState& state,
+				 const std::function<void()>& extraDraws = nullptr);
 
    private:
 	GLMeshPrograms m_programs;

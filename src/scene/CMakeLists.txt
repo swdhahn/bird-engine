@@ -3,6 +3,9 @@ add_library(
   Object.h
   Scene.cpp
   Scene.h
+  SpatialPartition.cpp
+  SpatialPartition.h
+  SpatialPartitionSettings.h
   WorldObject.cpp
   WorldObject.h
   Camera.cpp

@@ -15,6 +15,13 @@ void CullingStats::reset() {
 	emittersTested = 0;
 	emittersRendered = 0;
 	emittersCulled = 0;
+	partitionCulled = 0;
+	partitionCellsTested = 0;
+	partitionCellsRejected = 0;
+	foliageChunksTested = 0;
+	foliageChunksDrawn = 0;
+	foliageInstances = 0;
+	foliageImpostors = 0;
 }
 
 float CullingStats::cullRatio() const {
@@ -53,6 +60,15 @@ bool FrustumCuller::testParticleEmitter(const AABB& worldBounds) {
 		m_stats.emittersCulled++;
 	}
 	return visible;
+}
+
+void FrustumCuller::recordPartitionQuery(uint32_t rejectedDraws, uint32_t cellsTested,
+										 uint32_t cellsRejected) {
+	m_stats.partitionCulled += rejectedDraws;
+	m_stats.totalTested += rejectedDraws;
+	m_stats.culled += rejectedDraws;
+	m_stats.partitionCellsTested += cellsTested;
+	m_stats.partitionCellsRejected += cellsRejected;
 }
 
 void FrustumCuller::recordMeshResult(bool visible, RenderBucket bucket) {

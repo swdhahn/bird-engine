@@ -90,6 +90,45 @@ void GLMesh::onSkinAttached() {
 
 void GLMesh::updateMesh() {}
 
+namespace {
+
+/** Binds an already-uploaded stream to a location of the bound VAO. */
+template <typename T, uint8_t N>
+void bindExistingAttribute(Buffer<T, N>* buffer, GLuint location) {
+	if (buffer == nullptr || buffer->getBufferSize() == 0) return;
+	auto* raw = dynamic_cast<GLBuffer*>(buffer->m_rawBuffer.get());
+	if (raw == nullptr || raw->id() == 0) return;
+	glBindBuffer(GL_ARRAY_BUFFER, raw->id());
+	glEnableVertexAttribArray(location);
+	glVertexAttribPointer(location, N, GL_FLOAT, GL_FALSE, N * sizeof(float), nullptr);
+}
+
+}  // namespace
+
+uint32_t GLMesh::createVertexArrayCopy() const {
+	auto* self = const_cast<GLMesh*>(this);
+	auto* positions = self->getVertexBuffer();
+	auto* rawPositions = positions ? dynamic_cast<GLBuffer*>(positions->m_rawBuffer.get()) : nullptr;
+	if (rawPositions == nullptr || rawPositions->id() == 0) {
+		throw std::logic_error("GLMesh::createVertexArrayCopy: the mesh has no uploaded positions");
+	}
+	GLuint vao = 0;
+	glGenVertexArrays(1, &vao);
+	glBindVertexArray(vao);
+	bindExistingAttribute(self->getVertexBuffer(), ATTRIBUTE_POSITION);
+	bindExistingAttribute(self->getNormalBuffer(), ATTRIBUTE_NORMAL);
+	bindExistingAttribute(self->getTextureCoordBuffer(), ATTRIBUTE_TEXCOORD);
+	bindExistingAttribute(self->getTangentBuffer(), ATTRIBUTE_TANGENT);
+	if (auto* indices = self->getIndexBuffer()) {
+		if (auto* rawIndices = dynamic_cast<GLBuffer*>(indices->m_rawBuffer.get())) {
+			glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, rawIndices->id());
+		}
+	}
+	glBindVertexArray(0);
+	glBindBuffer(GL_ARRAY_BUFFER, 0);
+	return vao;
+}
+
 const uint32_t& GLMesh::getVAO() const {
 	return m_vao;
 }

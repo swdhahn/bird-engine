@@ -7,13 +7,15 @@ Bird Engine renders through an abstract pipeline interface (`bird::GraphicsPipel
 ## 1. Frame Overview
 
 ```
- GraphicsPipeline::buildRenderQueue      frustum culling (FrustumCuller), bucketing, sorting
+ GraphicsPipeline::buildRenderQueue      spatial partition query + frustum culling, bucketing, sorting
+ gatherShadowCasters                     one partition query per shadow view
+ GLFoliageRenderer::prepareFrame         instance uploads, impostor bakes, wind block, trample map, foliage culling
  planShadows                             cascades + atlas tiles, CPU only
         |
         v
- 1. Shadow pass      caster depth -> directional atlas (4 cascades)
+ 1. Shadow pass      caster depth (meshes, then instanced foliage) -> directional atlas (4 cascades)
                                   -> local atlas (spot: 1 tile, point: 6 tiles)
- 2. G-buffer pass    opaque + masked lit surfaces -> RT0, RT1, HDR (emissive), depth
+ 2. G-buffer pass    opaque + masked lit surfaces, then instanced foliage -> RT0, RT1, HDR (emissive), depth
  3. Depth copy       G-buffer depth -> HDR target depth renderbuffer
  4. Lighting pass    fullscreen: IBL (or uniform ambient) + directional lights (+ cascaded shadows)
                      volumes: point spheres, spot cones, additive into HDR
@@ -163,8 +165,10 @@ To test the ES profile on a Linux desktop, configure with `-DBIRD_GL_PROFILE=ES`
 
 ## 9. Known Limitations and Next Steps
 
-- Masked (alpha-tested) materials cast fully opaque shadows; the shadow pass does not sample textures.
+- Masked (alpha-tested) mesh materials cast fully opaque shadows; the mesh shadow path does not sample textures. Foliage casters are alpha-tested (see [Foliage](foliage.md)).
 - Environment IBL is global per camera (`WorldEnvironment::environmentMap`); localized reflection probes are a future extension.
 - MSAA is unavailable with the deferred path; FXAA remains the anti-aliasing solution, and TAA is the natural successor.
 - Light volumes draw one call per light; instancing becomes worthwhile beyond a few hundred lights.
 - On OpenGL ES devices without `GL_EXT_depth_clamp`, shadow casters behind a light's near plane and light volumes past the far plane are clipped.
+
+See [Spatial Partition](spatial_partition.md) for how meshes are indexed and queried, and [Foliage](foliage.md) for the instanced foliage path, its shader interfaces (UBO 6, sampler 13) and G-buffer translucency.

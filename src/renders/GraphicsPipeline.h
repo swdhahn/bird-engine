@@ -24,8 +24,11 @@
 #include "generic/GpuLayouts.h"
 #include "generic/LightList.h"
 #include "generic/RenderQueue.h"
+#include "generic/ShadowPlanner.h"
 
 namespace bird {
+
+class FoliageSystem;
 
 /**
  * Abstract graphics backend abstraction.
@@ -83,6 +86,16 @@ class GraphicsPipeline {
 	/** Removes an active mesh component from the drawing list. */
 	void removeMesh(MeshComponent* mesh);
 
+	/**
+	 * Removes a mesh's proxy from its partition, keeping the mesh registered.
+	 * Scene::setSpatialPartitionSettings calls this before replacing a
+	 * partition, then _requeueSpatialProxy() once the new one exists.
+	 */
+	void _detachSpatialProxy(MeshComponent* mesh);
+
+	/** Schedules a registered mesh for (re)insertion into its scene's partition. */
+	void _requeueSpatialProxy(MeshComponent* mesh);
+
 	/** Registers an active light to illuminate the scene. */
 	void addLight(LightComponent* light);
 
@@ -94,6 +107,15 @@ class GraphicsPipeline {
 
 	/** Removes an active particle emitter from the drawing list. */
 	void removeParticleEmitter(ParticleEmitter* emitter);
+
+	/** Registers a foliage system drawn with the scene (FoliageSystem::init). */
+	void addFoliageSystem(FoliageSystem* foliage);
+
+	/** Unregisters a foliage system and frees its GPU resources. */
+	void removeFoliageSystem(FoliageSystem* foliage);
+
+	/** Registered foliage systems. */
+	const std::vector<FoliageSystem*>& getFoliageSystems() const { return m_foliageSystems; }
 
 	/**
 	 * World-space debug lines drawn over this frame's 3D scene. The
@@ -143,6 +165,9 @@ class GraphicsPipeline {
 	void setFrameTime(double seconds, float delta);
 
    protected:
+	/** Backends free a removed foliage system's GPU resources here. */
+	virtual void onFoliageSystemRemoved(FoliageSystem* foliage) { (void)foliage; }
+
 	/** Copies this frame's counters into the published snapshot. */
 	void publishFrameStats();
 
@@ -150,12 +175,29 @@ class GraphicsPipeline {
 	GlobalUBOData buildGlobalData() const;
 
 	/**
-	 * Rebuilds m_renderQueue from every registered mesh: culls against the
-	 * camera frustum, buckets by material, and sorts. Also gathers every
-	 * shadow-casting draw, unculled, into m_shadowCasters.
+	 * Rebuilds m_renderQueue from the meshes the spatial partitions return
+	 * for the camera frustum: culls each sub-mesh, buckets by material, and
+	 * sorts. O(c + k) for c partition cells visited and k meshes returned,
+	 * plus the dynamic meshes whose bounds are refreshed.
 	 * @param frustum Camera frustum.
 	 */
 	void buildRenderQueue(const Frustum& frustum);
+
+	/**
+	 * Fills m_shadowCasters with one draw list per shadow view, each built
+	 * from a partition query with that view's frustum.
+	 */
+	void gatherShadowCasters(const ShadowPlan& plan);
+
+	/**
+	 * Brings partition proxies up to date: newly registered meshes, every
+	 * dynamic mesh whose transform or geometry changed, and every static
+	 * mesh on frames where some static object moved.
+	 */
+	void refreshSpatialProxies();
+
+	/** Appends the registered meshes whose proxies may intersect a frustum. */
+	SpatialQueryStats queryMeshes(const Frustum& frustum, std::vector<MeshComponent*>& out);
 
 	/** Captures every registered light's world-space state. */
 	std::vector<LightSnapshot> snapshotLights();
@@ -170,9 +212,23 @@ class GraphicsPipeline {
 	std::vector<LightComponent*> m_lights;
 	std::vector<ParticleEmitter*> m_particleEmitters;
 	std::vector<ParticleEmitter*> m_visibleParticleEmitters;
+	std::vector<FoliageSystem*> m_foliageSystems;
 	FrustumCuller m_frustumCuller;
 	RenderQueue m_renderQueue;
-	std::vector<RenderItem> m_shadowCasters;
+	/** Caster draws per shadow view, aligned with ShadowPlan::views. */
+	std::vector<std::vector<RenderItem>> m_shadowCasters;
+	/** Meshes whose bounds are checked every frame (not static, or skinned). */
+	std::vector<MeshComponent*> m_dynamicMeshes;
+	/** Meshes awaiting insertion into a partition. */
+	std::vector<MeshComponent*> m_pendingSpatial;
+	/** Meshes whose object belongs to no scene; tested individually. */
+	std::vector<MeshComponent*> m_unpartitionedMeshes;
+	/** Partitions holding at least one registered mesh, with their mesh counts. */
+	std::vector<std::pair<SpatialPartition*, uint32_t>> m_partitionUse;
+	uint64_t m_seenStaticEpoch = ~0ull;
+	uint64_t m_seenBoundsEpoch = ~0ull;
+	std::vector<void*> m_queryScratch;
+	std::vector<MeshComponent*> m_visibleScratch;
 	std::vector<std::unique_ptr<FrameBuffer>> m_framebuffers;
 	DebugDrawList m_debugDraw;
 	FrameStats m_lastFrameStats;

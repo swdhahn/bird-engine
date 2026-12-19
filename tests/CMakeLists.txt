@@ -19,6 +19,8 @@ add_executable(Bird_unit_tests
   TerrainTest.cpp
   MeshArraysTest.cpp
   JointAccessTest.cpp
+  SpatialPartitionTest.cpp
+  FoliageTest.cpp
 )
 target_include_directories(Bird_unit_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(Bird_unit_tests PRIVATE Bird_core GTest::gtest_main)

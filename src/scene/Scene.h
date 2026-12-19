@@ -10,11 +10,13 @@
 
 #include "../navigation/NavWorld.h"
 #include "../physics/PhysicsWorld.h"
+#include "SpatialPartition.h"
+#include "SpatialPartitionSettings.h"
 #include "WorldObject.h"
 
 namespace bird {
 
-class OptimizationSet {};
+class FoliageSystem;
 
 /**
  * Container and spatial grouping node for entities in the scene tree.
@@ -111,19 +113,51 @@ class Scene : public WorldObject {
 	/** True when this scene owns a NavWorld (rather than using an ancestor's). */
 	bool ownsNavWorld() const;
 
+	/**
+	 * Chooses the spatial structure this scene indexes its renderables with
+	 * (and that of its sub-scenes, down to the next scene that chooses its
+	 * own). Rebuilding moves every mesh already indexed into the new
+	 * structure, at O(meshes in the subtree), so call it early when you can.
+	 *
+	 * @throws std::invalid_argument when the settings are out of range.
+	 */
+	void setSpatialPartitionSettings(const SpatialPartitionSettings& settings);
+
+	/**
+	 * Settings of the partition this scene's meshes use: its own, else the
+	 * nearest ancestor's (the root creates a default hashed grid lazily).
+	 */
+	SpatialPartitionSettings getSpatialPartitionSettings();
+
+	/** True when this scene owns a partition (rather than using an ancestor's). */
+	bool ownsSpatialPartition() const;
+
+	/** Meshes indexed in the partition this scene uses. */
+	uint32_t getSpatialProxyCount();
+
+	/** Non-empty cells of the partition this scene uses (0 for a flat partition). */
+	uint32_t getSpatialCellCount();
+
+	/**
+	 * The partition this scene's meshes use: its own, else the nearest
+	 * ancestor's. The root scene creates a default one lazily.
+	 */
+	BIRD_NO_EXPORT SpatialPartition* getSpatialPartition();
+
+	/**
+	 * The first FoliageSystem component on this scene object, or null.
+	 * Attach one with addComponent(FoliageSystem()).
+	 */
+	FoliageSystem* getFoliageSystem();
+
    protected:
 	// Declared before m_children so children (and their bodies/agents) are
 	// destroyed while the worlds are still alive.
 	_own<PhysicsWorld> m_physicsWorld;
 	_own<NavWorld> m_navWorld;
+	std::unique_ptr<SpatialPartition> m_spatialPartition;
 	std::vector<_own<WorldObject>> m_children;
 	std::vector<Scene*> m_childrenScenes;
-
-   private:
-	/**
-	 * Spatial acceleration or optimization set (octree, BVH, LOD, portal rooms).
-	 */
-	OptimizationSet* m_optimizationSet = nullptr;
 };
 
 }  // namespace bird

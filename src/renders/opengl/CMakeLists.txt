@@ -12,6 +12,8 @@ add_library(
   GLBuffer.h
   GLMesh.cpp
   GLMesh.h
+  GLFoliageRenderer.cpp
+  GLFoliageRenderer.h
   GLShader.cpp
   GLShader.h
   GLFrameBuffer.h

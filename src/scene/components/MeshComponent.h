@@ -6,12 +6,29 @@
 #include <string>
 #include <vector>
 
+#include "../../util/Constants.h"
 #include "Component.h"
 
 namespace bird {
 
 class Mesh;
 class Material;
+class SpatialPartition;
+
+/**
+ * Renderer bookkeeping for a mesh component's entry in its scene's spatial
+ * partition. Owned by the component, maintained by the GraphicsPipeline.
+ */
+struct BIRD_NO_EXPORT MeshSpatialProxy {
+	/** Partition holding the proxy, or null when unpartitioned. */
+	SpatialPartition* partition = nullptr;
+	/** Proxy id inside partition. */
+	uint32_t id = 0xFFFFFFFFu;
+	/** Object transform revision the bounds were computed from (~0: stale). */
+	uint64_t transformRevision = ~0ull;
+	/** Sum of mesh bounds revisions plus mesh count (~0: stale). */
+	uint64_t boundsSignature = ~0ull;
+};
 
 /** How a MeshComponent's geometry feeds NavMesh::buildFromScene. */
 enum class NavContribution : uint8_t {
@@ -102,12 +119,16 @@ class MeshComponent : public Component {
 	}
 	NavContribution getNavContribution() const { return m_navContribution; }
 
+	/** The renderer's partition entry for this component (internal). */
+	BIRD_NO_EXPORT MeshSpatialProxy& _spatialProxy() { return m_spatialProxy; }
+
    protected:
 	std::string m_assetPath;
 	std::vector<_ref<Mesh>> m_meshes;
 	/** Per-mesh overrides; empty or null entries fall back to the mesh. */
 	std::vector<_ref<Material>> m_materialOverrides;
 	NavContribution m_navContribution = NavContribution::Auto;
+	MeshSpatialProxy m_spatialProxy;
 };
 
 }  // namespace bird

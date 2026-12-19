@@ -56,3 +56,6 @@ dart/bird_engine/lib/src/generated/
 # Runtime output from the diagnostics module (Logger file sink, CrashHandler)
 logs/
 crashes/
+
+# Impostor atlases baked at runtime (debug builds cache them beside models)
+*.impostor.*.bird

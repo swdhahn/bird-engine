@@ -17,7 +17,9 @@ add_library(
   EditorToolbar.h
   EditorToolbar.cpp
   LevelEditor.h
-  LevelEditor.cpp)
+  LevelEditor.cpp
+  FoliageBrush.h
+  FoliageBrush.cpp)
 
 target_link_libraries(editor PRIVATE glm)
 set_target_properties(editor PROPERTIES POSITION_INDEPENDENT_CODE TRUE)
