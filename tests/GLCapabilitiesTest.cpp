@@ -77,6 +77,33 @@ TEST(GLCapabilities, WebGlNeverReportsDebugOutputOrExtraStages) {
 	EXPECT_TRUE(caps.halfFloatRenderTargets);
 }
 
+TEST(GLCapabilities, MultiDrawIndirectNeedsDesktop43OrBothExtensions) {
+	EXPECT_TRUE(GLCapabilities::derive(context(GLApiFamily::Desktop, 4, 3))
+					.multiDrawIndirect);
+	EXPECT_FALSE(GLCapabilities::derive(context(GLApiFamily::Desktop, 4, 1))
+					 .multiDrawIndirect);
+	// Base instances are core in 4.2; 4.1 also needs ARB_base_instance.
+	EXPECT_TRUE(GLCapabilities::derive(
+					context(GLApiFamily::Desktop, 4, 2, {"GL_ARB_multi_draw_indirect"}))
+					.multiDrawIndirect);
+	EXPECT_FALSE(GLCapabilities::derive(
+					 context(GLApiFamily::Desktop, 4, 1, {"GL_ARB_multi_draw_indirect"}))
+					 .multiDrawIndirect);
+	EXPECT_TRUE(GLCapabilities::derive(
+					context(GLApiFamily::Desktop, 4, 1,
+							{"GL_ARB_multi_draw_indirect", "GL_ARB_base_instance"}))
+					.multiDrawIndirect);
+	// ES and WebGL builds have no entry point for it.
+	EXPECT_FALSE(GLCapabilities::derive(
+					 context(GLApiFamily::ES, 3, 2, {"GL_EXT_multi_draw_indirect"}))
+					 .multiDrawIndirect);
+	EXPECT_FALSE(GLCapabilities::derive(context(GLApiFamily::WebGL, 3, 0))
+					 .multiDrawIndirect);
+	auto caps = GLCapabilities::derive(context(GLApiFamily::Desktop, 4, 6));
+	caps.disable("multiDrawIndirect");
+	EXPECT_FALSE(caps.multiDrawIndirect);
+}
+
 TEST(GLCapabilities, DisableClearsNamedFlagsAndRejectsUnknownOnes) {
 	auto caps = GLCapabilities::derive(context(GLApiFamily::Desktop, 4, 6));
 	caps.disable("depthClamp,,halfFloatRenderTargets");

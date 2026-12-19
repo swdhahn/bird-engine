@@ -269,6 +269,48 @@ TEST(FoliageCulling, LodBandsTileTheDistanceRange) {
 
 // ----------------------------------------------------------- prototype
 
+TEST(FoliageCulling, BatchesGroupDrawsSharingPrototypeLevelAndBand) {
+	auto draw = [](uint32_t prototype, uint8_t lod, uint8_t band, uint32_t first, uint32_t count) {
+		FoliageDraw d;
+		d.prototype = prototype;
+		d.lod = lod;
+		d.band = band;
+		d.firstInstance = first;
+		d.instanceCount = count;
+		return d;
+	};
+	std::vector<FoliageDraw> draws = {
+		draw(1, 0, 0, 100, 5),
+		draw(0, 0, 0, 0, 3),
+		draw(1, 1, 1, 200, 4),
+		draw(1, 0, 0, 300, 2),
+		draw(0, 0, 0, 50, 0),	 // empty: dropped
+		draw(0, FOLIAGE_IMPOSTOR_LOD, 2, 60, 7),
+		draw(0, 0, 0, 70, 1),
+	};
+	const std::vector<FoliageDrawBatch> batches = foliage::batchDraws(draws);
+	ASSERT_EQ(draws.size(), 6u);
+	ASSERT_EQ(batches.size(), 4u);
+	uint32_t covered = 0;
+	for (const FoliageDrawBatch& batch : batches) {
+		ASSERT_GT(batch.count, 0u);
+		EXPECT_EQ(batch.first, covered);
+		for (uint32_t i = batch.first; i < batch.first + batch.count; i++) {
+			EXPECT_EQ(draws[i].prototype, draws[batch.first].prototype);
+			EXPECT_EQ(draws[i].lod, draws[batch.first].lod);
+			EXPECT_EQ(draws[i].band, draws[batch.first].band);
+		}
+		covered += batch.count;
+	}
+	EXPECT_EQ(covered, draws.size());
+	// Stable: chunks keep their original order inside a batch.
+	EXPECT_EQ(draws[0].firstInstance, 0u);
+	EXPECT_EQ(draws[1].firstInstance, 70u);
+	EXPECT_EQ(batches[0].count, 2u);
+	std::vector<FoliageDraw> none;
+	EXPECT_TRUE(foliage::batchDraws(none).empty());
+}
+
 TEST(FoliagePrototype, DerivesBoundsAndChunkSizeAndValidates) {
 	auto prototype = bushPrototype();
 	EXPECT_EQ(prototype->getLodCount(), 1u);

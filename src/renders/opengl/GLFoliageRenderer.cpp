@@ -18,6 +18,7 @@
 #include "../generic/Mesh.h"
 #include "../generic/Texture.h"
 #include "GLApi.h"
+#include "GLCapabilities.h"
 #include "GLDrawCommands.h"
 #include "GLMesh.h"
 #include "GLShader.h"
@@ -106,6 +107,7 @@ GLFoliageRenderer::~GLFoliageRenderer() {
 	}
 	glDeleteTextures(2, m_trampleTextures);
 	glDeleteFramebuffers(2, m_trampleFramebuffers);
+	if (m_indirectBuffer != 0) glDeleteBuffers(1, &m_indirectBuffer);
 	glDeleteTextures(1, &m_trampleDummy);
 }
 
@@ -208,6 +210,7 @@ void GLFoliageRenderer::prepareFrame(const std::vector<FoliageSystem*>& systems,
 		CullingStats& stats) {
 	m_frame = frame;
 	m_impostorBakesThisFrame = 0;
+	m_indirectCursor = 0;
 	for (auto& [system, gpu] : m_systems) {
 		(void)system;
 		gpu.cameraDraws.clear();
@@ -521,28 +524,122 @@ void GLFoliageRenderer::bakeImpostor(FoliagePrototype& prototype, GLRenderState&
 
 // ---------------------------------------------------------------- draws
 
+void GLFoliageRenderer::planJobs(
+		SystemGpu& gpu, const std::vector<FoliageDrawBatch>& batches, bool indirect) {
+	m_jobs.clear();
+	m_commands.clear();
+	auto addJob = [&](const FoliageDrawBatch& batch, int32_t subMesh, uint32_t indexCount) {
+		DrawJob job;
+		job.batch = batch;
+		job.subMesh = subMesh;
+		job.indexCount = indexCount;
+		job.firstCommand = static_cast<uint32_t>(m_commands.size());
+		if (indirect) {
+			for (uint32_t i = batch.first; i < batch.first + batch.count; i++) {
+				IndirectDrawCommand command;
+				command.count = indexCount;
+				command.instanceCount = m_batched[i].instanceCount;
+				command.baseInstance = m_batched[i].firstInstance;
+				m_commands.push_back(command);
+			}
+		}
+		m_jobs.push_back(job);
+	};
+	for (const FoliageDrawBatch& batch : batches) {
+		const FoliageDraw& head = m_batched[batch.first];
+		if (head.prototype >= gpu.prototypes.size()) continue;
+		const PrototypeGpu& entry = gpu.prototypes[head.prototype];
+		const FoliagePrototype* prototype = entry.prototype;
+		if (prototype == nullptr || entry.vbo == 0) continue;
+		if (head.lod == FOLIAGE_IMPOSTOR_LOD) {
+			const auto& atlas = prototype->_impostorAtlas();
+			if (atlas && atlas->albedoTexture) addJob(batch, -1, 6);
+			continue;
+		}
+		const auto& meshes = prototype->getLodMeshes(head.lod);
+		for (uint32_t s = 0; s < meshes.size(); s++) {
+			if (prototype->materialFor(head.lod, s) == nullptr) continue;
+			const uint32_t indices = indexCount(*meshes[s]);
+			if (indices != 0) addJob(batch, static_cast<int32_t>(s), indices);
+		}
+	}
+	if (indirect && !m_commands.empty()) uploadCommands();
+}
+
+void GLFoliageRenderer::uploadCommands() {
+	const size_t bytes = m_commands.size() * sizeof(IndirectDrawCommand);
+	if (m_indirectBuffer == 0) glGenBuffers(1, &m_indirectBuffer);
+	glBindBuffer(GL_DRAW_INDIRECT_BUFFER, m_indirectBuffer);
+	// The camera and every shadow view append their commands to one buffer,
+	// which is orphaned (reallocated) once per frame, or when it must grow, so
+	// a write never waits on draws still reading earlier commands.
+	const bool grow = m_indirectCursor + bytes > m_indirectCapacity;
+	if (grow) {
+		m_indirectCapacity = std::max({m_indirectCapacity * 2, bytes * 4, size_t(64 * 1024)});
+	}
+	if (grow || m_indirectCursor == 0) {
+		glBufferData(GL_DRAW_INDIRECT_BUFFER, static_cast<GLsizeiptr>(m_indirectCapacity),
+				nullptr, GL_STREAM_DRAW);
+		m_indirectCursor = 0;
+	}
+	glBufferSubData(GL_DRAW_INDIRECT_BUFFER, static_cast<GLintptr>(m_indirectCursor),
+			static_cast<GLsizeiptr>(bytes), m_commands.data());
+	m_indirectListBase = m_indirectCursor;
+	m_indirectCursor += bytes;
+}
+
+void GLFoliageRenderer::drawJob(const PrototypeGpu& entry, const DrawJob& job, bool indirect) {
+	if (indirect) {
+		// Instance attributes start at the buffer's origin; each command's
+		// base instance selects its chunk.
+		bindInstanceStream(entry.vbo, 0);
+		glBindBuffer(GL_DRAW_INDIRECT_BUFFER, m_indirectBuffer);
+		multiDrawTrianglesIndirect(
+				m_indirectListBase + job.firstCommand * sizeof(IndirectDrawCommand),
+				job.batch.count);
+		uint64_t instances = 0;
+		for (uint32_t i = job.batch.first; i < job.batch.first + job.batch.count; i++) {
+			instances += m_batched[i].instanceCount;
+		}
+		frame_stats::recordDraw(static_cast<uint64_t>(job.indexCount / 3) * instances);
+		return;
+	}
+	for (uint32_t i = job.batch.first; i < job.batch.first + job.batch.count; i++) {
+		const FoliageDraw& draw = m_batched[i];
+		bindInstanceStream(entry.vbo, draw.firstInstance);
+		glDrawElementsInstanced(GL_TRIANGLES, static_cast<GLsizei>(job.indexCount),
+				GL_UNSIGNED_INT, nullptr, static_cast<GLsizei>(draw.instanceCount));
+		frame_stats::recordDraw(static_cast<uint64_t>(job.indexCount / 3) * draw.instanceCount);
+	}
+}
+
 void GLFoliageRenderer::drawList(FoliageSystem& system, SystemGpu& gpu,
 		const std::vector<FoliageDraw>& draws, const Matrix4& viewProjection, bool shadow,
 		GLRenderState& state) {
 	(void)system;
 	if (draws.empty()) return;
+	// Chunks sharing prototype, level and band share every piece of state but
+	// their instance range, so state is bound once per batch and sub-mesh.
+	m_batched.assign(draws.begin(), draws.end());
+	const std::vector<FoliageDrawBatch> batches = foliage::batchDraws(m_batched);
+	const bool indirect = GLCapabilities::current().multiDrawIndirect;
+	planJobs(gpu, batches, indirect);
+	if (m_jobs.empty()) return;
+
 	bindTrampleForSampling();
 	FoliagePushConstants push{};
 	push.viewProjection = viewProjection;
-	push.cameraPosition = Vector4(m_frame.cameraPosition, 0.0f);
-	for (const FoliageDraw& draw : draws) {
-		if (draw.prototype >= gpu.prototypes.size()) continue;
-		const PrototypeGpu& entry = gpu.prototypes[draw.prototype];
+	for (const DrawJob& job : m_jobs) {
+		const FoliageDraw& head = m_batched[job.batch.first];
+		const PrototypeGpu& entry = gpu.prototypes[head.prototype];
 		const FoliagePrototype* prototype = entry.prototype;
-		if (prototype == nullptr || entry.vbo == 0 || draw.instanceCount == 0) continue;
-		push.lodBand = Vector4(draw.bandNear, draw.bandFar, prototype->getCrossfadeWidth(),
+		push.lodBand = Vector4(head.bandNear, head.bandFar, prototype->getCrossfadeWidth(),
 				prototype->getTranslucency());
 		push.density = Vector4(prototype->getDensityStart(), prototype->getDensityEnd(),
 				prototype->getDensityFloor(), prototype->getDensityFadeWidth());
 
-		if (draw.lod == FOLIAGE_IMPOSTOR_LOD) {
+		if (job.subMesh < 0) {
 			const auto& atlas = prototype->_impostorAtlas();
-			if (!atlas || !atlas->albedoTexture) continue;
 			const float frames = static_cast<float>(atlas->framesPerSide);
 			push.prototypeParams =
 					Vector4(atlas->mode == FoliageImpostorMode::Octahedral ? -frames : frames,
@@ -555,36 +652,26 @@ void GLFoliageRenderer::drawList(FoliageSystem& system, SystemGpu& gpu,
 			bindTextureUnit(1, *atlas->normalTexture);
 			state.setCull(GLCull::None);
 			glBindVertexArray(vaoFor(m_impostorQuad));
-			bindInstanceStream(entry.vbo, draw.firstInstance);
-			glDrawElementsInstanced(GL_TRIANGLES, 6, GL_UNSIGNED_INT, nullptr,
-					static_cast<GLsizei>(draw.instanceCount));
-			frame_stats::recordDraw(2ull * draw.instanceCount);
+			drawJob(entry, job, indirect);
 			continue;
 		}
 
 		push.prototypeParams = Vector4(prototype->getHeight(), prototype->getSwayAmplitude(),
 				canopyRadius(*prototype), prototype->getInteractionStrength());
 		push.cameraPosition = Vector4(m_frame.cameraPosition, 0.0f);
-		const auto& meshes = prototype->getLodMeshes(draw.lod);
-		for (uint32_t s = 0; s < meshes.size(); s++) {
-			Material* material = prototype->materialFor(draw.lod, s);
-			if (material == nullptr) continue;
-			GLShader& shader = shadow ? shadowProgram(*prototype, material)
-									  : colorProgram(*prototype, material);
-			shader.bind();
-			bindMaterial(*material, state);
-			shader.setPushConstants(&push, sizeof(push));
-			const uint32_t indices = indexCount(*meshes[s]);
-			if (indices == 0) continue;
-			glBindVertexArray(vaoFor(meshes[s]));
-			bindInstanceStream(entry.vbo, draw.firstInstance);
-			glDrawElementsInstanced(GL_TRIANGLES, static_cast<GLsizei>(indices), GL_UNSIGNED_INT,
-					nullptr, static_cast<GLsizei>(draw.instanceCount));
-			frame_stats::recordDraw(static_cast<uint64_t>(indices / 3) * draw.instanceCount);
-		}
+		const uint32_t s = static_cast<uint32_t>(job.subMesh);
+		Material* material = prototype->materialFor(head.lod, s);
+		GLShader& shader =
+				shadow ? shadowProgram(*prototype, material) : colorProgram(*prototype, material);
+		shader.bind();
+		bindMaterial(*material, state);
+		shader.setPushConstants(&push, sizeof(push));
+		glBindVertexArray(vaoFor(prototype->getLodMeshes(head.lod)[s]));
+		drawJob(entry, job, indirect);
 	}
 	glBindVertexArray(0);
 	glBindBuffer(GL_ARRAY_BUFFER, 0);
+	if (indirect) glBindBuffer(GL_DRAW_INDIRECT_BUFFER, 0);
 }
 
 void GLFoliageRenderer::drawGBuffer(GLRenderState& state) {
