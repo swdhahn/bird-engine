@@ -137,7 +137,7 @@ Prototypes declare `FoliageCollisionKind::Capsule` (solid) or `Sensor` (overlaps
 
 ## 10. Limits and Follow-ups
 
-- Impostor bakes use each material's base color, roughness and vertex normals; custom surface shaders and normal maps are not baked.
+- Impostor bakes use each material's base color, roughness and vertex normals; custom surface shaders and normal maps are not baked. Base color and metallic-roughness maps apply only to meshes with texture coordinates; an untextured mesh bakes from the constant material values, so a `ShaderMaterial` may keep any data in its custom texture units without tinting the bake.
 - Foliage edits from the editor brush are not on the undo stack.
 - Tree sway weights are procedural; authored vertex-color weights are issue #50.
 - GPU-driven culling for desktop GL 4.3+ is issue #49; CPU occlusion culling is issue #48; parallel shadow-view culling is issue #52.

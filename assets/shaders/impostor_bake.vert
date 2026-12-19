@@ -10,6 +10,7 @@ layout(location = 1) out vec2 bakeTexCoord;
 
 layout(push_constant) uniform BakeConstants {
     mat4 viewProjection;
+    vec4 options;   // x = 1 when the mesh has texture coordinates
 } bake;
 
 void main() {
