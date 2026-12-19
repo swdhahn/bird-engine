@@ -101,7 +101,7 @@ FoliageVertex deform(FoliageVertex v, FoliageInstance inst) {
 
 Shadows pair the same vertex hook with `foliage_shadow.frag`, which dithers and alpha-tests, so shadows sway with the leaves and leaf cards cast leaf-shaped shadows.
 
-**Wind** comes from `WorldEnvironment` (`windDirection`, `windStrength`, `windGustStrength`, `windGustScale`, `windGustSpeed`, `windTurbulence`) through the `Wind` block at binding 6. Gusts are value noise scrolling downwind. `grassSway` bends by height squared; `treeSway` combines trunk bend, branch sway and leaf flutter from the vertex's height and distance to the trunk axis.
+**Wind** comes from `WorldEnvironment` (`windDirection`, `windStrength`, `windGustStrength`, `windGustScale`, `windGustSpeed`, `windTurbulence`) through the `Wind` block at binding 6. Gusts are value noise scrolling downwind. `grassSway` bends by height squared; `treeSway` combines trunk bend, branch sway and leaf flutter from the vertex's height and distance to the trunk axis. Every sway term depends only on the vertex position, never on its normal, so flat-shaded models (one copy of each corner per face) do not split at their edges.
 
 **Interactors**: up to 16 `FoliageInteractor` spheres nearest the camera reach the shaders each frame; grass bends away from them. With `FoliageSystem::setTrampleEnabled(true)`, a 256 x 256 trample map around the camera records their footprints and recovers over `setTrampleRecoveryTime` seconds.
 
