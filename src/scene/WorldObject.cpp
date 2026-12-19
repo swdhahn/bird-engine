@@ -195,9 +195,29 @@ void WorldObject::setScale(Vector3 scale) {
 	markTransformChanged();
 }
 
+namespace {
+
+// Defined out of line: with -Bsymbolic, an inline static member would be
+// duplicated by copy relocation in executables, which would then read a
+// counter the engine never writes.
+uint64_t s_staticEpoch = 0;
+
+}  // namespace
+
+uint64_t WorldObject::staticEpoch() {
+	return s_staticEpoch;
+}
+
 void WorldObject::markTransformChanged() {
 	m_needsMatrixUpdate = true;
 	m_transformRevision++;
+	if (m_static) s_staticEpoch++;
+}
+
+void WorldObject::setStatic(bool isStatic) {
+	if (m_static == isStatic) return;
+	m_static = isStatic;
+	s_staticEpoch++;
 }
 
 uint64_t WorldObject::getTransformRevision() const {

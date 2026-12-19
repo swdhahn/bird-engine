@@ -166,6 +166,9 @@ void TerrainComponent::init() {
 			auto chunk = _own_mk<WorldObject>();
 			chunk->setName("Terrain Chunk " + std::to_string(cx) + "," + std::to_string(cz));
 			chunk->setEphemeral(true);
+			// Chunks move only with their owner: the renderer then skips
+			// their per-frame bounds checks in the spatial partition.
+			chunk->setStatic(true);
 			chunk->setWorldPosition(m_origin + Vector3(cx * chunkSize, 0.0f, cz * chunkSize));
 			chunk->addComponent(_own_mk<MeshComponent>(mesh));
 			if (m_settings.collision) {

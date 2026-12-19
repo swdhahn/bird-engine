@@ -29,6 +29,8 @@ constexpr uint32_t UBO_BINDING_SHADOWS = 3;
 constexpr uint32_t UBO_BINDING_SKINNING = 4;
 /** ShaderMaterial parameter block (include/custom_material.glsl). */
 constexpr uint32_t UBO_BINDING_CUSTOM_MATERIAL = 5;
+/** Wind, foliage interactors and the trample region (include/foliage_wind_block.glsl). */
+constexpr uint32_t UBO_BINDING_WIND = 6;
 
 constexpr uint32_t SAMPLER_BINDING_GBUFFER_ALBEDO = 5;
 constexpr uint32_t SAMPLER_BINDING_GBUFFER_NORMAL = 6;
@@ -38,6 +40,8 @@ constexpr uint32_t SAMPLER_BINDING_SHADOW_LOCAL = 9;
 constexpr uint32_t SAMPLER_BINDING_IBL_IRRADIANCE = 10;
 constexpr uint32_t SAMPLER_BINDING_IBL_PREFILTER = 11;
 constexpr uint32_t SAMPLER_BINDING_IBL_BRDF_LUT = 12;
+/** Foliage trample map, sampled by foliage vertex stages. */
+constexpr uint32_t SAMPLER_BINDING_TRAMPLE = 13;
 
 /** Number of roughness mip levels in the specular prefiltered cubemap. */
 constexpr uint32_t IBL_PREFILTER_MIP_LEVELS = 5;
@@ -261,6 +265,60 @@ struct ProceduralSkyUBOData {
 	Vector4 groundColor;
 };
 static_assert(sizeof(ProceduralSkyUBOData) == 80, "std140 drift");
+
+/** Interactor spheres per frame in WindUBOData (FOLIAGE_MAX_INTERACTORS). */
+constexpr uint32_t WIND_MAX_INTERACTORS = 16;
+
+/** Wind, foliage interactors and the trample region (binding 6). */
+struct WindUBOData {
+	/** xyz = unit horizontal wind direction, w = steady strength. */
+	Vector4 direction;
+	/** x = gust strength, y = gust scale (m), z = gust speed (m/s), w = turbulence. */
+	Vector4 gust;
+	/** x, y = trample region minimum (world x, z), z = size (m), w = enabled. */
+	Vector4 trampleRegion;
+	/** x = interactor count. */
+	Vector4 interactorInfo;
+	/** xyz = interactor center, w = radius. */
+	Vector4 interactors[WIND_MAX_INTERACTORS];
+	/** Interactor strengths, four per vector. */
+	Vector4 interactorStrength[WIND_MAX_INTERACTORS / 4];
+};
+static_assert(offsetof(WindUBOData, interactors) == 64, "std140 drift");
+static_assert(sizeof(WindUBOData) == 384, "std140 drift");
+
+/** Per-draw foliage constants (include/foliage_common.glsl, 128 bytes). */
+struct FoliagePushConstants {
+	Matrix4 viewProjection;
+	/** xyz = main camera position (shadow views too); w = impostor capture radius. */
+	Vector4 cameraPosition;
+	/** x = band near, y = band far, z = crossfade width, w = translucency. */
+	Vector4 lodBand;
+	/** x = falloff start, y = falloff end, z = floor, w = fade width (rank units). */
+	Vector4 density;
+	/**
+	 * Mesh levels: x = height, y = sway amplitude, z = canopy radius,
+	 * w = interaction strength. Impostors: x = frames per side (negative
+	 * for octahedral), yzw = capture center (local).
+	 */
+	Vector4 prototypeParams;
+};
+static_assert(sizeof(FoliagePushConstants) == 128, "push constant drift");
+
+/** Trample map update (foliage_trample.frag, 32 bytes). */
+struct TramplePushConstants {
+	/** x, y = region minimum (world x, z), z = size, w = decay multiplier. */
+	Vector4 region;
+	/** xy = uv offset from the new map to the previous one. */
+	Vector4 shift;
+};
+static_assert(sizeof(TramplePushConstants) == 32, "push constant drift");
+
+/** Impostor frame bake (impostor_bake.vert, 64 bytes). */
+struct ImpostorBakePushConstants {
+	Matrix4 viewProjection;
+};
+static_assert(sizeof(ImpostorBakePushConstants) == 64, "push constant drift");
 
 }  // namespace bird
 

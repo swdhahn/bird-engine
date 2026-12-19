@@ -30,8 +30,16 @@ class FrameStats {
 	uint32_t culledMeshes = 0;
 	/** Mesh draws skipped because their object is hidden. */
 	uint32_t hiddenMeshes = 0;
-	/** Shadow-casting mesh draws considered by the shadow pass. */
+	/** Shadow-casting mesh draws submitted to shadow views (summed over views). */
 	uint32_t shadowCasters = 0;
+	/** Mesh draws the spatial partition rejected with their cells (part of culledMeshes). */
+	uint32_t partitionCulledMeshes = 0;
+	/** Foliage chunk draws submitted (one per chunk and level of detail). */
+	uint32_t foliageChunkDraws = 0;
+	/** Foliage instances submitted to mesh levels of detail. */
+	uint32_t foliageInstances = 0;
+	/** Foliage instances submitted to impostors. */
+	uint32_t foliageImpostors = 0;
 	/** Lights evaluated this frame (hidden objects excluded). */
 	uint32_t lights = 0;
 	/** Wall-clock time of the frame in milliseconds. */

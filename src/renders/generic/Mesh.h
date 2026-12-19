@@ -130,6 +130,12 @@ class Mesh : public Resource {
 	 */
 	void recomputeBounds();
 
+	/** Bumped by every recomputeBounds(); lets caches detect edited geometry. */
+	uint64_t getBoundsRevision() const { return m_boundsRevision; }
+
+	/** Bumped by recomputeBounds() on any mesh; see WorldObject::staticEpoch(). */
+	BIRD_NO_EXPORT static uint64_t boundsEpoch();
+
 	void setMaterial(const std::shared_ptr<Material>& material);
 	const std::shared_ptr<Material>& getMaterial() const;
 
@@ -148,6 +154,7 @@ class Mesh : public Resource {
 	std::shared_ptr<Material> m_material = nullptr;
 	AABB m_localBounds;
 	BoundingSphere m_localSphere;
+	uint64_t m_boundsRevision = 0;
 
 	/** Backend hook: expose the new skin streams to the vertex stage. */
 	virtual void onSkinAttached() {}

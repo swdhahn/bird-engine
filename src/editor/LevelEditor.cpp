@@ -1,5 +1,8 @@
 #include "LevelEditor.h"
 
+#include "../foliage/FoliageSystem.h"
+#include "../terrain/TerrainComponent.h"
+
 #include "../Application.h"
 #include "../physics/RigidBodyComponent.h"
 #include "ViewportPicker.h"
@@ -258,6 +261,7 @@ void LevelEditor::update(float delta, Input* input, DebugDrawList* debugDraw) {
 		m_editorCamera.setCamera(m_app->getCamera());
 	}
 
+	m_lastDelta = delta;
 	if (input) {
 		handleShortcuts(*input);
 	}
@@ -358,6 +362,14 @@ void LevelEditor::handleShortcuts(Input& input) {
 		m_gizmo.setSpace(next);
 		if (m_toolbar)
 			m_toolbar->setGizmoState(m_gizmo.getMode(), m_gizmo.getSpace());
+	} else if (input.wasKeyPressed(KEY_B)) {
+		m_foliageBrush.setActive(!m_foliageBrush.isActive());
+		m_brushPoint.reset();
+		if (m_toolbar) {
+			m_toolbar->setStatusText(m_foliageBrush.isActive()
+										 ? "Foliage brush: drag to paint, Shift+drag to erase (B exits)"
+										 : "Foliage brush off");
+		}
 	} else if (input.wasKeyPressed(KEY_F)) {
 		focusSelectedEntity();
 	} else if (input.wasKeyPressed(KEY_DELETE)) {
@@ -392,6 +404,30 @@ void LevelEditor::handleViewportPointer(Input& input) {
 
 	if (uiWantsMouse) {
 		m_gizmo.updateHover(Ray{}, nullptr, *cam);
+		m_brushPoint.reset();
+		return;
+	}
+
+	if (m_foliageBrush.isActive()) {
+		m_gizmo.updateHover(Ray{}, nullptr, *cam);
+		m_brushPoint.reset();
+		TerrainComponent* terrain = FoliageBrush::findTerrain(m_rootScene);
+		if (terrain == nullptr) return;
+		const auto hit = terrain->raycast(ray.origin, ray.direction, 100000.0f);
+		if (!hit) return;
+		m_brushPoint = hit->position;
+		m_brushErasing = input.isKeyDown(KEY_LEFT_SHIFT) || input.isKeyDown(KEY_RIGHT_SHIFT);
+		FoliageSystem* foliage = m_rootScene ? m_rootScene->getFoliageSystem() : nullptr;
+		if (foliage == nullptr || !input.isMouseButtonDown(MOUSE_BUTTON_LEFT)) return;
+		try {
+			if (m_brushErasing) {
+				m_foliageBrush.erase(*foliage, hit->position);
+			} else {
+				m_foliageBrush.paint(*foliage, *terrain, hit->position, m_lastDelta);
+			}
+		} catch (const std::exception& error) {
+			if (m_toolbar) m_toolbar->setStatusText(std::string("Foliage brush: ") + error.what());
+		}
 		return;
 	}
 
@@ -409,6 +445,11 @@ void LevelEditor::handleViewportPointer(Input& input) {
 void LevelEditor::drawViewportOverlays(DebugDrawList& debugDraw) const {
 	if (m_showGrid) {
 		drawGroundGrid(debugDraw);
+	}
+	if (m_foliageBrush.isActive() && m_brushPoint) {
+		if (const TerrainComponent* terrain = FoliageBrush::findTerrain(m_rootScene)) {
+			m_foliageBrush.drawOutline(debugDraw, *terrain, *m_brushPoint, m_brushErasing);
+		}
 	}
 	if (m_selected) {
 		const AABB bounds = ViewportPicker::computeEntityBounds(m_selected);

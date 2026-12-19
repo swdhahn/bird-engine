@@ -1,5 +1,8 @@
 #include "BuiltinComponents.h"
 
+#include "../foliage/FoliageInteractor.h"
+#include "../foliage/FoliageSystem.h"
+
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
@@ -191,6 +194,30 @@ void writeTerrainAsset(const TerrainComponent& terrain, Archive& ar) {
 	ar.field("terrainAsset", stored);
 }
 
+void writeFoliageAsset(const FoliageSystem& foliage, Archive& ar) {
+	const std::string directory = terrainAssetDirectory(ar);
+	std::string stored = foliage.getAssetPath();
+	std::string absolute;
+	if (stored.empty()) {
+		if (directory.empty()) {
+			throw std::logic_error(
+				"FoliageSystem: saving foliage requires a scene directory or an asset path");
+		}
+		WorldObject* owner = const_cast<FoliageSystem&>(foliage).world_object();
+		if (owner == nullptr) {
+			throw std::logic_error("FoliageSystem: saving foliage requires an owner");
+		}
+		stored = owner->getUUIDString() + ".foliage.bird";
+		absolute = (std::filesystem::path(directory) / stored).generic_string();
+	} else {
+		absolute = joinTerrainPath(directory, stored);
+	}
+	foliage.saveToFile(absolute);
+	if (!directory.empty()) stored = relativeTerrainPath(absolute, directory);
+	foliage.rememberAssetPath(stored);
+	ar.field("foliageAsset", stored);
+}
+
 }  // namespace
 
 void registerBuiltinComponents() {
@@ -310,6 +337,51 @@ void registerBuiltinComponents() {
 						writeTerrainAsset(terrain, ar);
 					},
 					[](TerrainComponent&, Archive&) {});
+			});
+
+		// ------------------------------------------------------ FoliageSystem
+		reg.registerComponent<FoliageSystem>(
+			"FoliageSystem",
+			[]() -> _own<Component> { return _own_mk<FoliageSystem>(); },
+			[](ComponentMetaBuilder<FoliageSystem>& b) {
+				b.factoryFromArchive([](Archive& ar) -> _own<Component> {
+					auto foliage = _own_mk<FoliageSystem>();
+					std::string stored;
+					if (ar.field("foliageAsset", stored) && !stored.empty()) {
+						foliage->loadFromFile(joinTerrainPath(terrainAssetDirectory(ar), stored));
+						foliage->rememberAssetPath(stored);
+					}
+					return foliage;
+				});
+				b.field<float>(
+					"collisionRadius",
+					[](const FoliageSystem& f) { return f.getCollisionRadius(); },
+					[](FoliageSystem& f, const float& v) { f.setCollisionRadius(v); });
+				b.field<bool>(
+					"trampleEnabled",
+					[](const FoliageSystem& f) { return f.isTrampleEnabled(); },
+					[](FoliageSystem& f, const bool& v) { f.setTrampleEnabled(v); });
+				b.customSerializer(
+					[](const FoliageSystem& foliage, Archive& ar) { writeFoliageAsset(foliage, ar); },
+					[](FoliageSystem&, Archive&) {});
+			});
+
+		// -------------------------------------------------- FoliageInteractor
+		reg.registerComponent<FoliageInteractor>(
+			"FoliageInteractor",
+			[]() -> _own<Component> { return _own_mk<FoliageInteractor>(); },
+			[](ComponentMetaBuilder<FoliageInteractor>& b) {
+				b.field<float>(
+					"radius", [](const FoliageInteractor& i) { return i.getRadius(); },
+					[](FoliageInteractor& i, const float& v) { i.setRadius(v); });
+				b.field<float>(
+					"strength", [](const FoliageInteractor& i) { return i.getStrength(); },
+					[](FoliageInteractor& i, const float& v) { i.setStrength(v); });
+				b.field("offset", &FoliageInteractor::getOffset, &FoliageInteractor::setOffset);
+				b.field<bool>(
+					"activatesCollision",
+					[](const FoliageInteractor& i) { return i.getActivatesCollision(); },
+					[](FoliageInteractor& i, const bool& v) { i.setActivatesCollision(v); });
 			});
 
 		// --------------------------------------------------------- DartScript

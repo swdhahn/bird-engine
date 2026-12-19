@@ -57,6 +57,21 @@ class WorldEnvironment {
 	 * Clamped to [1, far plane] when rendering. Default 120.
 	 */
 	float shadowDistance;
+	/**
+	 * Direction the wind blows toward (horizontal; normalized when used).
+	 * Drives every foliage vertex hook (grassSway, treeSway). Default +X.
+	 */
+	Vector3 windDirection;
+	/** Steady wind strength in [0, 2]; 0 is calm. Default 0.5. */
+	float windStrength;
+	/** Extra strength gusts add at their peak. Default 0.5. */
+	float windGustStrength;
+	/** Size of gust fronts in meters. Default 25. */
+	float windGustScale;
+	/** Speed gust fronts travel downwind, in m/s. Default 6. */
+	float windGustSpeed;
+	/** Small, fast, direction-less motion in [0, 1]. Default 0.2. */
+	float windTurbulence;
 
 	WorldEnvironment()
 		: clearColor(0, 0, 0),
@@ -67,7 +82,13 @@ class WorldEnvironment {
 		  environmentMap(nullptr),
 		  iblIntensity(1.0f),
 		  renderSkybox(true),
-		  shadowDistance(120.0f) {}
+		  shadowDistance(120.0f),
+		  windDirection(1.0f, 0.0f, 0.0f),
+		  windStrength(0.5f),
+		  windGustStrength(0.5f),
+		  windGustScale(25.0f),
+		  windGustSpeed(6.0f),
+		  windTurbulence(0.2f) {}
 };
 
 /**

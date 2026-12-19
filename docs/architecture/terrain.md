@@ -73,7 +73,7 @@ Chunk objects are ephemeral. `serializeEntityNode` skips them, so a saved scene 
 The following are deliberately not part of this terrain:
 
 - Texture arrays, extra samplers, a custom vertex stage, geomorphing and screen-space LOD.
-- Holes, navigation areas, collision streaming, editor brushes and grass.
+- Holes, navigation areas, collision streaming and editor brushes. Grass and trees are a separate system: see [Foliage](foliage.md), whose `scatterOnTerrain` reads the splat map. Terrain chunks are marked static for the [spatial partition](spatial_partition.md).
 - Skirts. Stitching already closes the cracks.
 
 `buildNavMesh` bakes one level of detail for the whole field through the existing navmesh path. Coarser levels bake faster; finer levels follow the ground more closely.

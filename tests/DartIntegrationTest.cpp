@@ -1,3 +1,8 @@
+#include "foliage/FoliagePrototype.h"
+#include "foliage/FoliageSystem.h"
+#include "renders/generic/Material.h"
+#include "renders/generic/MeshArrays.h"
+#include "scene/SpatialPartitionSettings.h"
 #include <gtest/gtest.h>
 
 #include <filesystem>
@@ -55,6 +60,51 @@ TEST(DartIntegrationTest, GeneratedCWrapperRoundTrip) {
 	bird_Action_delete(actionPtr);
 
 	bird_Scene_delete(scenePtr);
+}
+
+TEST(DartIntegrationTest, FoliageAndPartitionBindingsRoundTrip) {
+	// Scene partition settings: read, change, apply.
+	void* scenePtr = bird_Scene_new();
+	void* settings = bird_Scene_getSpatialPartitionSettings(scenePtr);
+	ASSERT_NE(settings, nullptr);
+	EXPECT_EQ(bird_SpatialPartitionSettings_get_kind(settings),
+			  static_cast<int32_t>(bird::SpatialPartitionKind::HashedGrid));
+	bird_SpatialPartitionSettings_set_kind(settings,
+										   static_cast<int32_t>(bird::SpatialPartitionKind::Flat));
+	bird_Scene_setSpatialPartitionSettings(scenePtr, settings);
+	bird_SpatialPartitionSettings_delete(settings);
+	settings = bird_Scene_getSpatialPartitionSettings(scenePtr);
+	EXPECT_EQ(bird_SpatialPartitionSettings_get_kind(settings),
+			  static_cast<int32_t>(bird::SpatialPartitionKind::Flat));
+	bird_SpatialPartitionSettings_delete(settings);
+	bird_Scene_delete(scenePtr);
+
+	// A foliage system fed through the bulk float path, then queried.
+	const std::vector<float> positions = {-0.5f, 0, -0.5f, -0.5f, 1, 0.5f, 0.5f, 1, 0.5f, 0.5f, 0, -0.5f};
+	const std::vector<uint32_t> indices = {0, 1, 2, 0, 2, 3};
+	auto prototype = bird::FoliagePrototype::fromMeshes(
+		{bird::createMeshFromArrays(positions, indices, std::make_shared<bird::Material>())});
+	auto* prototypeHandle = new std::shared_ptr<bird::FoliagePrototype>(prototype);
+	void* foliage = bird_FoliageSystem_new();
+	const uint32_t id = bird_FoliageSystem_addPrototype(foliage, prototypeHandle);
+	const float packed[16] = {10, 0, 0, 0, 1, 0.5f, 0, 0, 20, 0, 0, 0, 1, 0.5f, 0, 0};
+	EXPECT_EQ(bird_FoliageSystem_addInstances(foliage, id, packed, 16), 0u);
+	EXPECT_EQ(bird_FoliageSystem_getInstanceCount(foliage, id), 2u);
+	void* hit = bird_FoliageSystem_raycast(foliage, BVec3{0, 0.5f, 0}, BVec3{1, 0, 0}, 100.0f);
+	ASSERT_NE(hit, nullptr);
+	EXPECT_EQ(bird_FoliageHit_get_instanceId(hit), 0u);
+	bird_FoliageHit_delete(hit);
+	EXPECT_EQ(bird_FoliageSystem_raycast(foliage, BVec3{0, 50, 0}, BVec3{1, 0, 0}, 100.0f), nullptr);
+
+	// A bad list length reports std::invalid_argument instead of terminating.
+	bird_error_clear();
+	bird_FoliageSystem_addInstances(foliage, id, packed, 3);
+	ASSERT_NE(*bird_error_pending_flag(), 0);
+	EXPECT_STREQ(bird_error_type(), "std::invalid_argument");
+	bird_error_clear();
+	EXPECT_EQ(bird_FoliageSystem_getInstanceCount(foliage, id), 2u);
+	bird_FoliageSystem_delete(foliage);
+	delete prototypeHandle;
 }
 
 TEST(DartIntegrationTest, CWrapperReportsCppExceptionsInsteadOfTerminating) {
@@ -248,6 +298,10 @@ TEST(DartIntegrationTest, EmbeddedDartVmExecutesScriptEndToEnd) {
 
 	// Procedural meshes built from raw Dart vertex arrays
 	ASSERT_TRUE(runtime.invokeTopLevelVoid("runMeshArraysIntegrationChecks"))
+		<< runtime.lastError();
+
+	// Scene partitions and foliage through the generated Dart API
+	ASSERT_TRUE(runtime.invokeTopLevelVoid("runFoliageIntegrationChecks"))
 		<< runtime.lastError();
 
 	// Procedural joint poses, world reads and bone attachment from Dart

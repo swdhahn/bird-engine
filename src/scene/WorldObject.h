@@ -103,6 +103,23 @@ class WorldObject : public Object {
 	void setEphemeral(bool ephemeral);
 	bool isEphemeral() const;
 
+	/**
+	 * Marks the object as static: it rarely moves after placement. The
+	 * renderer then skips its per-frame bounds check, which makes static
+	 * geometry free to maintain in the scene's spatial partition. A static
+	 * object may still move; each move costs one pass over the static set.
+	 * Animated (skinned) meshes are always treated as dynamic.
+	 */
+	void setStatic(bool isStatic);
+	/** Whether the object was marked static. */
+	bool isStatic() const { return m_static; }
+
+	/**
+	 * Counter bumped whenever any static object moves or changes its static
+	 * flag; the renderer re-checks static bounds only when it changes.
+	 */
+	BIRD_NO_EXPORT static uint64_t staticEpoch();
+
 	const uint64_t& getID() const;
 	bool operator==(const WorldObject& e);
 
@@ -226,6 +243,8 @@ class WorldObject : public Object {
 	bool m_visible = true;
 	/** Runtime-only. Scene serialization skips the object. */
 	bool m_ephemeral = false;
+	/** Rarely moves; see setStatic(). */
+	bool m_static = false;
 	uint64_t m_transformRevision = 0;
 
 	/** Marks the matrix dirty and bumps the transform revision. */

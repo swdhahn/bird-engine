@@ -7,9 +7,13 @@
 #include <memory>
 #include <stdexcept>
 
+#include "../Application.h"
+#include "../foliage/FoliageSystem.h"
 #include "../navigation/NavServer.h"
 #include "../physics/PhysicsServer.h"
+#include "../renders/GraphicsPipeline.h"
 #include "Camera.h"
+#include "components/MeshComponent.h"
 
 namespace bird {
 
@@ -120,6 +124,83 @@ NavWorld* Scene::getNavWorld() {
 
 bool Scene::ownsNavWorld() const {
 	return m_navWorld != nullptr;
+}
+
+namespace {
+
+/**
+ * Collects the mesh components of a subtree that index into the partition
+ * the subtree's root uses: stops at sub-scenes owning their own partition.
+ */
+void collectPartitionedMeshes(Scene* scene, bool isRoot, std::vector<MeshComponent*>& out) {
+	if (!isRoot && scene->ownsSpatialPartition()) return;
+	auto collectFrom = [&out](WorldObject* object) {
+		for (auto& component : object->getComponents()) {
+			if (auto* mesh = dynamic_cast<MeshComponent*>(component.get())) out.push_back(mesh);
+		}
+	};
+	collectFrom(scene);
+	for (auto& child : scene->getChildren()) {
+		if (auto* sub = dynamic_cast<Scene*>(child.get())) {
+			collectPartitionedMeshes(sub, false, out);
+		} else {
+			collectFrom(child.get());
+		}
+	}
+}
+
+}  // namespace
+
+void Scene::setSpatialPartitionSettings(const SpatialPartitionSettings& settings) {
+	std::unique_ptr<SpatialPartition> replacement = SpatialPartition::create(settings);
+	std::vector<MeshComponent*> meshes;
+	collectPartitionedMeshes(this, true, meshes);
+	// Detach every proxy first: the old partition may be this scene's own
+	// (about to be destroyed) or an ancestor's (kept for other meshes).
+	for (MeshComponent* mesh : meshes) {
+		MeshSpatialProxy& proxy = mesh->_spatialProxy();
+		if (proxy.partition != nullptr) proxy.partition->remove(proxy.id);
+		proxy = MeshSpatialProxy{};
+	}
+	m_spatialPartition = std::move(replacement);
+	GraphicsPipeline* pipeline = APPLICATION ? APPLICATION->getGraphicsPipeline() : nullptr;
+	if (pipeline != nullptr) {
+		for (MeshComponent* mesh : meshes) pipeline->_requeueSpatialProxy(mesh);
+	}
+}
+
+SpatialPartition* Scene::getSpatialPartition() {
+	for (Scene* scene = this; scene != nullptr; scene = scene->getParent()) {
+		if (scene->m_spatialPartition) return scene->m_spatialPartition.get();
+		if (scene->getParent() == nullptr) {
+			scene->m_spatialPartition = SpatialPartition::create(SpatialPartitionSettings{});
+			return scene->m_spatialPartition.get();
+		}
+	}
+	return nullptr;	 // unreachable: the loop always reaches the root
+}
+
+SpatialPartitionSettings Scene::getSpatialPartitionSettings() {
+	return getSpatialPartition()->getSettings();
+}
+
+bool Scene::ownsSpatialPartition() const {
+	return m_spatialPartition != nullptr;
+}
+
+uint32_t Scene::getSpatialProxyCount() {
+	return getSpatialPartition()->getProxyCount();
+}
+
+uint32_t Scene::getSpatialCellCount() {
+	return getSpatialPartition()->getCellCount();
+}
+
+FoliageSystem* Scene::getFoliageSystem() {
+	for (auto& component : getComponents()) {
+		if (auto* foliage = dynamic_cast<FoliageSystem*>(component.get())) return foliage;
+	}
+	return nullptr;
 }
 
 }  // namespace bird

@@ -118,13 +118,51 @@ Camera* GraphicsPipeline::getCamera() {
 	return m_camera;
 }
 
+namespace {
+
+template <typename T>
+void eraseValue(std::vector<T>& values, const T& value) {
+	values.erase(std::remove(values.begin(), values.end(), value), values.end());
+}
+
+}  // namespace
+
 void GraphicsPipeline::addMesh(MeshComponent* mesh) {
 	m_meshes.emplace_back(mesh);
+	mesh->_spatialProxy() = MeshSpatialProxy{};
+	m_pendingSpatial.push_back(mesh);
+	// Classified on the next refresh; dynamic until proven static.
+	m_dynamicMeshes.push_back(mesh);
 }
 
 void GraphicsPipeline::removeMesh(MeshComponent* mesh) {
-	m_meshes.erase(std::remove(m_meshes.begin(), m_meshes.end(), mesh),
-				   m_meshes.end());
+	_detachSpatialProxy(mesh);
+	eraseValue(m_meshes, mesh);
+	eraseValue(m_dynamicMeshes, mesh);
+	eraseValue(m_pendingSpatial, mesh);
+	eraseValue(m_unpartitionedMeshes, mesh);
+}
+
+void GraphicsPipeline::_detachSpatialProxy(MeshComponent* mesh) {
+	MeshSpatialProxy& proxy = mesh->_spatialProxy();
+	if (proxy.partition != nullptr) {
+		proxy.partition->remove(proxy.id);
+		for (auto it = m_partitionUse.begin(); it != m_partitionUse.end(); ++it) {
+			if (it->first != proxy.partition) continue;
+			if (--it->second == 0) m_partitionUse.erase(it);
+			break;
+		}
+	}
+	eraseValue(m_unpartitionedMeshes, mesh);
+	proxy = MeshSpatialProxy{};
+}
+
+void GraphicsPipeline::_requeueSpatialProxy(MeshComponent* mesh) {
+	_detachSpatialProxy(mesh);
+	if (std::find(m_pendingSpatial.begin(), m_pendingSpatial.end(), mesh) ==
+		m_pendingSpatial.end()) {
+		m_pendingSpatial.push_back(mesh);
+	}
 }
 
 void GraphicsPipeline::addLight(LightComponent* light) {
@@ -143,6 +181,20 @@ void GraphicsPipeline::addParticleEmitter(ParticleEmitter* emitter) {
 				  emitter) == m_particleEmitters.end()) {
 		m_particleEmitters.push_back(emitter);
 	}
+}
+
+void GraphicsPipeline::addFoliageSystem(FoliageSystem* foliage) {
+	if (std::find(m_foliageSystems.begin(), m_foliageSystems.end(), foliage) ==
+		m_foliageSystems.end()) {
+		m_foliageSystems.push_back(foliage);
+	}
+}
+
+void GraphicsPipeline::removeFoliageSystem(FoliageSystem* foliage) {
+	auto found = std::find(m_foliageSystems.begin(), m_foliageSystems.end(), foliage);
+	if (found == m_foliageSystems.end()) return;
+	m_foliageSystems.erase(found);
+	onFoliageSystemRemoved(foliage);
 }
 
 void GraphicsPipeline::removeParticleEmitter(ParticleEmitter* emitter) {
@@ -194,44 +246,179 @@ SkeletalAnimationComponent* findSkeletalAnimation(WorldObject* object) {
 
 }  // namespace
 
+namespace {
+
+/** The scene whose partition a mesh's object indexes into, or null. */
+Scene* owningScene(WorldObject* object) {
+	if (object == nullptr) return nullptr;
+	if (auto* scene = dynamic_cast<Scene*>(object)) return scene;
+	return object->getParent();
+}
+
+/** Sum of the meshes' bounds revisions plus their count. */
+uint64_t boundsSignature(MeshComponent* component) {
+	uint64_t signature = static_cast<uint64_t>(component->getMeshCount());
+	for (const auto& mesh : component->getMeshes()) {
+		if (mesh) signature += mesh->getBoundsRevision();
+	}
+	return signature;
+}
+
+/**
+ * Builds the draw for one sub-mesh: model, skin palette and world bounds.
+ * @return False when the sub-mesh has no material.
+ */
+bool makeRenderItem(MeshComponent* component, int index, SkeletalAnimationComponent* skeletal,
+					RenderItem& item) {
+	Material* material = component->getMaterial(index).get();
+	if (material == nullptr) return false;
+	item = RenderItem{};
+	item.mesh = component->getMeshes()[index].get();
+	item.material = material;
+	item.model = component->world_object()->getTransformMatrix();
+	AABB localBounds = item.mesh->getLocalBounds();
+	if (skeletal && item.mesh->isSkinned()) {
+		item.skinPalette = &skeletal->getSkinningPalette();
+		const AABB posed = skinnedBounds(skeletal->getAnimator().getModelMatrices(),
+										 item.mesh->getJointRadii());
+		if (!posed.isEmpty()) localBounds = posed;
+	}
+	item.worldBounds = localBounds.transformed(item.model);
+	return true;
+}
+
+/** World bounds of every sub-mesh of a component (posed when skinned). */
+AABB componentWorldBounds(MeshComponent* component, SkeletalAnimationComponent* skeletal) {
+	AABB bounds;
+	const int count = component->getMeshCount();
+	for (int i = 0; i < count; i++) {
+		if (!component->getMeshes()[i]) continue;
+		const Matrix4& model = component->world_object()->getTransformMatrix();
+		AABB local = component->getMeshes()[i]->getLocalBounds();
+		if (skeletal && component->getMeshes()[i]->isSkinned()) {
+			const AABB posed = skinnedBounds(skeletal->getAnimator().getModelMatrices(),
+											 component->getMeshes()[i]->getJointRadii());
+			if (!posed.isEmpty()) local = posed;
+		}
+		bounds.expand(local.transformed(model));
+	}
+	return bounds;
+}
+
+}  // namespace
+
+void GraphicsPipeline::refreshSpatialProxies() {
+	auto refresh = [this](MeshComponent* component, bool force) {
+		WorldObject* object = component->world_object();
+		if (object == nullptr) return;
+		MeshSpatialProxy& proxy = component->_spatialProxy();
+		SkeletalAnimationComponent* skeletal = findSkeletalAnimation(object);
+		const uint64_t signature = boundsSignature(component);
+		const bool placed = proxy.partition != nullptr ||
+							std::find(m_unpartitionedMeshes.begin(), m_unpartitionedMeshes.end(),
+									  component) != m_unpartitionedMeshes.end();
+		if (!force && placed && skeletal == nullptr &&
+			proxy.transformRevision == object->getTransformRevision() &&
+			proxy.boundsSignature == signature) {
+			return;
+		}
+		const AABB bounds = componentWorldBounds(component, skeletal);
+		if (!placed) {
+			Scene* scene = owningScene(object);
+			SpatialPartition* partition = scene ? scene->getSpatialPartition() : nullptr;
+			if (partition == nullptr) {
+				m_unpartitionedMeshes.push_back(component);
+			} else {
+				proxy.id = partition->insert(
+					bounds, component, static_cast<uint32_t>(std::max(component->getMeshCount(), 0)));
+				proxy.partition = partition;
+				auto use = std::find_if(m_partitionUse.begin(), m_partitionUse.end(),
+										[partition](const auto& entry) { return entry.first == partition; });
+				if (use == m_partitionUse.end()) {
+					m_partitionUse.emplace_back(partition, 1u);
+				} else {
+					use->second++;
+				}
+			}
+		} else if (proxy.partition != nullptr) {
+			proxy.partition->update(proxy.id, bounds);
+		}
+		// A stale matrix (moved after this frame's update) forces a recheck.
+		proxy.transformRevision =
+			object->needsMatrixUpdate() ? ~0ull : object->getTransformRevision();
+		proxy.boundsSignature = signature;
+	};
+
+	const bool staticsChanged = WorldObject::staticEpoch() != m_seenStaticEpoch ||
+								Mesh::boundsEpoch() != m_seenBoundsEpoch;
+	if (staticsChanged) {
+		m_dynamicMeshes.clear();
+		for (MeshComponent* component : m_meshes) {
+			WorldObject* object = component->world_object();
+			const bool isStatic = object != nullptr && object->isStatic() &&
+								  findSkeletalAnimation(object) == nullptr;
+			if (!isStatic) m_dynamicMeshes.push_back(component);
+			refresh(component, false);
+		}
+		m_pendingSpatial.clear();
+		m_seenStaticEpoch = WorldObject::staticEpoch();
+		m_seenBoundsEpoch = Mesh::boundsEpoch();
+		return;
+	}
+	for (MeshComponent* component : m_pendingSpatial) refresh(component, true);
+	m_pendingSpatial.clear();
+	for (MeshComponent* component : m_dynamicMeshes) refresh(component, false);
+}
+
+SpatialQueryStats GraphicsPipeline::queryMeshes(const Frustum& frustum,
+												std::vector<MeshComponent*>& out) {
+	SpatialQueryStats total;
+	if (!m_frustumCuller.isEnabled()) {
+		out.insert(out.end(), m_meshes.begin(), m_meshes.end());
+		return total;
+	}
+	for (const auto& [partition, count] : m_partitionUse) {
+		m_queryScratch.clear();
+		const SpatialQueryStats stats = partition->queryFrustum(frustum, m_queryScratch);
+		for (void* payload : m_queryScratch) out.push_back(static_cast<MeshComponent*>(payload));
+		total.cellsTested += stats.cellsTested;
+		total.cellsRejected += stats.cellsRejected;
+		total.proxiesTested += stats.proxiesTested;
+		total.proxiesReturned += stats.proxiesReturned;
+		total.weightRejected += stats.weightRejected;
+	}
+	out.insert(out.end(), m_unpartitionedMeshes.begin(), m_unpartitionedMeshes.end());
+	return total;
+}
+
 void GraphicsPipeline::buildRenderQueue(const Frustum& frustum) {
 	m_renderQueue.clear();
-	m_shadowCasters.clear();
 	m_hiddenMeshes = 0;
 	m_visibleParticleEmitters.clear();
 	m_frustumCuller.beginFrame(frustum);
+	refreshSpatialProxies();
+
+	m_visibleScratch.clear();
+	const SpatialQueryStats query = queryMeshes(frustum, m_visibleScratch);
+	m_frustumCuller.recordPartitionQuery(query.weightRejected, query.cellsTested,
+										 query.cellsRejected);
+
 	const Matrix4 view = m_camera->getViewMatrix();
-	for (MeshComponent* component : m_meshes) {
+	for (MeshComponent* component : m_visibleScratch) {
 		WorldObject* object = component->world_object();
 		if (!object->isVisibleInHierarchy()) {
 			m_hiddenMeshes += static_cast<uint32_t>(component->getMeshCount());
 			continue;
 		}
-		const Matrix4& model = object->getTransformMatrix();
 		// Skinned meshes without an animation component draw in bind pose.
 		SkeletalAnimationComponent* skeletal = findSkeletalAnimation(object);
 		const int meshCount = component->getMeshCount();
 		for (int i = 0; i < meshCount; i++) {
-			Material* material = component->getMaterial(i).get();
-			if (material == nullptr) continue;
 			RenderItem item;
-			item.mesh = component->getMeshes()[i].get();
-			item.material = material;
-			item.model = model;
-			AABB localBounds = item.mesh->getLocalBounds();
-			if (skeletal && item.mesh->isSkinned()) {
-				item.skinPalette = &skeletal->getSkinningPalette();
-				const AABB posed =
-					skinnedBounds(skeletal->getAnimator().getModelMatrices(),
-								  item.mesh->getJointRadii());
-				if (!posed.isEmpty()) localBounds = posed;
-			}
-			item.worldBounds = localBounds.transformed(model);
-			if (material->castsShadows()) m_shadowCasters.push_back(item);
-			const RenderBucket bucket = classifyMaterial(*material);
+			if (!makeRenderItem(component, i, skeletal, item)) continue;
+			const RenderBucket bucket = classifyMaterial(*item.material);
 			if (!m_frustumCuller.testMesh(item.worldBounds, bucket)) continue;
-			item.viewDepth =
-				-(view * Vector4(item.worldBounds.center(), 1.0f)).z;
+			item.viewDepth = -(view * Vector4(item.worldBounds.center(), 1.0f)).z;
 			m_renderQueue.submit(item);
 		}
 	}
@@ -248,6 +435,29 @@ void GraphicsPipeline::buildRenderQueue(const Frustum& frustum) {
 			continue;
 		}
 		m_visibleParticleEmitters.push_back(emitter);
+	}
+}
+
+void GraphicsPipeline::gatherShadowCasters(const ShadowPlan& plan) {
+	m_shadowCasters.resize(plan.views.size());
+	for (auto& casters : m_shadowCasters) casters.clear();
+	for (size_t v = 0; v < plan.views.size(); v++) {
+		const ShadowView& view = plan.views[v];
+		m_visibleScratch.clear();
+		queryMeshes(view.frustum, m_visibleScratch);
+		for (MeshComponent* component : m_visibleScratch) {
+			WorldObject* object = component->world_object();
+			if (!object->isVisibleInHierarchy()) continue;
+			SkeletalAnimationComponent* skeletal = findSkeletalAnimation(object);
+			const int meshCount = component->getMeshCount();
+			for (int i = 0; i < meshCount; i++) {
+				RenderItem item;
+				if (!makeRenderItem(component, i, skeletal, item)) continue;
+				if (!item.material->castsShadows()) continue;
+				if (!view.frustum.intersects(item.worldBounds)) continue;
+				m_shadowCasters[v].push_back(item);
+			}
+		}
 	}
 }
 
@@ -276,7 +486,13 @@ void GraphicsPipeline::publishFrameStats() {
 	stats.visibleMeshes = culling.rendered;
 	stats.culledMeshes = culling.culled;
 	stats.hiddenMeshes = m_hiddenMeshes;
-	stats.shadowCasters = static_cast<uint32_t>(m_shadowCasters.size());
+	uint32_t casters = 0;
+	for (const auto& view : m_shadowCasters) casters += static_cast<uint32_t>(view.size());
+	stats.shadowCasters = casters;
+	stats.partitionCulledMeshes = culling.partitionCulled;
+	stats.foliageChunkDraws = culling.foliageChunksDrawn;
+	stats.foliageInstances = culling.foliageInstances;
+	stats.foliageImpostors = culling.foliageImpostors;
 	stats.lights = m_lastLightCount;
 	m_lastFrameStats = stats;
 }

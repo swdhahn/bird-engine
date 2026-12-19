@@ -147,6 +147,17 @@ const BoundingSphere& Mesh::getLocalBoundingSphere() const {
 	return m_localSphere;
 }
 
+namespace {
+
+// Out of line for the reason given at WorldObject::staticEpoch().
+uint64_t s_boundsEpoch = 0;
+
+}  // namespace
+
+uint64_t Mesh::boundsEpoch() {
+	return s_boundsEpoch;
+}
+
 void Mesh::recomputeBounds() {
 	if (m_vertexBuffer && m_vertexBuffer->m_pData &&
 		m_vertexBuffer->getAttributeSize() == 3) {
@@ -158,6 +169,8 @@ void Mesh::recomputeBounds() {
 		m_localBounds = AABB{};
 		m_localSphere = BoundingSphere{};
 	}
+	m_boundsRevision++;
+	s_boundsEpoch++;
 }
 
 void Mesh::setMaterial(const std::shared_ptr<Material>& material) {

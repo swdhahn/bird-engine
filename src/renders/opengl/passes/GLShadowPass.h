@@ -1,6 +1,7 @@
 #ifndef BIRD_GL_SHADOW_PASS_H
 #define BIRD_GL_SHADOW_PASS_H
 
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -37,10 +38,15 @@ class GLShadowPass {
 	 * Uploads the plan's GPU block and renders every planned view.
 	 * Leaves the default framebuffer bound and scissoring disabled.
 	 * @param plan Views and matrices for this frame.
-	 * @param casters Every shadow-casting draw, culled here per view.
+	 * @param castersPerView Shadow-casting draws for each view, aligned with
+	 *        plan.views and already culled against each view's frustum.
+	 * @param extraCasters Draws further casters (foliage) into each view's
+	 *        tile after the mesh casters; may be empty.
 	 */
-	void execute(const ShadowPlan& plan, const std::vector<RenderItem>& casters,
-				 GLRenderState& state);
+	void execute(const ShadowPlan& plan,
+				 const std::vector<std::vector<RenderItem>>& castersPerView,
+				 GLRenderState& state,
+				 const std::function<void(const ShadowView&)>& extraCasters = nullptr);
 
 	/** Binds the shadow block and both atlases for sampling. */
 	void bindForSampling();

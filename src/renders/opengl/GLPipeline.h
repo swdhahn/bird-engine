@@ -14,6 +14,7 @@
 #include "GLShader.h"
 #include "GLTexture.h"
 #include "GLDebugRenderer.h"
+#include "GLFoliageRenderer.h"
 #include "GLRenderState.h"
 #include "GLRenderTargets.h"
 #include "GLUIRenderer.h"
@@ -60,6 +61,9 @@ class GLPipeline : public GraphicsPipeline {
 
 	std::string getName() const override;
 
+   protected:
+	void onFoliageSystemRemoved(FoliageSystem* foliage) override;
+
    private:
 	/** Executes passes 1 through 7 for the active camera. */
 	void renderWorld();
@@ -88,6 +92,7 @@ class GLPipeline : public GraphicsPipeline {
 	/** Declared before the passes that reference it (destroyed after). */
 	std::unique_ptr<GLSkinningBlock> m_skinning;
 	std::unique_ptr<GLShadowPass> m_shadowPass;
+	std::unique_ptr<GLFoliageRenderer> m_foliage;
 	std::unique_ptr<GLGBufferPass> m_gBufferPass;
 	std::unique_ptr<GLLightingPass> m_lightingPass;
 	std::unique_ptr<GLSkyboxPass> m_skyboxPass;

@@ -46,6 +46,25 @@ struct CullingStats {
 	/** Particle emitters rejected by the frustum. */
 	uint32_t emittersCulled = 0;
 
+	/**
+	 * Sub-mesh draws rejected by the spatial partition along with their
+	 * cell, without an individual test. Included in totalTested and culled.
+	 */
+	uint32_t partitionCulled = 0;
+	/** Partition cells tested this frame. */
+	uint32_t partitionCellsTested = 0;
+	/** Partition cells rejected this frame (with everything beneath them). */
+	uint32_t partitionCellsRejected = 0;
+
+	/** Foliage chunks tested against the camera frustum. */
+	uint32_t foliageChunksTested = 0;
+	/** Foliage chunk draws submitted (one per chunk and level of detail). */
+	uint32_t foliageChunksDrawn = 0;
+	/** Foliage instances submitted to mesh levels of detail. */
+	uint32_t foliageInstances = 0;
+	/** Foliage instances submitted to impostors. */
+	uint32_t foliageImpostors = 0;
+
 	/** Resets every counter to zero. */
 	void reset();
 
@@ -130,6 +149,18 @@ class FrustumCuller {
 	 * @return True if the emitter should be rendered.
 	 */
 	bool testParticleEmitter(const AABB& worldBounds);
+
+	/**
+	 * Records draws a spatial partition rejected with their cells.
+	 * @param rejectedDraws Sub-mesh draws culled without an individual test.
+	 * @param cellsTested Partition cells tested.
+	 * @param cellsRejected Partition cells rejected.
+	 */
+	void recordPartitionQuery(uint32_t rejectedDraws, uint32_t cellsTested,
+							  uint32_t cellsRejected);
+
+	/** Mutable statistics, for systems that cull on their own (foliage). */
+	CullingStats& mutableStats() { return m_stats; }
 
 	/**
 	 * Enables or disables frustum rejection. When disabled, all test methods

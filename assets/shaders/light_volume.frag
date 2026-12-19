@@ -42,7 +42,9 @@ void main() {
     vec3 N = decodeNormal(nrm.xy);
     vec3 V = normalize(viewPos.xyz - P);
     float visibility = lightShadow(light, P, N);
-    outColor = vec4(evaluateBRDF(N, V, L, albedoOcclusion.rgb, nrm.w, nrm.z) *
+    vec2 metallicTranslucency = gbufferMetallicTranslucency(nrm.w);
+    outColor = vec4((evaluateBRDF(N, V, L, albedoOcclusion.rgb, metallicTranslucency.x, nrm.z) +
+                     evaluateTranslucency(N, V, L, albedoOcclusion.rgb, metallicTranslucency.y)) *
                         radiance * visibility,
                     1.0);
 }

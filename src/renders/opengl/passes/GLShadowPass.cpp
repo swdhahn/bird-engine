@@ -48,8 +48,9 @@ GLShadowPass::GLShadowPass(ResourceManager& resources,
 }
 
 void GLShadowPass::execute(const ShadowPlan& plan,
-						   const std::vector<RenderItem>& casters,
-						   GLRenderState& state) {
+						   const std::vector<std::vector<RenderItem>>& castersPerView,
+						   GLRenderState& state,
+						   const std::function<void(const ShadowView&)>& extraCasters) {
 	ShadowUBOData data = plan.gpuData;
 	m_shadowBlock->update(&data, 1, 0);
 	if (plan.views.empty()) return;
@@ -66,7 +67,8 @@ void GLShadowPass::execute(const ShadowPlan& plan,
 	// Each atlas is cleared once, before its first view.
 	bool directionalCleared = false;
 	bool localCleared = false;
-	for (const ShadowView& view : plan.views) {
+	for (size_t viewIndex = 0; viewIndex < plan.views.size(); viewIndex++) {
+		const ShadowView& view = plan.views[viewIndex];
 		const bool directional = view.atlas == ShadowAtlasKind::Directional;
 		GLFrameBuffer& target =
 			directional ? *m_directionalTarget : *m_localTarget;
@@ -81,12 +83,20 @@ void GLShadowPass::execute(const ShadowPlan& plan,
 		state.setScissor(true);
 		glScissor(view.tile.x, view.tile.y, view.tile.size, view.tile.size);
 
+		// Casters arrive culled against this view by the spatial partition.
+		static const std::vector<RenderItem> kNone;
+		const std::vector<RenderItem>& casters =
+			viewIndex < castersPerView.size() ? castersPerView[viewIndex] : kNone;
 		for (const RenderItem& caster : casters) {
-			if (!view.frustum.intersects(caster.worldBounds)) continue;
 			GLShader& shader = m_depthPrograms.prepare(caster);
 			const ShadowPushConstants push{caster.model, view.viewProjection};
 			shader.setPushConstants(&push, sizeof(push));
 			drawMesh(*caster.mesh);
+		}
+		if (extraCasters) {
+			extraCasters(view);
+			m_depthPrograms.reset();
+			state.setCull(GLCull::None);
 		}
 	}
 	glBindVertexArray(0);
