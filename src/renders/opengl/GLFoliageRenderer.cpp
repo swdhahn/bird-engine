@@ -210,6 +210,7 @@ void GLFoliageRenderer::prepareFrame(const std::vector<FoliageSystem*>& systems,
 		CullingStats& stats) {
 	m_frame = frame;
 	m_impostorBakesThisFrame = 0;
+	m_indirectCursor = 0;
 	for (auto& [system, gpu] : m_systems) {
 		(void)system;
 		gpu.cameraDraws.clear();
@@ -560,14 +561,29 @@ void GLFoliageRenderer::planJobs(
 			if (indices != 0) addJob(batch, static_cast<int32_t>(s), indices);
 		}
 	}
-	if (indirect && !m_commands.empty()) {
-		if (m_indirectBuffer == 0) glGenBuffers(1, &m_indirectBuffer);
-		glBindBuffer(GL_DRAW_INDIRECT_BUFFER, m_indirectBuffer);
-		// Orphan and refill: one upload per draw list (camera or shadow view).
-		glBufferData(GL_DRAW_INDIRECT_BUFFER,
-				static_cast<GLsizeiptr>(m_commands.size() * sizeof(IndirectDrawCommand)),
-				m_commands.data(), GL_STREAM_DRAW);
+	if (indirect && !m_commands.empty()) uploadCommands();
+}
+
+void GLFoliageRenderer::uploadCommands() {
+	const size_t bytes = m_commands.size() * sizeof(IndirectDrawCommand);
+	if (m_indirectBuffer == 0) glGenBuffers(1, &m_indirectBuffer);
+	glBindBuffer(GL_DRAW_INDIRECT_BUFFER, m_indirectBuffer);
+	// The camera and every shadow view append their commands to one buffer,
+	// which is orphaned (reallocated) once per frame, or when it must grow, so
+	// a write never waits on draws still reading earlier commands.
+	const bool grow = m_indirectCursor + bytes > m_indirectCapacity;
+	if (grow) {
+		m_indirectCapacity = std::max({m_indirectCapacity * 2, bytes * 4, size_t(64 * 1024)});
 	}
+	if (grow || m_indirectCursor == 0) {
+		glBufferData(GL_DRAW_INDIRECT_BUFFER, static_cast<GLsizeiptr>(m_indirectCapacity),
+				nullptr, GL_STREAM_DRAW);
+		m_indirectCursor = 0;
+	}
+	glBufferSubData(GL_DRAW_INDIRECT_BUFFER, static_cast<GLintptr>(m_indirectCursor),
+			static_cast<GLsizeiptr>(bytes), m_commands.data());
+	m_indirectListBase = m_indirectCursor;
+	m_indirectCursor += bytes;
 }
 
 void GLFoliageRenderer::drawJob(const PrototypeGpu& entry, const DrawJob& job, bool indirect) {
@@ -575,7 +591,9 @@ void GLFoliageRenderer::drawJob(const PrototypeGpu& entry, const DrawJob& job, b
 		// Instance attributes start at the buffer's origin; each command's
 		// base instance selects its chunk.
 		bindInstanceStream(entry.vbo, 0);
-		multiDrawTrianglesIndirect(job.firstCommand * sizeof(IndirectDrawCommand),
+		glBindBuffer(GL_DRAW_INDIRECT_BUFFER, m_indirectBuffer);
+		multiDrawTrianglesIndirect(
+				m_indirectListBase + job.firstCommand * sizeof(IndirectDrawCommand),
 				job.batch.count);
 		uint64_t instances = 0;
 		for (uint32_t i = job.batch.first; i < job.batch.first + job.batch.count; i++) {

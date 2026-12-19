@@ -122,6 +122,7 @@ class GLFoliageRenderer {
 			const Matrix4& viewProjection, bool shadow, GLRenderState& state);
 	void planJobs(SystemGpu& gpu, const std::vector<FoliageDrawBatch>& batches, bool indirect);
 	void drawJob(const PrototypeGpu& entry, const DrawJob& job, bool indirect);
+	void uploadCommands();
 	void ensureTrampleTargets();
 	void bindTrampleForSampling();
 
@@ -150,6 +151,12 @@ class GLFoliageRenderer {
 	std::vector<DrawJob> m_jobs;
 	std::vector<IndirectDrawCommand> m_commands;
 	uint32_t m_indirectBuffer = 0;
+	/** Bytes allocated for m_indirectBuffer. */
+	size_t m_indirectCapacity = 0;
+	/** Bytes of m_indirectBuffer already used this frame. */
+	size_t m_indirectCursor = 0;
+	/** Byte offset of the current draw list's commands. */
+	size_t m_indirectListBase = 0;
 };
 
 }  // namespace bird::gl
