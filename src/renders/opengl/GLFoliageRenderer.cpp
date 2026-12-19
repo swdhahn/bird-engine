@@ -470,7 +470,7 @@ void GLFoliageRenderer::bakeImpostor(FoliagePrototype& prototype, GLRenderState&
 			const Matrix4 view = glm::lookAt(center + direction * (radius * 3.0f), center, up);
 			const Matrix4 projection =
 					glm::ortho(-radius, radius, -radius, radius, 0.01f, radius * 6.0f);
-			ImpostorBakePushConstants push{projection * view};
+			ImpostorBakePushConstants push{projection * view, Vector4(0.0f)};
 			glViewport(static_cast<GLint>(x * frameSize), static_cast<GLint>(y * frameSize),
 					static_cast<GLsizei>(frameSize), static_cast<GLsizei>(frameSize));
 			for (uint32_t s = 0; s < meshes.size(); s++) {
@@ -479,6 +479,8 @@ void GLFoliageRenderer::bakeImpostor(FoliagePrototype& prototype, GLRenderState&
 				bake.bind();
 				bindMaterial(*material, state);
 				state.setCull(GLCull::None);
+				auto* uvs = meshes[s]->getTextureCoordBuffer();
+				push.options.x = uvs != nullptr && uvs->getBufferSize() > 0 ? 1.0f : 0.0f;
 				bake.setPushConstants(&push, sizeof(push));
 				drawMesh(*meshes[s]);
 			}
