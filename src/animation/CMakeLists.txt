@@ -18,6 +18,8 @@ add_library(
   WorldTweens.cpp
   skeletal/Skeleton.h
   skeletal/Skeleton.cpp
+  skeletal/SkinnedMeshArrays.h
+  skeletal/SkinnedMeshArrays.cpp
   skeletal/SkeletalClip.h
   skeletal/SkeletalClip.cpp
   skeletal/AnimationNotify.h
