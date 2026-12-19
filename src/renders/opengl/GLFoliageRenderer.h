@@ -91,6 +91,20 @@ class GLFoliageRenderer {
 		std::weak_ptr<Mesh> mesh;
 		uint32_t vao = 0;
 	};
+	/**
+	 * One state setup in a draw list: a batch of chunks sharing prototype,
+	 * level and band, for one sub-mesh (or the impostor quad). Drawn with one
+	 * glMultiDrawElementsIndirect when the context supports it, else one
+	 * instanced draw per chunk with the state bound once.
+	 */
+	struct DrawJob {
+		FoliageDrawBatch batch;
+		/** Sub-mesh of the batch's level, or -1 for the impostor quad. */
+		int32_t subMesh = -1;
+		uint32_t indexCount = 0;
+		/** First command of this job in m_commands. */
+		uint32_t firstCommand = 0;
+	};
 
 	void syncSystem(FoliageSystem& system, SystemGpu& gpu);
 	void uploadWind(const WorldEnvironment& environment, const FoliageFrameInfo& frame,
@@ -106,6 +120,8 @@ class GLFoliageRenderer {
 	GLShader& program(const std::string& vertex, const std::string& fragment);
 	void drawList(FoliageSystem& system, SystemGpu& gpu, const std::vector<FoliageDraw>& draws,
 			const Matrix4& viewProjection, bool shadow, GLRenderState& state);
+	void planJobs(SystemGpu& gpu, const std::vector<FoliageDrawBatch>& batches, bool indirect);
+	void drawJob(const PrototypeGpu& entry, const DrawJob& job, bool indirect);
 	void ensureTrampleTargets();
 	void bindTrampleForSampling();
 
@@ -129,6 +145,11 @@ class GLFoliageRenderer {
 
 	FoliageFrameInfo m_frame;
 	std::vector<FoliageDraw> m_scratch;
+	// Draw-list batching: reordered draws, their jobs, and indirect commands.
+	std::vector<FoliageDraw> m_batched;
+	std::vector<DrawJob> m_jobs;
+	std::vector<IndirectDrawCommand> m_commands;
+	uint32_t m_indirectBuffer = 0;
 };
 
 }  // namespace bird::gl

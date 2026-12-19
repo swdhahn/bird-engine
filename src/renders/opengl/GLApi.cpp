@@ -26,4 +26,18 @@ void loadGLFunctions() {
 #endif
 }
 
+void multiDrawTrianglesIndirect(size_t byteOffset, uint32_t drawCount) {
+#if defined(BIRD_GL_ES)
+	(void)byteOffset;
+	(void)drawCount;
+	throw std::logic_error(
+		"multiDrawTrianglesIndirect: unavailable on OpenGL ES and WebGL; "
+		"check GLCapabilities::multiDrawIndirect");
+#else
+	glMultiDrawElementsIndirect(GL_TRIANGLES, GL_UNSIGNED_INT,
+		reinterpret_cast<const void*>(byteOffset),
+		static_cast<GLsizei>(drawCount), 0);
+#endif
+}
+
 }  // namespace bird::gl
