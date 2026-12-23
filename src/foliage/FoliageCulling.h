@@ -14,6 +14,8 @@ class FoliagePrototype;
 
 /** One view foliage is culled for: the camera, or one shadow view. */
 struct BIRD_NO_EXPORT FoliageView {
+	/** World position every coordinate of the view is relative to. */
+	WorldVector3 origin{0.0};
 	/** Culling volume of the view. */
 	Frustum frustum;
 	/**
@@ -42,6 +44,18 @@ struct BIRD_NO_EXPORT FoliageDraw {
 	float bandNear = 0.0f;
 	/** Camera distance where the band ends (its fade-out ends). */
 	float bandFar = 0.0f;
+	/** Distance from the camera to the chunk; draws of one state run near to far. */
+	float distance = 0.0f;
+};
+
+/**
+ * A run of draws in one list that share prototype, level and band, so one
+ * shader, material and push-constant state serves them all; only the
+ * instance range differs. Indexes [first, first + count) of the list.
+ */
+struct BIRD_NO_EXPORT FoliageDrawBatch {
+	uint32_t first = 0;
+	uint32_t count = 0;
 };
 
 /** A camera-distance range drawn with one level of detail (or the impostor). */
@@ -53,6 +67,9 @@ struct BIRD_NO_EXPORT FoliageLodBand {
 };
 
 namespace foliage {
+
+/** The same view with its coordinates relative to another world position. */
+BIRD_NO_EXPORT FoliageView relativeView(const FoliageView& view, const WorldVector3& origin);
 
 /**
  * Fraction of instances kept at a camera distance:
@@ -75,6 +92,13 @@ BIRD_NO_EXPORT float farthestDistance(const AABB& box, const Vector3& point);
  */
 BIRD_NO_EXPORT std::vector<FoliageLodBand> lodBands(
 		const FoliagePrototype& prototype, float projectionScale, bool shadow, bool impostorReady);
+
+/**
+ * Reorders draws so those sharing prototype, level and band are adjacent
+ * (stable, so chunk order within a run is kept) and returns the runs.
+ * Draws with no instances are dropped. O(d log d) for d draws.
+ */
+BIRD_NO_EXPORT std::vector<FoliageDrawBatch> batchDraws(std::vector<FoliageDraw>& draws);
 
 /**
  * Instances of a rank-sorted run that the shader may keep when the

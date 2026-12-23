@@ -62,9 +62,12 @@ uint32_t TerrainSplatMap::requireLayer(uint32_t layer) {
 }
 
 void TerrainSplatMap::store(size_t texel, const Vector4& weights) {
+	quantize(weights, &m_pixels[texel * 4]);
+}
+
+void TerrainSplatMap::quantize(const Vector4& weights, uint8_t* p) {
 	// Quantize, then give the rounding residue to the strongest channel so
 	// the four bytes always sum to exactly 255.
-	uint8_t* p = &m_pixels[texel * 4];
 	int sum = 0, strongest = 0;
 	for (int c = 0; c < 4; c++) {
 		p[c] = static_cast<uint8_t>(std::lround(std::clamp(weights[c], 0.0f, 1.0f) * 255.0f));
@@ -165,8 +168,19 @@ void TerrainSplatMap::paint(const Vector2& uv, const Vector2& radiusUv, uint32_t
 	}
 }
 
+Vector4 TerrainSplatMap::weightsFromRules(
+		const std::array<TerrainSplatRule, kLayerCount>& rules, float height, float slopeDegrees) {
+	Vector4 weights(0.0f);
+	for (uint32_t layer = 0; layer < kLayerCount; layer++) {
+		const TerrainSplatRule& r = rules[layer];
+		weights[static_cast<int>(layer)] =
+				r.strength * rangeWeight(height, r.minHeight, r.maxHeight, r.blend) *
+				rangeWeight(slopeDegrees, r.minSlope, r.maxSlope, r.blend);
+	}
+	return normalizeWeights(weights, 0);
+}
+
 void TerrainSplatMap::generateFromRules(const HeightField& field) {
-	const auto& rules = m_rules;
 	for (uint32_t y = 0; y < m_height; y++) {
 		for (uint32_t x = 0; x < m_width; x++) {
 			const float localX = (x + 0.5f) / m_width * field.getSizeX();
@@ -175,14 +189,7 @@ void TerrainSplatMap::generateFromRules(const HeightField& field) {
 			const Vector3 normal = field.getNormalAt(localX, localZ);
 			const float slope =
 				std::acos(std::clamp(normal.y, -1.0f, 1.0f)) * kRadiansToDegrees;
-			Vector4 weights(0.0f);
-			for (uint32_t layer = 0; layer < kLayerCount; layer++) {
-				const TerrainSplatRule& r = rules[layer];
-				weights[static_cast<int>(layer)] =
-					r.strength * rangeWeight(height, r.minHeight, r.maxHeight, r.blend) *
-					rangeWeight(slope, r.minSlope, r.maxSlope, r.blend);
-			}
-			store(static_cast<size_t>(y) * m_width + x, normalizeWeights(weights, 0));
+			store(static_cast<size_t>(y) * m_width + x, weightsFromRules(m_rules, height, slope));
 		}
 	}
 	markDirty(0, 0, m_width - 1, m_height - 1);

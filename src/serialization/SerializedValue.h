@@ -41,9 +41,8 @@ enum class SerializedValueType : uint8_t {
 class SerializedValue {
    public:
 	using Array = std::vector<SerializedValue>;
-	using Storage = std::variant<std::monostate, bool, int64_t, double,
-								 std::string, Vector2, Vector3, Vector4,
-								 Quaternion, UUID, EntityRef, Array>;
+	using Storage = std::variant<std::monostate, bool, int64_t, double, std::string, Vector2,
+			WorldVector3, Vector4, Quaternion, UUID, EntityRef, Array>;
 
 	/** Constructs a Null SerializedValue. */
 	SerializedValue() = default;
@@ -59,7 +58,9 @@ class SerializedValue {
 	SerializedValue(const char* v) : m_data(std::string(v ? v : "")) {}
 	SerializedValue(std::string v) : m_data(std::move(v)) {}
 	SerializedValue(const Vector2& v) : m_data(v) {}
-	SerializedValue(const Vector3& v) : m_data(v) {}
+	/** Stored in double precision, so world positions survive unchanged. */
+	SerializedValue(const Vector3& v) : m_data(WorldVector3(v)) {}
+	SerializedValue(const WorldVector3& v) : m_data(v) {}
 	SerializedValue(const Vector4& v) : m_data(v) {}
 	SerializedValue(const Quaternion& v) : m_data(v) {}
 	SerializedValue(const UUID& v) : m_data(v) {}
@@ -91,6 +92,7 @@ class SerializedValue {
 	const std::string& asString() const;
 	Vector2 asVec2(const Vector2& fallback = Vector2(0.0f)) const;
 	Vector3 asVec3(const Vector3& fallback = Vector3(0.0f)) const;
+	WorldVector3 asWorldVec3(const WorldVector3& fallback = WorldVector3(0.0)) const;
 	Vector4 asVec4(const Vector4& fallback = Vector4(0.0f)) const;
 	Quaternion asQuat(const Quaternion& fallback = Quaternion(1.0f, 0.0f, 0.0f, 0.0f)) const;
 	UUID asUuid(UUID fallback = UUID::nil()) const;

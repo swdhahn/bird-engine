@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <vector>
 
 #include "../util/Math.h"
 
@@ -63,15 +64,24 @@ class FoliageBrush {
 	 * @return Instances added.
 	 * @throws std::out_of_range when the prototype id is unknown.
 	 */
-	uint32_t paint(FoliageSystem& foliage, const TerrainComponent& terrain, const Vector3& center,
-			float deltaSeconds);
+	uint32_t paint(FoliageSystem& foliage, const TerrainComponent& terrain,
+			const WorldVector3& center, float deltaSeconds);
+
+	/** A foliage system and the ground it grows on. */
+	struct Target {
+		FoliageSystem* foliage;
+		const TerrainComponent* terrain;
+	};
+	/** As above over adjoining world tiles, each point going to the tile under it. */
+	uint32_t paint(
+			const std::vector<Target>& targets, const WorldVector3& center, float deltaSeconds);
 
 	/** Removes the prototype's instances within the brush. @return Instances removed. */
-	uint32_t erase(FoliageSystem& foliage, const Vector3& center);
+	uint32_t erase(FoliageSystem& foliage, const WorldVector3& center);
 
 	/** Draws the brush outline on the ground. */
-	void drawOutline(DebugDrawList& draw, const TerrainComponent& terrain, const Vector3& center,
-			bool erasing) const;
+	void drawOutline(DebugDrawList& draw, const TerrainComponent& terrain,
+			const WorldVector3& center, bool erasing) const;
 
 	/** First TerrainComponent in a scene tree, or null. */
 	static TerrainComponent* findTerrain(Scene* root);

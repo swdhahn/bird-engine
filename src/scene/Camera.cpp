@@ -13,7 +13,7 @@ namespace bird {
 
 Camera::Camera(uint32_t width, uint32_t height) : WorldObject() {
 	setViewportSize(width, height);
-	translate({0.0f, 0.0f, 5.0f});
+	translate(WorldVector3(0.0, 0.0, 5.0));
 	updateTransformationMatrix();
 }
 
@@ -23,14 +23,18 @@ void Camera::enable() {
 	APPLICATION->setCamera(this);
 }
 
-Vector3 Camera::getEyePosition() const {
+WorldVector3 Camera::getEyePosition() const {
 	return getWorldPosition() + getLocalPosition();
 }
 
 Matrix4 Camera::getViewMatrix() const {
+	return getViewMatrix(WorldVector3(0.0));
+}
+
+Matrix4 Camera::getViewMatrix(const WorldVector3& origin) const {
 	const Quaternion rotation = getWorldRotation() * getLocalRotation();
 	return glm::toMat4(glm::conjugate(rotation)) *
-		   glm::translate(Matrix4(1.0f), -getEyePosition());
+		   glm::translate(Matrix4(1.0f), Vector3(origin - getEyePosition()));
 }
 
 const Matrix4& Camera::getPerspectiveMatrix() const {
@@ -85,8 +89,9 @@ void Camera::setClipPlanes(float nearPlane, float farPlane) {
 	rebuildProjection();
 }
 
-Vector3 Camera::worldToViewport(const Vector3& world) const {
-	const Vector4 view = getViewMatrix() * Vector4(world, 1.0f);
+Vector3 Camera::worldToViewport(const WorldVector3& world) const {
+	const WorldVector3 eye = getEyePosition();
+	const Vector4 view = getViewMatrix(eye) * Vector4(Vector3(world - eye), 1.0f);
 	const float depth = -view.z;  // the camera looks down -Z
 	const Vector4 clip = m_perspectiveMatrix * view;
 	if (std::fabs(clip.w) < 1e-6f) return Vector3(0.5f, 0.5f, depth);
@@ -96,13 +101,13 @@ Vector3 Camera::worldToViewport(const Vector3& world) const {
 	return Vector3(ndc.x * 0.5f + 0.5f, 0.5f - ndc.y * 0.5f, depth);
 }
 
-Vector3 Camera::worldToScreen(const Vector3& world) const {
+Vector3 Camera::worldToScreen(const WorldVector3& world) const {
 	const Vector3 v = worldToViewport(world);
 	return Vector3(v.x * static_cast<float>(m_viewportWidth),
 				   v.y * static_cast<float>(m_viewportHeight), v.z);
 }
 
-bool Camera::isOnScreen(const Vector3& world) const {
+bool Camera::isOnScreen(const WorldVector3& world) const {
 	const Vector3 v = worldToViewport(world);
 	return v.z >= m_nearPlane && v.z <= m_farPlane && v.x >= 0.0f &&
 		   v.x <= 1.0f && v.y >= 0.0f && v.y <= 1.0f;
@@ -110,7 +115,7 @@ bool Camera::isOnScreen(const Vector3& world) const {
 
 Vector3 Camera::viewportToWorldDirection(const Vector2& viewport) const {
 	const Vector2 ndc(viewport.x * 2.0f - 1.0f, 1.0f - viewport.y * 2.0f);
-	const Matrix4 inverse = glm::inverse(m_perspectiveMatrix * getViewMatrix());
+	const Matrix4 inverse = glm::inverse(m_perspectiveMatrix * getViewMatrix(getEyePosition()));
 	Vector4 nearPoint = inverse * Vector4(ndc, -1.0f, 1.0f);
 	Vector4 farPoint = inverse * Vector4(ndc, 1.0f, 1.0f);
 	nearPoint /= nearPoint.w;

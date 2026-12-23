@@ -6,6 +6,7 @@
 #include <string>
 
 #include "../Application.h"
+#include "../diagnostics/Profiler.h"
 #include "../physics/CollisionShape.h"
 #include "../physics/RigidBodyComponent.h"
 #include "../renders/GraphicsPipeline.h"
@@ -25,6 +26,8 @@ namespace {
 constexpr int32_t kSuperCellChunks = 8;
 /** Collision bodies release only beyond this multiple of the radius (hysteresis). */
 constexpr float kCollisionReleaseFactor = 1.25f;
+/** Collision bodies built per frame at most, nearest first. */
+constexpr size_t kCollisionBuildsPerFrame = 8;
 
 int32_t floorToCell(float coordinate, float size) {
 	return static_cast<int32_t>(std::floor(coordinate / size));
@@ -94,21 +97,6 @@ float rayCapsule(const Vector3& origin, const Vector3& direction, const Vector3&
 	return best;
 }
 
-uint32_t hashCell(int32_t x, int32_t z, uint32_t seed) {
-	uint32_t h = static_cast<uint32_t>(x) * 0x8DA6B343u ^ static_cast<uint32_t>(z) * 0xD8163841u ^
-				 seed * 0xCB1AB31Fu;
-	h ^= h >> 16;
-	h *= 0x7FEB352Du;
-	h ^= h >> 15;
-	h *= 0x846CA68Bu;
-	h ^= h >> 16;
-	return h;
-}
-
-float unitFromHash(uint32_t h) {
-	return static_cast<float>(h >> 8) * (1.0f / 16777216.0f);
-}
-
 }  // namespace
 
 FoliageSystem::FoliageSystem() = default;
@@ -170,7 +158,7 @@ _ref<FoliagePrototype> FoliageSystem::getPrototype(uint32_t prototypeId) const {
 
 void FoliageSystem::removePrototype(uint32_t prototypeId) {
 	Layer& target = layer(prototypeId);
-	for (Chunk& chunk : target.chunks) releaseCollision(chunk);
+	releaseAllCollision(target);
 	Layer empty;
 	empty.gpuRevision = target.gpuRevision + 1;
 	target = std::move(empty);
@@ -179,18 +167,36 @@ void FoliageSystem::removePrototype(uint32_t prototypeId) {
 
 // ------------------------------------------------------------- instances
 
-FoliageSystem::Chunk& FoliageSystem::chunkFor(Layer& layer, const Vector3& position) {
-	const int32_t x = floorToCell(position.x, layer.chunkSize);
-	const int32_t z = floorToCell(position.z, layer.chunkSize);
-	const uint64_t key = HashedGridSpatialPartition::cellKey(0, x, z);
-	auto found = layer.chunkLookup.find(key);
-	if (found != layer.chunkLookup.end()) return layer.chunks[found->second];
-	Chunk chunk;
-	chunk.x = x;
-	chunk.z = z;
-	layer.chunks.push_back(std::move(chunk));
-	layer.chunkLookup[key] = static_cast<uint32_t>(layer.chunks.size() - 1);
-	return layer.chunks.back();
+uint64_t FoliageSystem::nextLayerIdentity() {
+	static uint64_t s_next = 0;
+	return ++s_next;
+}
+
+uint64_t FoliageSystem::keyOf(const Chunk& chunk) {
+	return HashedGridSpatialPartition::cellKey(0, chunk.x, chunk.z);
+}
+
+uint32_t FoliageSystem::chunkIndexFor(Layer& layer, int32_t x, int32_t z) {
+	const auto [entry, added] =
+			layer.chunkLookup.try_emplace(HashedGridSpatialPartition::cellKey(0, x, z),
+					static_cast<uint32_t>(layer.chunks.size()));
+	if (added) {
+		Chunk chunk;
+		chunk.x = x;
+		chunk.z = z;
+		layer.chunks.push_back(std::move(chunk));
+		const uint64_t superKey = HashedGridSpatialPartition::cellKey(
+				1, floorDiv(x, kSuperCellChunks), floorDiv(z, kSuperCellChunks));
+		const auto [cell, newCell] = layer.superLookup.try_emplace(
+				superKey, static_cast<uint32_t>(layer.superCells.size()));
+		if (newCell) {
+			SuperCell created;
+			created.key = superKey;
+			layer.superCells.push_back(std::move(created));
+		}
+		layer.superCells[cell->second].chunks.push_back(entry->second);
+	}
+	return entry->second;
 }
 
 Vector3 FoliageSystem::instanceCenter(const Layer& layer, const FoliageInstance& instance) const {
@@ -214,19 +220,71 @@ void FoliageSystem::recomputeChunkBounds(const Layer& layer, Chunk& chunk) const
 	chunk.bounds = bounds;
 }
 
-void FoliageSystem::insert(Layer& layer, const FoliageInstance& instance) {
-	Chunk& chunk = chunkFor(layer, instance.position);
-	const auto position = std::lower_bound(chunk.instances.begin(), chunk.instances.end(),
-			instance.rank,
-			[](const FoliageInstance& existing, float rank) { return existing.rank < rank; });
-	chunk.instances.insert(position, instance);
-	const Vector3 center = instanceCenter(layer, instance);
-	const float radius = instanceRadius(layer, instance) + layer.prototype->getSwayAmplitude();
-	chunk.bounds.expand(center - Vector3(radius));
-	chunk.bounds.expand(center + Vector3(radius));
-	layer.instanceChunk[instance.id] = HashedGridSpatialPartition::cellKey(0, chunk.x, chunk.z);
-	chunk.collisionDirty = true;
-	layer.layoutDirty = true;
+void FoliageSystem::insertAll(Layer& layer, const std::vector<FoliageInstance>& instances) {
+	if (instances.empty()) return;
+	const float sway = layer.prototype->getSwayAmplitude();
+	std::vector<uint32_t> touched;
+	int32_t lastX = 0, lastZ = 0;
+	uint32_t index = 0;
+	bool haveLast = false;
+	for (const FoliageInstance& instance : instances) {
+		const int32_t x = floorToCell(instance.position.x, layer.chunkSize);
+		const int32_t z = floorToCell(instance.position.z, layer.chunkSize);
+		// Neighbours in the list usually share a chunk: skip the hash lookup.
+		if (!haveLast || x != lastX || z != lastZ) index = chunkIndexFor(layer, x, z);
+		haveLast = true;
+		lastX = x;
+		lastZ = z;
+		Chunk& chunk = layer.chunks[index];
+		if (!chunk.unsorted) {
+			chunk.unsorted = true;
+			touched.push_back(index);
+		}
+		chunk.instances.push_back(instance);
+		const Vector3 center = instanceCenter(layer, instance);
+		const float radius = instanceRadius(layer, instance) + sway;
+		chunk.bounds.expand(center - Vector3(radius));
+		chunk.bounds.expand(center + Vector3(radius));
+	}
+	for (uint32_t i : touched) {
+		Chunk& chunk = layer.chunks[i];
+		// Ties break by id, so the order never depends on insertion order.
+		std::sort(chunk.instances.begin(), chunk.instances.end(),
+				[](const FoliageInstance& a, const FoliageInstance& b) {
+					return a.rank != b.rank ? a.rank < b.rank : a.id < b.id;
+				});
+		chunk.unsorted = false;
+		chunk.collisionDirty = true;
+		queueLayout(layer, chunk);
+	}
+	layer.instanceCount += static_cast<uint32_t>(instances.size());
+	layer.instanceIndexValid = false;
+	layer.instanceChunk.clear();
+}
+
+const FoliageSystem::Chunk* FoliageSystem::findInstanceChunk(
+		const Layer& layer, uint32_t instanceId) const {
+	if (!layer.instanceIndexValid) {
+		layer.instanceChunk.clear();
+		layer.instanceChunk.reserve(layer.instanceCount);
+		for (const Chunk& chunk : layer.chunks) {
+			for (const FoliageInstance& instance : chunk.instances) {
+				layer.instanceChunk[instance.id] = keyOf(chunk);
+			}
+		}
+		layer.instanceIndexValid = true;
+	}
+	const auto found = layer.instanceChunk.find(instanceId);
+	if (found == layer.instanceChunk.end()) return nullptr;
+	return &layer.chunks[layer.chunkLookup.at(found->second)];
+}
+
+void FoliageSystem::setOrigin(const WorldVector3& origin) {
+	if (origin == m_origin) return;
+	if (getTotalInstanceCount() > 0) {
+		throw std::logic_error("FoliageSystem::setOrigin: the system already holds instances");
+	}
+	m_origin = origin;
 }
 
 uint32_t FoliageSystem::addInstances(uint32_t prototypeId, const std::vector<float>& packed) {
@@ -244,15 +302,15 @@ uint32_t FoliageSystem::addInstances(uint32_t prototypeId, const std::vector<flo
 		parsed.push_back(foliage::fromFloats(&packed[i * FOLIAGE_INSTANCE_FLOATS],
 				Vector3(0.0f, 1.0f, 0.0f), firstId + static_cast<uint32_t>(i)));
 	}
-	for (const FoliageInstance& instance : parsed) insert(target, instance);
+	insertAll(target, parsed);
 	target.nextId += static_cast<uint32_t>(count);
 	return firstId;
 }
 
 uint32_t FoliageSystem::addInstance(
-		uint32_t prototypeId, const Vector3& position, float yaw, float scale) {
-	return addInstances(
-			prototypeId, {position.x, position.y, position.z, yaw, scale, 0.5f, 0.0f, 0.0f});
+		uint32_t prototypeId, const WorldVector3& position, float yaw, float scale) {
+	const Vector3 local(position - m_origin);
+	return addInstances(prototypeId, {local.x, local.y, local.z, yaw, scale, 0.5f, 0.0f, 0.0f});
 }
 
 uint32_t FoliageSystem::scatterOnTerrain(
@@ -260,107 +318,70 @@ uint32_t FoliageSystem::scatterOnTerrain(
 	if (terrain == nullptr)
 		throw std::invalid_argument("FoliageSystem::scatterOnTerrain: terrain is null");
 	Layer& target = layer(prototypeId);
-	if (!(settings.density > 0.0f) || !std::isfinite(settings.density)) {
-		throw std::invalid_argument("FoliageScatterSettings: density must be positive");
-	}
-	if (settings.splatLayer > 3 || settings.splatLayer < -1) {
-		throw std::invalid_argument("FoliageScatterSettings: splatLayer must be -1 or 0 to 3");
-	}
-	if (!(settings.minScale > 0.0f) || settings.maxScale < settings.minScale) {
-		throw std::invalid_argument("FoliageScatterSettings: need 0 < minScale <= maxScale");
-	}
-	const HeightField& field = terrain->getHeightField();
-	const Vector3 origin = terrain->getOrigin();
-	const float sizeX = field.getSizeX();
-	const float sizeZ = field.getSizeZ();
-	const float spacing = 1.0f / std::sqrt(settings.density);
-	const int32_t cellsX = static_cast<int32_t>(std::floor(sizeX / spacing));
-	const int32_t cellsZ = static_cast<int32_t>(std::floor(sizeZ / spacing));
-	const float minSlopeCos =
-			std::cos(glm::radians(std::clamp(settings.maxSlopeDegrees, 0.0f, 90.0f)));
-	const TerrainSplatMap& splat = terrain->getMaterial().getSplatMap();
-	const float alignment = std::clamp(settings.groundAlignment, 0.0f, 1.0f);
-
-	if (settings.areaMax.x < settings.areaMin.x || settings.areaMax.y < settings.areaMin.y) {
-		throw std::invalid_argument("FoliageScatterSettings: areaMax must not be below areaMin");
-	}
-	// Grid cells overlapping the requested area (cells stay anchored to the
-	// terrain origin, so a sub-area places exactly what a full scatter would).
-	auto cellRange = [spacing](float origin, float low, float high, int32_t cells) {
-		const float first = std::floor((std::max(low, origin) - origin) / spacing);
-		const float last = std::ceil((std::min(high, origin + cells * spacing) - origin) / spacing);
-		return std::make_pair(
-				static_cast<int32_t>(std::clamp(first, 0.0f, static_cast<float>(cells))),
-				static_cast<int32_t>(std::clamp(last, 0.0f, static_cast<float>(cells))));
-	};
-	const auto [beginX, endX] = cellRange(origin.x, settings.areaMin.x, settings.areaMax.x, cellsX);
-	const auto [beginZ, endZ] = cellRange(origin.z, settings.areaMin.y, settings.areaMax.y, cellsZ);
-
-	std::vector<FoliageInstance> placed;
-	for (int32_t cz = beginZ; cz < endZ; cz++) {
-		for (int32_t cx = beginX; cx < endX; cx++) {
-			if (placed.size() >= settings.maxInstances) break;
-			const uint32_t h0 = hashCell(cx, cz, settings.seed);
-			const uint32_t h1 = hashCell(cx, cz, settings.seed ^ 0x51ED270Bu);
-			const uint32_t h2 = hashCell(cx, cz, settings.seed ^ 0x2C1B3C6Du);
-			const float x = origin.x + (static_cast<float>(cx) + unitFromHash(h0)) * spacing;
-			const float z = origin.z + (static_cast<float>(cz) + unitFromHash(h1)) * spacing;
-			if (x < settings.areaMin.x || x > settings.areaMax.x || z < settings.areaMin.y ||
-					z > settings.areaMax.y) {
-				continue;
-			}
-			if (settings.splatLayer >= 0) {
-				const float u = std::clamp((x - origin.x) / sizeX, 0.0f, 1.0f);
-				const float v = std::clamp((z - origin.z) / sizeZ, 0.0f, 1.0f);
-				const uint32_t tx = static_cast<uint32_t>(std::lround(u * (splat.getWidth() - 1)));
-				const uint32_t ty = static_cast<uint32_t>(std::lround(v * (splat.getHeight() - 1)));
-				const float weight = splat.getWeights(tx, ty)[settings.splatLayer];
-				const float probability = std::clamp(
-						weight / std::max(settings.splatWeightForFull, 1e-3f), 0.0f, 1.0f);
-				if (unitFromHash(h2) >= probability) continue;
-			}
-			const float y = terrain->getHeightAt(x, z);
-			if (y < settings.minHeight || y > settings.maxHeight) continue;
-			const Vector3 normal = terrain->getNormalAt(x, z);
-			if (normal.y < minSlopeCos) continue;
-			const uint32_t h3 = hashCell(cx, cz, settings.seed ^ 0x9E3779B9u);
-			const uint32_t h4 = hashCell(cx, cz, settings.seed ^ 0x85EBCA6Bu);
-			const float values[FOLIAGE_INSTANCE_FLOATS] = {x, y, z,
-					unitFromHash(h3) * 6.28318530718f,
-					settings.minScale + (settings.maxScale - settings.minScale) * unitFromHash(h4),
-					unitFromHash(h4 ^ h3), alignment, 0.0f};
-			placed.push_back(foliage::fromFloats(
-					values, normal, target.nextId + static_cast<uint32_t>(placed.size())));
-		}
-	}
-	for (const FoliageInstance& instance : placed) insert(target, instance);
-	target.nextId += static_cast<uint32_t>(placed.size());
+	const std::vector<FoliageInstance> placed =
+			foliage::scatter(terrain->getHeightField(), terrain->getMaterial().getSplatMap(),
+					Vector3(terrain->getOrigin() - m_origin), settings, target.nextId);
+	insertInstances(prototypeId, placed);
 	return static_cast<uint32_t>(placed.size());
+}
+
+void FoliageSystem::queueLayout(Layer& layer, Chunk& chunk) {
+	if (chunk.layoutDirty) return;
+	chunk.layoutDirty = true;
+	layer.dirtyChunks.push_back(keyOf(chunk));
 }
 
 void FoliageSystem::markEdited(Layer& layer, Chunk& chunk) {
 	recomputeChunkBounds(layer, chunk);
 	chunk.collisionDirty = true;
-	layer.layoutDirty = true;
+	queueLayout(layer, chunk);
+}
+
+void FoliageSystem::insertInstances(
+		uint32_t prototypeId, const std::vector<FoliageInstance>& instances) {
+	Layer& target = layer(prototypeId);
+	insertAll(target, instances);
+	for (const FoliageInstance& instance : instances) {
+		target.nextId = std::max(target.nextId, instance.id + 1);
+	}
+}
+
+void FoliageSystem::reserveIds(uint32_t prototypeId, uint32_t firstId) {
+	Layer& target = layer(prototypeId);
+	target.nextId = std::max(target.nextId, firstId);
+}
+
+std::vector<FoliageInstance> FoliageSystem::collectInstances(uint32_t prototypeId) const {
+	std::vector<FoliageInstance> all;
+	for (const Chunk& chunk : layer(prototypeId).chunks) {
+		all.insert(all.end(), chunk.instances.begin(), chunk.instances.end());
+	}
+	return all;
 }
 
 bool FoliageSystem::removeInstance(uint32_t prototypeId, uint32_t instanceId) {
 	Layer& target = layer(prototypeId);
-	auto found = target.instanceChunk.find(instanceId);
-	if (found == target.instanceChunk.end()) return false;
-	Chunk& chunk = target.chunks[target.chunkLookup.at(found->second)];
+	const Chunk* found = findInstanceChunk(target, instanceId);
+	if (found == nullptr) return false;
+	const uint32_t index = static_cast<uint32_t>(found - target.chunks.data());
+	Chunk& chunk = target.chunks[index];
 	auto it = std::find_if(chunk.instances.begin(), chunk.instances.end(),
 			[instanceId](const FoliageInstance& i) { return i.id == instanceId; });
 	if (it == chunk.instances.end()) return false;
 	chunk.instances.erase(it);
-	target.instanceChunk.erase(found);
-	markEdited(target, chunk);
-	eraseEmptyChunks(target);
+	target.instanceChunk.erase(instanceId);
+	target.instanceCount--;
+	if (chunk.instances.empty()) {
+		removeChunk(target, index);
+	} else {
+		markEdited(target, chunk);
+	}
 	return true;
 }
 
 uint32_t FoliageSystem::removeWhere(
-		const Vector3& center, float radius, int32_t prototypeId, bool horizontal) {
+		const WorldVector3& worldCenter, float radius, int32_t prototypeId, bool horizontal) {
+	const Vector3 center(worldCenter - m_origin);
 	if (!(radius >= 0.0f)) throw std::invalid_argument("FoliageSystem: radius must be >= 0");
 	uint32_t removed = 0;
 	const float radius2 = radius * radius;
@@ -385,6 +406,7 @@ uint32_t FoliageSystem::removeWhere(
 					chunk.instances.end());
 			if (chunk.instances.size() != before) {
 				removed += static_cast<uint32_t>(before - chunk.instances.size());
+				target.instanceCount -= static_cast<uint32_t>(before - chunk.instances.size());
 				markEdited(target, chunk);
 				any = true;
 			}
@@ -395,17 +417,18 @@ uint32_t FoliageSystem::removeWhere(
 }
 
 uint32_t FoliageSystem::removeInstancesInSphere(
-		const Vector3& center, float radius, int32_t prototypeId) {
+		const WorldVector3& center, float radius, int32_t prototypeId) {
 	return removeWhere(center, radius, prototypeId, false);
 }
 
 uint32_t FoliageSystem::removeInstancesInRadius(
-		const Vector3& center, float radius, int32_t prototypeId) {
+		const WorldVector3& center, float radius, int32_t prototypeId) {
 	return removeWhere(center, radius, prototypeId, true);
 }
 
 uint32_t FoliageSystem::countInstancesInRadius(
-		const Vector3& center, float radius, int32_t prototypeId) const {
+		const WorldVector3& worldCenter, float radius, int32_t prototypeId) const {
+	const Vector3 center(worldCenter - m_origin);
 	if (!(radius >= 0.0f)) throw std::invalid_argument("FoliageSystem: radius must be >= 0");
 	uint32_t count = 0;
 	const float radius2 = radius * radius;
@@ -429,54 +452,89 @@ uint32_t FoliageSystem::countInstancesInRadius(
 
 void FoliageSystem::clearInstances(uint32_t prototypeId) {
 	Layer& target = layer(prototypeId);
-	for (Chunk& chunk : target.chunks) releaseCollision(chunk);
+	releaseAllCollision(target);
 	target.chunks.clear();
 	target.chunkLookup.clear();
 	target.instanceChunk.clear();
 	target.superCells.clear();
-	target.layoutDirty = true;
+	target.superLookup.clear();
+	target.dirtyChunks.clear();
+	target.pendingUploads.clear();
+	target.gpuRanges = RangeAllocator{};
+	target.instanceCount = 0;
+	target.gpuRevision++;
+}
+
+void FoliageSystem::recomputeSuperCell(Layer& layer, uint32_t superIndex) {
+	SuperCell& cell = layer.superCells[superIndex];
+	cell.bounds = AABB{};
+	for (uint32_t index : cell.chunks) {
+		const AABB& bounds = layer.chunks[index].bounds;
+		if (!bounds.isEmpty()) cell.bounds.expand(bounds);
+	}
+}
+
+void FoliageSystem::removeChunk(Layer& layer, uint32_t index) {
+	const auto superOf = [&layer](const Chunk& chunk) {
+		return layer.superLookup.at(HashedGridSpatialPartition::cellKey(
+				1, floorDiv(chunk.x, kSuperCellChunks), floorDiv(chunk.z, kSuperCellChunks)));
+	};
+	releaseCollision(layer, layer.chunks[index]);
+	Chunk& chunk = layer.chunks[index];
+	layer.gpuRanges.release(chunk.gpuOffset, chunk.gpuCapacity);
+	layer.chunkLookup.erase(keyOf(chunk));
+	const uint32_t superIndex = superOf(chunk);
+	std::vector<uint32_t>& siblings = layer.superCells[superIndex].chunks;
+	siblings.erase(std::find(siblings.begin(), siblings.end(), index));
+
+	const uint32_t last = static_cast<uint32_t>(layer.chunks.size() - 1);
+	if (index != last) {
+		std::vector<uint32_t>& moved = layer.superCells[superOf(layer.chunks[last])].chunks;
+		*std::find(moved.begin(), moved.end(), last) = index;
+		layer.chunkLookup[keyOf(layer.chunks[last])] = index;
+		layer.chunks[index] = std::move(layer.chunks[last]);
+	}
+	layer.chunks.pop_back();
+
+	if (!layer.superCells[superIndex].chunks.empty()) {
+		recomputeSuperCell(layer, superIndex);
+	} else {
+		layer.superLookup.erase(layer.superCells[superIndex].key);
+		if (superIndex + 1 != layer.superCells.size()) {
+			layer.superCells[superIndex] = std::move(layer.superCells.back());
+			layer.superLookup[layer.superCells[superIndex].key] = superIndex;
+		}
+		layer.superCells.pop_back();
+	}
+	layer.gpuRevision++;
 }
 
 void FoliageSystem::eraseEmptyChunks(Layer& layer) {
-	bool erased = false;
-	for (size_t i = 0; i < layer.chunks.size();) {
-		if (!layer.chunks[i].instances.empty()) {
+	for (uint32_t i = 0; i < layer.chunks.size();) {
+		if (layer.chunks[i].instances.empty()) {
+			removeChunk(layer, i);
+		} else {
 			i++;
-			continue;
 		}
-		releaseCollision(layer.chunks[i]);
-		layer.chunks[i] = std::move(layer.chunks.back());
-		layer.chunks.pop_back();
-		erased = true;
 	}
-	if (!erased) return;
-	layer.chunkLookup.clear();
-	for (uint32_t i = 0; i < layer.chunks.size(); i++) {
-		layer.chunkLookup[HashedGridSpatialPartition::cellKey(
-				0, layer.chunks[i].x, layer.chunks[i].z)] = i;
-	}
-	layer.layoutDirty = true;
 }
 
 uint32_t FoliageSystem::getInstanceCount(uint32_t prototypeId) const {
-	return static_cast<uint32_t>(layer(prototypeId).instanceChunk.size());
+	return layer(prototypeId).instanceCount;
 }
 
 uint32_t FoliageSystem::getTotalInstanceCount() const {
 	uint32_t total = 0;
-	for (const Layer& entry : m_layers) total += static_cast<uint32_t>(entry.instanceChunk.size());
+	for (const Layer& entry : m_layers) total += entry.instanceCount;
 	return total;
 }
 
-Vector3 FoliageSystem::getInstancePosition(uint32_t prototypeId, uint32_t instanceId) const {
+WorldVector3 FoliageSystem::getInstancePosition(uint32_t prototypeId, uint32_t instanceId) const {
 	const Layer& target = layer(prototypeId);
-	auto found = target.instanceChunk.find(instanceId);
-	if (found == target.instanceChunk.end()) {
-		throw std::out_of_range("FoliageSystem: unknown instance " + std::to_string(instanceId));
-	}
-	const Chunk& chunk = target.chunks[target.chunkLookup.at(found->second)];
-	for (const FoliageInstance& instance : chunk.instances) {
-		if (instance.id == instanceId) return instance.position;
+	if (const Chunk* chunk = findInstanceChunk(target, instanceId)) {
+		for (const FoliageInstance& instance : chunk->instances) {
+			if (instance.id == instanceId) return m_origin + instance.position;
+		}
 	}
 	throw std::out_of_range("FoliageSystem: unknown instance " + std::to_string(instanceId));
 }
@@ -484,7 +542,7 @@ Vector3 FoliageSystem::getInstancePosition(uint32_t prototypeId, uint32_t instan
 std::vector<float> FoliageSystem::getInstances(uint32_t prototypeId) const {
 	const Layer& target = layer(prototypeId);
 	std::vector<float> out;
-	out.reserve(target.instanceChunk.size() * FOLIAGE_INSTANCE_FLOATS);
+	out.reserve(static_cast<size_t>(target.instanceCount) * FOLIAGE_INSTANCE_FLOATS);
 	for (const Chunk& chunk : target.chunks) {
 		for (const FoliageInstance& instance : chunk.instances) {
 			float values[FOLIAGE_INSTANCE_FLOATS];
@@ -500,7 +558,8 @@ uint32_t FoliageSystem::getChunkCount(uint32_t prototypeId) const {
 }
 
 std::optional<FoliageHit> FoliageSystem::raycast(
-		const Vector3& origin, const Vector3& direction, float maxDistance) const {
+		const WorldVector3& worldOrigin, const Vector3& direction, float maxDistance) const {
+	const Vector3 origin(worldOrigin - m_origin);
 	const float length = glm::length(direction);
 	if (!(length > 1e-8f)) throw std::invalid_argument("FoliageSystem::raycast: zero direction");
 	if (!(maxDistance >= 0.0f))
@@ -535,8 +594,8 @@ std::optional<FoliageHit> FoliageSystem::raycast(
 				FoliageHit hit;
 				hit.prototypeId = id;
 				hit.instanceId = instance.id;
-				hit.instancePosition = instance.position;
-				hit.point = origin + dir * t;
+				hit.instancePosition = m_origin + instance.position;
+				hit.point = worldOrigin + dir * t;
 				hit.distance = t;
 				best = hit;
 			}
@@ -547,62 +606,104 @@ std::optional<FoliageHit> FoliageSystem::raycast(
 
 // --------------------------------------------------------------- layout
 
-void FoliageSystem::rebuildLayout(Layer& layer) {
-	// Deterministic order (by cell) keeps GPU uploads stable across runs.
-	std::sort(layer.chunks.begin(), layer.chunks.end(),
-			[](const Chunk& a, const Chunk& b) { return a.z != b.z ? a.z < b.z : a.x < b.x; });
-	layer.chunkLookup.clear();
-	layer.superCells.clear();
-	layer.gpu.clear();
-	size_t total = 0;
-	for (const Chunk& chunk : layer.chunks) total += chunk.instances.size();
-	layer.gpu.reserve(total);
-	for (uint32_t i = 0; i < layer.chunks.size(); i++) {
-		Chunk& chunk = layer.chunks[i];
-		layer.chunkLookup[HashedGridSpatialPartition::cellKey(0, chunk.x, chunk.z)] = i;
-		chunk.gpuOffset = static_cast<uint32_t>(layer.gpu.size());
-		for (const FoliageInstance& instance : chunk.instances) {
-			layer.gpu.push_back(foliage::pack(instance));
+void FoliageSystem::syncLayout(Layer& layer) {
+	if (layer.dirtyChunks.empty()) return;
+	std::vector<uint32_t> superCells;
+	for (uint64_t key : layer.dirtyChunks) {
+		const auto found = layer.chunkLookup.find(key);
+		if (found == layer.chunkLookup.end()) continue;	 // removed since
+		Chunk& chunk = layer.chunks[found->second];
+		if (!chunk.layoutDirty) continue;  // removed, then created and queued again
+		chunk.layoutDirty = false;
+		const uint32_t count = static_cast<uint32_t>(chunk.instances.size());
+		if (count > chunk.gpuCapacity || count < chunk.gpuCapacity / 4) {
+			// A chunk that grows once tends to grow again (a brush stroke).
+			const uint32_t slack = chunk.gpuCapacity > 0 ? count / 4 : 0;
+			layer.gpuRanges.release(chunk.gpuOffset, chunk.gpuCapacity);
+			chunk.gpuCapacity = count + slack;
+			chunk.gpuOffset = layer.gpuRanges.allocate(chunk.gpuCapacity);
 		}
-		const uint64_t superKey = HashedGridSpatialPartition::cellKey(
-				1, floorDiv(chunk.x, kSuperCellChunks), floorDiv(chunk.z, kSuperCellChunks));
-		SuperCell& cell = layer.superCells[superKey];
-		cell.bounds.expand(chunk.bounds);
-		cell.chunks.push_back(i);
+		layer.pendingUploads.push_back(key);
+		superCells.push_back(layer.superLookup.at(HashedGridSpatialPartition::cellKey(
+				1, floorDiv(chunk.x, kSuperCellChunks), floorDiv(chunk.z, kSuperCellChunks))));
 	}
-	layer.layoutDirty = false;
+	std::sort(superCells.begin(), superCells.end());
+	superCells.erase(std::unique(superCells.begin(), superCells.end()), superCells.end());
+	for (uint32_t index : superCells) recomputeSuperCell(layer, index);
+	layer.dirtyChunks.clear();
 	layer.gpuRevision++;
 }
 
-const std::vector<FoliageInstanceGpu>& FoliageSystem::gpuInstances(uint32_t prototypeId) {
-	static const std::vector<FoliageInstanceGpu> kEmpty;
-	if (prototypeId >= m_layers.size() || !m_layers[prototypeId].prototype) return kEmpty;
+std::vector<FoliageInstanceGpu> FoliageSystem::gpuInstances(uint32_t prototypeId) {
+	std::vector<FoliageInstanceGpu> image(gpuCapacity(prototypeId), FoliageInstanceGpu{});
+	if (image.empty()) return image;
+	for (const Chunk& chunk : m_layers[prototypeId].chunks) {
+		for (size_t i = 0; i < chunk.instances.size(); i++) {
+			image[chunk.gpuOffset + i] = foliage::pack(chunk.instances[i]);
+		}
+	}
+	return image;
+}
+
+uint32_t FoliageSystem::gpuCapacity(uint32_t prototypeId) {
+	if (prototypeId >= m_layers.size() || !m_layers[prototypeId].prototype) return 0;
+	syncLayout(m_layers[prototypeId]);
+	return m_layers[prototypeId].gpuRanges.capacity();
+}
+
+bool FoliageSystem::flushGpuChanges(
+		uint32_t prototypeId, const GpuUpload& upload, uint32_t& budget) {
+	if (gpuCapacity(prototypeId) == 0) return true;
 	Layer& target = m_layers[prototypeId];
-	if (target.layoutDirty) rebuildLayout(target);
-	return target.gpu;
+	std::vector<FoliageInstanceGpu> records;
+	while (!target.pendingUploads.empty() && budget > 0) {
+		const uint64_t key = target.pendingUploads.back();
+		target.pendingUploads.pop_back();
+		const auto found = target.chunkLookup.find(key);
+		if (found == target.chunkLookup.end()) continue;
+		const Chunk& chunk = target.chunks[found->second];
+		records.clear();
+		for (const FoliageInstance& instance : chunk.instances) {
+			records.push_back(foliage::pack(instance));
+		}
+		const uint32_t count = static_cast<uint32_t>(records.size());
+		upload(chunk.gpuOffset, records.data(), count);
+		budget -= std::min(budget, count);
+	}
+	return target.pendingUploads.empty();
+}
+
+void FoliageSystem::queueAllUploads(uint32_t prototypeId) {
+	if (gpuCapacity(prototypeId) == 0) return;
+	Layer& target = m_layers[prototypeId];
+	target.pendingUploads.clear();
+	for (const Chunk& chunk : target.chunks) target.pendingUploads.push_back(keyOf(chunk));
 }
 
 uint64_t FoliageSystem::gpuRevision(uint32_t prototypeId) const {
 	if (prototypeId >= m_layers.size()) return 0;
-	return m_layers[prototypeId].gpuRevision + (m_layers[prototypeId].layoutDirty ? 1u : 0u);
+	const Layer& target = m_layers[prototypeId];
+	return target.gpuRevision + (target.dirtyChunks.empty() ? 0u : 1u);
 }
 
-void FoliageSystem::buildDrawList(const FoliageView& view, const std::vector<bool>& impostorReady,
-		std::vector<FoliageDraw>& out, CullingStats* stats) {
+void FoliageSystem::buildDrawList(const FoliageView& worldView,
+		const std::vector<bool>& impostorReady, std::vector<FoliageDraw>& out,
+		CullingStats* stats) {
+	PROFILE_SCOPE("FoliageCull");
+	const FoliageView view = foliage::relativeView(worldView, m_origin);
 	for (uint32_t id = 0; id < m_layers.size(); id++) {
 		Layer& target = m_layers[id];
 		if (!target.prototype || target.chunks.empty()) continue;
 		const FoliagePrototype& prototype = *target.prototype;
 		if (view.shadow && !prototype.getCastShadows()) continue;
-		if (target.layoutDirty) rebuildLayout(target);
+		syncLayout(target);
 		const bool impostor = id < impostorReady.size() && impostorReady[id];
 		const std::vector<FoliageLodBand> bands =
 				foliage::lodBands(prototype, view.projectionScale, view.shadow, impostor);
 		if (bands.empty()) continue;
 		const float crossfade = prototype.getCrossfadeWidth();
 		const float limit = bands.back().farDistance;
-		for (auto& [key, cell] : target.superCells) {
-			(void)key;
+		for (const SuperCell& cell : target.superCells) {
 			if (foliage::nearestDistance(cell.bounds, view.cameraPosition) > limit) continue;
 			if (!view.frustum.intersects(cell.bounds)) continue;
 			for (uint32_t chunkIndex : cell.chunks) {
@@ -629,6 +730,7 @@ void FoliageSystem::buildDrawList(const FoliageView& view, const std::vector<boo
 					draw.instanceCount = count;
 					draw.bandNear = b == 0 ? 0.0f : band.nearDistance;
 					draw.bandFar = band.farDistance;
+					draw.distance = dMin;
 					out.push_back(draw);
 					if (stats && !view.shadow) {
 						stats->foliageChunksDrawn++;
@@ -642,9 +744,13 @@ void FoliageSystem::buildDrawList(const FoliageView& view, const std::vector<boo
 			}
 		}
 	}
-	std::stable_sort(out.begin(), out.end(), [](const FoliageDraw& a, const FoliageDraw& b) {
+	// Draws sharing all state are adjacent; near to far lets depth reject more.
+	std::sort(out.begin(), out.end(), [](const FoliageDraw& a, const FoliageDraw& b) {
 		if (a.prototype != b.prototype) return a.prototype < b.prototype;
-		return a.lod < b.lod;
+		if (a.lod != b.lod) return a.lod < b.lod;
+		if (a.band != b.band) return a.band < b.band;
+		if (a.distance != b.distance) return a.distance < b.distance;
+		return a.firstInstance < b.firstInstance;
 	});
 }
 
@@ -658,39 +764,43 @@ void FoliageSystem::setCollisionRadius(float meters) {
 }
 
 uint32_t FoliageSystem::getCollisionChunkCount() const {
-	uint32_t count = 0;
-	for (const Layer& entry : m_layers) {
-		for (const Chunk& chunk : entry.chunks) count += chunk.collisionObject != nullptr ? 1u : 0u;
-	}
-	return count;
+	size_t count = 0;
+	for (const Layer& entry : m_layers) count += entry.collisionChunks.size();
+	return static_cast<uint32_t>(count);
 }
 
 void FoliageSystem::setCollisionLayers(PhysicsLayerMask layers, PhysicsLayerMask mask) {
 	m_collisionLayers = layers;
 	m_collisionMask = mask;
 	for (Layer& entry : m_layers) {
-		for (Chunk& chunk : entry.chunks) {
-			if (chunk.collisionObject) chunk.collisionDirty = true;
+		for (uint64_t key : entry.collisionChunks) {
+			entry.chunks[entry.chunkLookup.at(key)].collisionDirty = true;
 		}
 	}
 }
 
-void FoliageSystem::releaseCollision(Chunk& chunk) {
+void FoliageSystem::releaseCollision(Layer& layer, Chunk& chunk) {
 	if (chunk.collisionObject == nullptr) return;
 	if (auto* owner = dynamic_cast<Scene*>(world_object())) {
 		owner->removeChild(chunk.collisionObject);
 	}
 	chunk.collisionObject = nullptr;
+	std::vector<uint64_t>& keys = layer.collisionChunks;
+	keys.erase(std::find(keys.begin(), keys.end(), keyOf(chunk)));
 }
 
-void FoliageSystem::releaseAllCollision() {
-	for (Layer& entry : m_layers) {
-		for (Chunk& chunk : entry.chunks) releaseCollision(chunk);
+void FoliageSystem::releaseAllCollision(Layer& layer) {
+	while (!layer.collisionChunks.empty()) {
+		releaseCollision(layer, layer.chunks[layer.chunkLookup.at(layer.collisionChunks.back())]);
 	}
 }
 
+void FoliageSystem::releaseAllCollision() {
+	for (Layer& entry : m_layers) releaseAllCollision(entry);
+}
+
 void FoliageSystem::buildCollision(Layer& layer, Chunk& chunk) {
-	releaseCollision(chunk);
+	releaseCollision(layer, chunk);
 	auto* owner = dynamic_cast<Scene*>(world_object());
 	if (owner == nullptr || chunk.instances.empty()) return;
 	const FoliagePrototype& prototype = *layer.prototype;
@@ -715,13 +825,16 @@ void FoliageSystem::buildCollision(Layer& layer, Chunk& chunk) {
 	object->setName("Foliage Collision " + std::to_string(chunk.x) + "," + std::to_string(chunk.z));
 	object->setEphemeral(true);
 	object->setStatic(true);
+	object->setWorldPosition(m_origin);
 	object->addComponent(_own_mk<RigidBodyComponent>(CollisionShape::compound(parts), settings));
 	chunk.collisionObject = object.get();
+	layer.collisionChunks.push_back(keyOf(chunk));
 	owner->addChild(std::move(object));
 	chunk.collisionDirty = false;
 }
 
 void FoliageSystem::updateCollision() {
+	PROFILE_SCOPE("FoliageCollision");
 	bool anySolid = false;
 	for (const Layer& entry : m_layers) {
 		if (entry.prototype && entry.prototype->getCollisionKind() != FoliageCollisionKind::None) {
@@ -733,30 +846,58 @@ void FoliageSystem::updateCollision() {
 	std::vector<Vector3> activators;
 	if (APPLICATION && APPLICATION->getGraphicsPipeline() &&
 			APPLICATION->getGraphicsPipeline()->getCamera()) {
-		activators.push_back(APPLICATION->getGraphicsPipeline()->getCamera()->getWorldPosition());
+		activators.push_back(Vector3(
+				APPLICATION->getGraphicsPipeline()->getCamera()->getWorldPosition() - m_origin));
 	}
 	for (FoliageInteractor* interactor : FoliageInteractor::all()) {
-		if (interactor->getActivatesCollision()) activators.push_back(interactor->getWorldCenter());
+		if (interactor->getActivatesCollision()) {
+			activators.push_back(Vector3(interactor->getWorldCenter() - m_origin));
+		}
 	}
+	const auto distanceTo = [&activators](const AABB& bounds) {
+		float nearest = std::numeric_limits<float>::max();
+		for (const Vector3& point : activators) {
+			nearest = std::min(nearest, foliage::nearestDistance(bounds, point));
+		}
+		return nearest;
+	};
+	struct Candidate {
+		float distance;
+		Layer* layer;
+		uint32_t chunk;
+	};
+	std::vector<Candidate> wanted;
 	for (Layer& entry : m_layers) {
 		if (!entry.prototype) continue;
-		const bool solid = entry.prototype->getCollisionKind() != FoliageCollisionKind::None;
-		for (Chunk& chunk : entry.chunks) {
-			if (!solid) {
-				releaseCollision(chunk);
-				continue;
-			}
-			float nearest = std::numeric_limits<float>::max();
-			for (const Vector3& point : activators) {
-				nearest = std::min(nearest, foliage::nearestDistance(chunk.bounds, point));
-			}
-			if (nearest <= m_collisionRadius) {
-				if (chunk.collisionObject == nullptr || chunk.collisionDirty)
-					buildCollision(entry, chunk);
-			} else if (nearest > m_collisionRadius * kCollisionReleaseFactor) {
-				releaseCollision(chunk);
+		if (entry.prototype->getCollisionKind() == FoliageCollisionKind::None) {
+			releaseAllCollision(entry);
+			continue;
+		}
+		syncLayout(entry);
+		// Backwards: releasing erases the key being looked at.
+		for (size_t i = entry.collisionChunks.size(); i-- > 0;) {
+			Chunk& chunk = entry.chunks[entry.chunkLookup.at(entry.collisionChunks[i])];
+			if (distanceTo(chunk.bounds) > m_collisionRadius * kCollisionReleaseFactor) {
+				releaseCollision(entry, chunk);
 			}
 		}
+		for (const SuperCell& cell : entry.superCells) {
+			if (distanceTo(cell.bounds) > m_collisionRadius) continue;
+			for (uint32_t index : cell.chunks) {
+				const Chunk& chunk = entry.chunks[index];
+				if (chunk.collisionObject != nullptr && !chunk.collisionDirty) continue;
+				const float distance = distanceTo(chunk.bounds);
+				if (distance <= m_collisionRadius) wanted.push_back({distance, &entry, index});
+			}
+		}
+	}
+	// Building is the costly part, so a frame does a few, nearest first.
+	const size_t builds = std::min(wanted.size(), kCollisionBuildsPerFrame);
+	std::partial_sort(wanted.begin(), wanted.begin() + static_cast<std::ptrdiff_t>(builds),
+			wanted.end(),
+			[](const Candidate& a, const Candidate& b) { return a.distance < b.distance; });
+	for (size_t i = 0; i < builds; i++) {
+		buildCollision(*wanted[i].layer, wanted[i].layer->chunks[wanted[i].chunk]);
 	}
 }
 
@@ -819,7 +960,7 @@ void FoliageSystem::loadFromFile(const std::string& path) {
 		}
 		const uint32_t id = addPrototype(format::buildPrototype(stored));
 		Layer& target = m_layers[id];
-		for (const FoliageInstance& instance : stored.instances) insert(target, instance);
+		insertAll(target, stored.instances);
 		target.nextId = stored.nextId;
 	}
 	m_prototypeRevision++;

@@ -163,6 +163,7 @@ class Archive {
 	virtual bool field(const char* name, UUID& value) = 0;
 	virtual bool field(const char* name, Vector2& value) = 0;
 	virtual bool field(const char* name, Vector3& value) = 0;
+	virtual bool field(const char* name, WorldVector3& value) = 0;
 	virtual bool field(const char* name, Vector4& value) = 0;
 	virtual bool field(const char* name, Quaternion& value) = 0;
 	virtual bool field(const char* name, Matrix4& value) = 0;

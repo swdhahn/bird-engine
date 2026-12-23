@@ -10,13 +10,23 @@
 
 #include "../animation/skeletal/PoseOps.h"
 #include "../animation/skeletal/SkeletalAnimationComponent.h"
+#include "../diagnostics/Profiler.h"
 #include "generic/Material.h"
 #include "generic/Mesh.h"
 #include "generic/RawBuffer.h"
+#include "generic/RenderOrigin.h"
 
 namespace bird {
 
 GraphicsPipelineType CURRENT_GRAPHICS_PIPELINE = GRAPHICS_PIPELINE_NONE;
+
+GraphicsPipelineType currentGraphicsPipeline() {
+	return CURRENT_GRAPHICS_PIPELINE;
+}
+
+void setCurrentGraphicsPipeline(GraphicsPipelineType pipeline) {
+	CURRENT_GRAPHICS_PIPELINE = pipeline;
+}
 
 std::shared_ptr<Mesh> GraphicsPipeline::s_quad_mesh = nullptr;
 
@@ -120,27 +130,45 @@ Camera* GraphicsPipeline::getCamera() {
 
 namespace {
 
-template <typename T>
-void eraseValue(std::vector<T>& values, const T& value) {
-	values.erase(std::remove(values.begin(), values.end(), value), values.end());
+using MeshSlot = uint32_t MeshRegistryEntry::*;
+
+/** Adds a mesh to a list that stores each member's position in it. O(1). */
+void listAdd(std::vector<MeshComponent*>& list, MeshComponent* mesh, MeshSlot slot) {
+	uint32_t& index = mesh->_registryEntry().*slot;
+	if (index != MeshRegistryEntry::kAbsent) return;
+	index = static_cast<uint32_t>(list.size());
+	list.push_back(mesh);
+}
+
+/** Removes a mesh by moving the last member into its place. O(1). */
+void listRemove(std::vector<MeshComponent*>& list, MeshComponent* mesh, MeshSlot slot) {
+	uint32_t& index = mesh->_registryEntry().*slot;
+	if (index == MeshRegistryEntry::kAbsent) return;
+	list[index] = list.back();
+	list[index]->_registryEntry().*slot = index;
+	list.pop_back();
+	index = MeshRegistryEntry::kAbsent;
 }
 
 }  // namespace
 
 void GraphicsPipeline::addMesh(MeshComponent* mesh) {
-	m_meshes.emplace_back(mesh);
+	if (mesh->_registryEntry().registered != MeshRegistryEntry::kAbsent) return;
 	mesh->_spatialProxy() = MeshSpatialProxy{};
-	m_pendingSpatial.push_back(mesh);
-	// Classified on the next refresh; dynamic until proven static.
-	m_dynamicMeshes.push_back(mesh);
+	listAdd(m_meshes, mesh, &MeshRegistryEntry::registered);
+	listAdd(m_pendingSpatial, mesh, &MeshRegistryEntry::pending);
 }
 
 void GraphicsPipeline::removeMesh(MeshComponent* mesh) {
 	_detachSpatialProxy(mesh);
-	eraseValue(m_meshes, mesh);
-	eraseValue(m_dynamicMeshes, mesh);
-	eraseValue(m_pendingSpatial, mesh);
-	eraseValue(m_unpartitionedMeshes, mesh);
+	listRemove(m_meshes, mesh, &MeshRegistryEntry::registered);
+	listRemove(m_dynamicMeshes, mesh, &MeshRegistryEntry::dynamic);
+	listRemove(m_pendingSpatial, mesh, &MeshRegistryEntry::pending);
+}
+
+void GraphicsPipeline::_refreshMesh(MeshComponent* mesh) {
+	if (mesh->_registryEntry().registered == MeshRegistryEntry::kAbsent) return;
+	listAdd(m_pendingSpatial, mesh, &MeshRegistryEntry::pending);
 }
 
 void GraphicsPipeline::_detachSpatialProxy(MeshComponent* mesh) {
@@ -153,16 +181,13 @@ void GraphicsPipeline::_detachSpatialProxy(MeshComponent* mesh) {
 			break;
 		}
 	}
-	eraseValue(m_unpartitionedMeshes, mesh);
+	listRemove(m_unpartitionedMeshes, mesh, &MeshRegistryEntry::unpartitioned);
 	proxy = MeshSpatialProxy{};
 }
 
 void GraphicsPipeline::_requeueSpatialProxy(MeshComponent* mesh) {
 	_detachSpatialProxy(mesh);
-	if (std::find(m_pendingSpatial.begin(), m_pendingSpatial.end(), mesh) ==
-		m_pendingSpatial.end()) {
-		m_pendingSpatial.push_back(mesh);
-	}
+	_refreshMesh(mesh);
 }
 
 void GraphicsPipeline::addLight(LightComponent* light) {
@@ -204,12 +229,17 @@ void GraphicsPipeline::removeParticleEmitter(ParticleEmitter* emitter) {
 		m_particleEmitters.end());
 }
 
+void GraphicsPipeline::updateRenderOrigin() {
+	m_renderOrigin = renderOriginFor(m_renderOrigin, m_camera->getEyePosition());
+	m_debugDraw.setOrigin(m_renderOrigin);
+}
+
 GlobalUBOData GraphicsPipeline::buildGlobalData() const {
 	const WorldEnvironment& env = m_camera->getWorldEnvironment();
 	GlobalUBOData global{};
 	global.perspective = m_camera->getPerspectiveMatrix();
-	global.view = m_camera->getViewMatrix();
-	global.viewPos = Vector4(m_camera->getWorldPosition(), 1.0f);
+	global.view = m_camera->getViewMatrix(m_renderOrigin);
+	global.viewPos = Vector4(Vector3(m_camera->getEyePosition() - m_renderOrigin), 1.0f);
 	global.inverseProjection = glm::inverse(global.perspective);
 	global.inverseView = glm::inverse(global.view);
 	const float width = static_cast<float>(WINDOW_WIDTH);
@@ -228,20 +258,24 @@ GlobalUBOData GraphicsPipeline::buildGlobalData() const {
 		Vector4(static_cast<float>(std::fmod(m_shaderTime, 3600.0)),
 				m_shaderDelta,
 				static_cast<float>(m_shaderFrame % (1u << 24)), 0.0f);
+	global.renderOrigin = Vector4(wrappedRenderOrigin(m_renderOrigin), 0.0f);
 	return global;
 }
 
 namespace {
 
-/** The object's skeletal animation, or null. O(components). */
-SkeletalAnimationComponent* findSkeletalAnimation(WorldObject* object) {
+/** The mesh's host's skeletal animation, or null. O(1) until components change. */
+SkeletalAnimationComponent* findSkeletalAnimation(MeshComponent* mesh) {
+	MeshRegistryEntry& entry = mesh->_registryEntry();
+	WorldObject* object = mesh->world_object();
+	if (entry.skeletalRevision == object->getComponentRevision()) return entry.skeletal;
+	entry.skeletalRevision = object->getComponentRevision();
+	entry.skeletal = nullptr;
 	for (auto& component : object->getComponents()) {
-		if (auto* skeletal =
-				dynamic_cast<SkeletalAnimationComponent*>(component.get())) {
-			return skeletal;
-		}
+		entry.skeletal = dynamic_cast<SkeletalAnimationComponent*>(component.get());
+		if (entry.skeletal != nullptr) break;
 	}
-	return nullptr;
+	return entry.skeletal;
 }
 
 }  // namespace
@@ -265,17 +299,18 @@ uint64_t boundsSignature(MeshComponent* component) {
 }
 
 /**
- * Builds the draw for one sub-mesh: model, skin palette and world bounds.
+ * Builds the draw for one sub-mesh: model, skin palette and bounds, relative
+ * to the render origin.
  * @return False when the sub-mesh has no material.
  */
 bool makeRenderItem(MeshComponent* component, int index, SkeletalAnimationComponent* skeletal,
-					RenderItem& item) {
+		const WorldVector3& origin, RenderItem& item) {
 	Material* material = component->getMaterial(index).get();
 	if (material == nullptr) return false;
 	item = RenderItem{};
 	item.mesh = component->getMeshes()[index].get();
 	item.material = material;
-	item.model = component->world_object()->getTransformMatrix();
+	item.model = component->world_object()->getRenderMatrix(origin);
 	AABB localBounds = item.mesh->getLocalBounds();
 	if (skeletal && item.mesh->isSkinned()) {
 		item.skinPalette = &skeletal->getSkinningPalette();
@@ -288,12 +323,13 @@ bool makeRenderItem(MeshComponent* component, int index, SkeletalAnimationCompon
 }
 
 /** World bounds of every sub-mesh of a component (posed when skinned). */
-AABB componentWorldBounds(MeshComponent* component, SkeletalAnimationComponent* skeletal) {
+WorldAABB componentWorldBounds(MeshComponent* component, SkeletalAnimationComponent* skeletal) {
+	const WorldVector3& origin = component->world_object()->getTransformPosition();
+	const Matrix4 model = component->world_object()->getRenderMatrix(origin);
 	AABB bounds;
 	const int count = component->getMeshCount();
 	for (int i = 0; i < count; i++) {
 		if (!component->getMeshes()[i]) continue;
-		const Matrix4& model = component->world_object()->getTransformMatrix();
 		AABB local = component->getMeshes()[i]->getLocalBounds();
 		if (skeletal && component->getMeshes()[i]->isSkinned()) {
 			const AABB posed = skinnedBounds(skeletal->getAnimator().getModelMatrices(),
@@ -302,72 +338,73 @@ AABB componentWorldBounds(MeshComponent* component, SkeletalAnimationComponent* 
 		}
 		bounds.expand(local.transformed(model));
 	}
-	return bounds;
+	return WorldAABB(bounds, origin);
 }
 
 }  // namespace
 
 void GraphicsPipeline::refreshSpatialProxies() {
-	auto refresh = [this](MeshComponent* component, bool force) {
+	PROFILE_SCOPE("SpatialRefresh");
+	m_refreshScratch.swap(m_pendingSpatial);
+	for (MeshComponent* component : m_refreshScratch) {
+		component->_registryEntry().pending = MeshRegistryEntry::kAbsent;
 		WorldObject* object = component->world_object();
-		if (object == nullptr) return;
-		MeshSpatialProxy& proxy = component->_spatialProxy();
-		SkeletalAnimationComponent* skeletal = findSkeletalAnimation(object);
-		const uint64_t signature = boundsSignature(component);
-		const bool placed = proxy.partition != nullptr ||
-							std::find(m_unpartitionedMeshes.begin(), m_unpartitionedMeshes.end(),
-									  component) != m_unpartitionedMeshes.end();
-		if (!force && placed && skeletal == nullptr &&
-			proxy.transformRevision == object->getTransformRevision() &&
-			proxy.boundsSignature == signature) {
-			return;
+		if (object == nullptr) continue;
+		if (object->isStatic() && findSkeletalAnimation(component) == nullptr) {
+			listRemove(m_dynamicMeshes, component, &MeshRegistryEntry::dynamic);
+			// Moved after this frame's matrix update: look again next frame.
+			if (object->needsMatrixUpdate()) _refreshMesh(component);
+		} else {
+			listAdd(m_dynamicMeshes, component, &MeshRegistryEntry::dynamic);
 		}
-		const AABB bounds = componentWorldBounds(component, skeletal);
-		if (!placed) {
-			Scene* scene = owningScene(object);
-			SpatialPartition* partition = scene ? scene->getSpatialPartition() : nullptr;
-			if (partition == nullptr) {
-				m_unpartitionedMeshes.push_back(component);
-			} else {
-				proxy.id = partition->insert(
-					bounds, component, static_cast<uint32_t>(std::max(component->getMeshCount(), 0)));
-				proxy.partition = partition;
-				auto use = std::find_if(m_partitionUse.begin(), m_partitionUse.end(),
-										[partition](const auto& entry) { return entry.first == partition; });
-				if (use == m_partitionUse.end()) {
-					m_partitionUse.emplace_back(partition, 1u);
-				} else {
-					use->second++;
-				}
-			}
-		} else if (proxy.partition != nullptr) {
-			proxy.partition->update(proxy.id, bounds);
-		}
-		// A stale matrix (moved after this frame's update) forces a recheck.
-		proxy.transformRevision =
-			object->needsMatrixUpdate() ? ~0ull : object->getTransformRevision();
-		proxy.boundsSignature = signature;
-	};
-
-	const bool staticsChanged = WorldObject::staticEpoch() != m_seenStaticEpoch ||
-								Mesh::boundsEpoch() != m_seenBoundsEpoch;
-	if (staticsChanged) {
-		m_dynamicMeshes.clear();
-		for (MeshComponent* component : m_meshes) {
-			WorldObject* object = component->world_object();
-			const bool isStatic = object != nullptr && object->isStatic() &&
-								  findSkeletalAnimation(object) == nullptr;
-			if (!isStatic) m_dynamicMeshes.push_back(component);
-			refresh(component, false);
-		}
-		m_pendingSpatial.clear();
-		m_seenStaticEpoch = WorldObject::staticEpoch();
+		refreshSpatialProxy(component, true);
+	}
+	m_refreshScratch.clear();
+	if (Mesh::boundsEpoch() != m_seenBoundsEpoch) {
 		m_seenBoundsEpoch = Mesh::boundsEpoch();
+		for (MeshComponent* component : m_meshes) refreshSpatialProxy(component, false);
 		return;
 	}
-	for (MeshComponent* component : m_pendingSpatial) refresh(component, true);
-	m_pendingSpatial.clear();
-	for (MeshComponent* component : m_dynamicMeshes) refresh(component, false);
+	for (MeshComponent* component : m_dynamicMeshes) refreshSpatialProxy(component, false);
+}
+
+void GraphicsPipeline::refreshSpatialProxy(MeshComponent* component, bool force) {
+	WorldObject* object = component->world_object();
+	if (object == nullptr) return;
+	MeshSpatialProxy& proxy = component->_spatialProxy();
+	SkeletalAnimationComponent* skeletal = findSkeletalAnimation(component);
+	const uint64_t signature = boundsSignature(component);
+	const bool placed = proxy.partition != nullptr ||
+						component->_registryEntry().unpartitioned != MeshRegistryEntry::kAbsent;
+	if (!force && placed && skeletal == nullptr &&
+			proxy.transformRevision == object->getTransformRevision() &&
+			proxy.boundsSignature == signature) {
+		return;
+	}
+	const WorldAABB bounds = componentWorldBounds(component, skeletal);
+	if (!placed) {
+		Scene* scene = owningScene(object);
+		SpatialPartition* partition = scene ? scene->getSpatialPartition() : nullptr;
+		if (partition == nullptr) {
+			listAdd(m_unpartitionedMeshes, component, &MeshRegistryEntry::unpartitioned);
+		} else {
+			proxy.id = partition->insert(bounds, component,
+					static_cast<uint32_t>(std::max(component->getMeshCount(), 0)));
+			proxy.partition = partition;
+			auto use = std::find_if(m_partitionUse.begin(), m_partitionUse.end(),
+					[partition](const auto& entry) { return entry.first == partition; });
+			if (use == m_partitionUse.end()) {
+				m_partitionUse.emplace_back(partition, 1u);
+			} else {
+				use->second++;
+			}
+		}
+	} else if (proxy.partition != nullptr) {
+		proxy.partition->update(proxy.id, bounds);
+	}
+	// A stale matrix (moved after this frame's update) forces a recheck.
+	proxy.transformRevision = object->needsMatrixUpdate() ? ~0ull : object->getTransformRevision();
+	proxy.boundsSignature = signature;
 }
 
 SpatialQueryStats GraphicsPipeline::queryMeshes(const Frustum& frustum,
@@ -379,7 +416,8 @@ SpatialQueryStats GraphicsPipeline::queryMeshes(const Frustum& frustum,
 	}
 	for (const auto& [partition, count] : m_partitionUse) {
 		m_queryScratch.clear();
-		const SpatialQueryStats stats = partition->queryFrustum(frustum, m_queryScratch);
+		const SpatialQueryStats stats =
+				partition->queryFrustum(frustum, m_renderOrigin, m_queryScratch);
 		for (void* payload : m_queryScratch) out.push_back(static_cast<MeshComponent*>(payload));
 		total.cellsTested += stats.cellsTested;
 		total.cellsRejected += stats.cellsRejected;
@@ -392,6 +430,7 @@ SpatialQueryStats GraphicsPipeline::queryMeshes(const Frustum& frustum,
 }
 
 void GraphicsPipeline::buildRenderQueue(const Frustum& frustum) {
+	PROFILE_SCOPE("RenderQueue");
 	m_renderQueue.clear();
 	m_hiddenMeshes = 0;
 	m_visibleParticleEmitters.clear();
@@ -403,7 +442,7 @@ void GraphicsPipeline::buildRenderQueue(const Frustum& frustum) {
 	m_frustumCuller.recordPartitionQuery(query.weightRejected, query.cellsTested,
 										 query.cellsRejected);
 
-	const Matrix4 view = m_camera->getViewMatrix();
+	const Matrix4 view = m_camera->getViewMatrix(m_renderOrigin);
 	for (MeshComponent* component : m_visibleScratch) {
 		WorldObject* object = component->world_object();
 		if (!object->isVisibleInHierarchy()) {
@@ -411,11 +450,11 @@ void GraphicsPipeline::buildRenderQueue(const Frustum& frustum) {
 			continue;
 		}
 		// Skinned meshes without an animation component draw in bind pose.
-		SkeletalAnimationComponent* skeletal = findSkeletalAnimation(object);
+		SkeletalAnimationComponent* skeletal = findSkeletalAnimation(component);
 		const int meshCount = component->getMeshCount();
 		for (int i = 0; i < meshCount; i++) {
 			RenderItem item;
-			if (!makeRenderItem(component, i, skeletal, item)) continue;
+			if (!makeRenderItem(component, i, skeletal, m_renderOrigin, item)) continue;
 			const RenderBucket bucket = classifyMaterial(*item.material);
 			if (!m_frustumCuller.testMesh(item.worldBounds, bucket)) continue;
 			item.viewDepth = -(view * Vector4(item.worldBounds.center(), 1.0f)).z;
@@ -431,7 +470,8 @@ void GraphicsPipeline::buildRenderQueue(const Frustum& frustum) {
 			!emitter->world_object()->isVisibleInHierarchy()) {
 			continue;
 		}
-		if (!m_frustumCuller.testParticleEmitter(emitter->getWorldBounds())) {
+		if (!m_frustumCuller.testParticleEmitter(
+					emitter->getWorldBounds().relativeTo(m_renderOrigin))) {
 			continue;
 		}
 		m_visibleParticleEmitters.push_back(emitter);
@@ -439,6 +479,7 @@ void GraphicsPipeline::buildRenderQueue(const Frustum& frustum) {
 }
 
 void GraphicsPipeline::gatherShadowCasters(const ShadowPlan& plan) {
+	PROFILE_SCOPE("ShadowGather");
 	m_shadowCasters.resize(plan.views.size());
 	for (auto& casters : m_shadowCasters) casters.clear();
 	for (size_t v = 0; v < plan.views.size(); v++) {
@@ -448,11 +489,11 @@ void GraphicsPipeline::gatherShadowCasters(const ShadowPlan& plan) {
 		for (MeshComponent* component : m_visibleScratch) {
 			WorldObject* object = component->world_object();
 			if (!object->isVisibleInHierarchy()) continue;
-			SkeletalAnimationComponent* skeletal = findSkeletalAnimation(object);
+			SkeletalAnimationComponent* skeletal = findSkeletalAnimation(component);
 			const int meshCount = component->getMeshCount();
 			for (int i = 0; i < meshCount; i++) {
 				RenderItem item;
-				if (!makeRenderItem(component, i, skeletal, item)) continue;
+				if (!makeRenderItem(component, i, skeletal, m_renderOrigin, item)) continue;
 				if (!item.material->castsShadows()) continue;
 				if (!view.frustum.intersects(item.worldBounds)) continue;
 				m_shadowCasters[v].push_back(item);
@@ -469,7 +510,7 @@ std::vector<LightSnapshot> GraphicsPipeline::snapshotLights() {
 			!light->world_object()->isVisibleInHierarchy()) {
 			continue;
 		}
-		snapshots.push_back(snapshotLight(*light));
+		snapshots.push_back(snapshotLight(*light, m_renderOrigin));
 	}
 	return snapshots;
 }

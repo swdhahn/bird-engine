@@ -57,7 +57,7 @@ class NavAgent : public Component {
 	 * @return True if the target was accepted (or queued while awaiting a NavMesh),
 	 *         false if a NavMesh is active but no walkable polygon exists near `target`.
 	 */
-	bool setDestination(const Vector3& target);
+	bool setDestination(const WorldVector3& target);
 
 	/**
 	 * Halts navigation immediately, clearing the active destination and zeroing
@@ -79,7 +79,9 @@ class NavAgent : public Component {
 	bool isMoving() const;
 
 	/** @return The last destination passed to setDestination(). */
-	Vector3 getDestination() const { return m_destination; }
+	WorldVector3 getDestination() const {
+		return m_destination;
+	}
 
 	/** @return Current world-space velocity vector (m/s) from Detour Crowd. */
 	Vector3 getVelocity() const;
@@ -141,8 +143,10 @@ class NavAgent : public Component {
 	BIRD_NO_EXPORT void _setCrowdIndex(int idx) { m_crowdIndex = idx; }
 	BIRD_NO_EXPORT void _detachWorld();
 	/** Position the crowd last wrote to (or read from) the host object. */
-	BIRD_NO_EXPORT const Vector3& _lastSyncedPosition() const { return m_lastSyncedPosition; }
-	BIRD_NO_EXPORT void _setLastSyncedPosition(const Vector3& position) {
+	BIRD_NO_EXPORT const WorldVector3& _lastSyncedPosition() const {
+		return m_lastSyncedPosition;
+	}
+	BIRD_NO_EXPORT void _setLastSyncedPosition(const WorldVector3& position) {
 		m_lastSyncedPosition = position;
 	}
 	BIRD_NO_EXPORT bool _hasPendingDestination() const { return m_pendingDestination; }
@@ -155,9 +159,9 @@ class NavAgent : public Component {
 	NavAgentSettings m_settings;
 	NavWorld* m_world = nullptr;
 	int m_crowdIndex = -1;
-	Vector3 m_lastSyncedPosition{0.0f};
+	WorldVector3 m_lastSyncedPosition{0.0};
 
-	Vector3 m_destination{0.0f};
+	WorldVector3 m_destination{0.0};
 	bool m_hasDestination = false;
 	bool m_pendingDestination = false;
 	bool m_reachedDestination = false;

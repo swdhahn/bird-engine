@@ -82,7 +82,7 @@ TEST(ParticleEmitter, GravityDragAndConeSpreadKinematics) {
 
 	// Step 0.5s: v_y = 10 + (-10)*0.5 = 5; y = 0 + 5 * 0.5 = 2.5
 	emitter.step(0.5f);
-	const AABB& bounds = emitter.getWorldBounds();
+	const WorldAABB& bounds = emitter.getWorldBounds();
 	EXPECT_NEAR(bounds.center().x, 0.0f, 1e-4f);
 	EXPECT_NEAR(bounds.center().y, 2.5f, 1e-4f);
 	EXPECT_NEAR(bounds.center().z, 0.0f, 1e-4f);

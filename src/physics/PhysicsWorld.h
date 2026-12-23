@@ -33,7 +33,7 @@ struct RaycastHit {
 	RigidBodyComponent* body = nullptr;
 	/** The object hit (a rigid body's or a character controller's). */
 	WorldObject* object = nullptr;
-	Vector3 point{0.0f};
+	WorldVector3 point{0.0};
 	/** Surface normal at the hit, facing the ray origin. */
 	Vector3 normal{0.0f};
 	float distance = 0.0f;
@@ -45,7 +45,7 @@ struct ShapeCastHit {
 	/** The object hit (a rigid body's or a character controller's). */
 	WorldObject* object = nullptr;
 	/** Contact point on the hit body. */
-	Vector3 point{0.0f};
+	WorldVector3 point{0.0};
 	/** Normal pointing from the hit body towards the cast shape. */
 	Vector3 normal{0.0f};
 	/** Fraction of the sweep travelled before contact, in [0, 1]. */
@@ -114,26 +114,23 @@ class PhysicsWorld {
 	 *        to skip (such as the caster's own).
 	 * @throws std::invalid_argument for a zero direction or non-positive length.
 	 */
-	std::optional<RaycastHit> raycast(const Vector3& origin, const Vector3& direction,
-									  float maxDistance,
-									  PhysicsLayerMask mask = kAllPhysicsLayers,
-									  const Component* ignore = nullptr) const;
+	std::optional<RaycastHit> raycast(const WorldVector3& origin, const Vector3& direction,
+			float maxDistance, PhysicsLayerMask mask = kAllPhysicsLayers,
+			const Component* ignore = nullptr) const;
 
 	/** Every hit along a ray (one per body), nearest first. */
-	std::vector<RaycastHit> raycastAll(const Vector3& origin, const Vector3& direction,
-									   float maxDistance,
-									   PhysicsLayerMask mask = kAllPhysicsLayers,
-									   const Component* ignore = nullptr) const;
+	std::vector<RaycastHit> raycastAll(const WorldVector3& origin, const Vector3& direction,
+			float maxDistance, PhysicsLayerMask mask = kAllPhysicsLayers,
+			const Component* ignore = nullptr) const;
 
 	/**
 	 * Sweeps a shape from `from` to `to` (keeping `rotation`) and reports the
 	 * first body it would touch.
 	 * @throws std::invalid_argument for an empty shape.
 	 */
-	std::optional<ShapeCastHit> shapeCast(const CollisionShape& shape, const Vector3& from,
-										  const Quaternion& rotation, const Vector3& to,
-										  PhysicsLayerMask mask = kAllPhysicsLayers,
-										  const Component* ignore = nullptr) const;
+	std::optional<ShapeCastHit> shapeCast(const CollisionShape& shape, const WorldVector3& from,
+			const Quaternion& rotation, const WorldVector3& to,
+			PhysicsLayerMask mask = kAllPhysicsLayers, const Component* ignore = nullptr) const;
 
 	/**
 	 * Rigid bodies overlapping a shape placed at position/rotation (each
@@ -141,10 +138,8 @@ class PhysicsWorld {
 	 * @throws std::invalid_argument for an empty shape.
 	 */
 	std::vector<RigidBodyComponent*> overlap(const CollisionShape& shape,
-											 const Vector3& position,
-											 const Quaternion& rotation,
-											 PhysicsLayerMask mask = kAllPhysicsLayers,
-											 const Component* ignore = nullptr) const;
+			const WorldVector3& position, const Quaternion& rotation,
+			PhysicsLayerMask mask = kAllPhysicsLayers, const Component* ignore = nullptr) const;
 
 	/**
 	 * Appends wireframes of this world to a debug line list (typically
@@ -155,7 +150,7 @@ class PhysicsWorld {
 	 * nothing when Jolt was built without its debug renderer.
 	 */
 	void debugDraw(DebugDrawList& out, const PhysicsDebugSettings& settings = {},
-				   const Vector3& cameraPosition = Vector3(0.0f)) const;
+			const WorldVector3& cameraPosition = WorldVector3(0.0)) const;
 
 	// ---- joints (b == nullptr joins body a to the world) ----
 	// Anchors and axes are world space, taken at creation. All throw
@@ -165,11 +160,12 @@ class PhysicsWorld {
 	/** Locks the bodies' current relative pose. */
 	Joint* createFixedJoint(RigidBodyComponent* a, RigidBodyComponent* b);
 	/** Ball-and-socket at anchor. */
-	Joint* createPointJoint(RigidBodyComponent* a, RigidBodyComponent* b, const Vector3& anchor);
+	Joint* createPointJoint(
+			RigidBodyComponent* a, RigidBodyComponent* b, const WorldVector3& anchor);
 	/** Rotation about axis through anchor, optionally limited (radians). */
-	Joint* createHingeJoint(RigidBodyComponent* a, RigidBodyComponent* b, const Vector3& anchor,
-							const Vector3& axis, float minAngle = -3.14159265f,
-							float maxAngle = 3.14159265f);
+	Joint* createHingeJoint(RigidBodyComponent* a, RigidBodyComponent* b,
+			const WorldVector3& anchor, const Vector3& axis, float minAngle = -3.14159265f,
+			float maxAngle = 3.14159265f);
 	/** Translation along axis only, optionally limited (metres from start). */
 	Joint* createSliderJoint(RigidBodyComponent* a, RigidBodyComponent* b, const Vector3& axis,
 							 float minDistance = -1e30f, float maxDistance = 1e30f);
@@ -179,9 +175,8 @@ class PhysicsWorld {
 	 * limits soft (a spring), 0 rigid (a rope or rod).
 	 */
 	Joint* createDistanceJoint(RigidBodyComponent* a, RigidBodyComponent* b,
-							   const Vector3& anchorA, const Vector3& anchorB,
-							   float minDistance = -1.0f, float maxDistance = -1.0f,
-							   float springHz = 0.0f);
+			const WorldVector3& anchorA, const WorldVector3& anchorB, float minDistance = -1.0f,
+			float maxDistance = -1.0f, float springHz = 0.0f);
 	/** Removes a joint now (the handle becomes invalid). */
 	void destroyJoint(Joint* joint);
 	size_t getJointCount() const;

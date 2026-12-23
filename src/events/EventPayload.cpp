@@ -62,6 +62,10 @@ EventPayload& EventPayload::set(const std::string& key, const Vector2& value) {
 }
 
 EventPayload& EventPayload::set(const std::string& key, const Vector3& value) {
+	return setField(key, WorldVector3(value));
+}
+
+EventPayload& EventPayload::set(const std::string& key, const WorldVector3& value) {
 	return setField(key, value);
 }
 
@@ -152,9 +156,14 @@ Vector2 EventPayload::getVector2(const std::string& key,
 
 Vector3 EventPayload::getVector3(const std::string& key,
 								 const Vector3& defaultValue) const {
+	return Vector3(getWorldVector3(key, WorldVector3(defaultValue)));
+}
+
+WorldVector3 EventPayload::getWorldVector3(
+		const std::string& key, const WorldVector3& defaultValue) const {
 	const EventField* field = findField(key);
 	if (!field) return defaultValue;
-	if (const auto* val = std::get_if<Vector3>(&field->value)) return *val;
+	if (const auto* val = std::get_if<WorldVector3>(&field->value)) return *val;
 	return defaultValue;
 }
 

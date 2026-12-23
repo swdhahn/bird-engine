@@ -16,11 +16,15 @@ Matrix4 createTransformMatrix(WorldObject* obj) {
 }
 
 // Model matrix T * R * S: scale in object space, then rotate, then place.
+Matrix4 createTransformMatrix(WorldObject* obj, const WorldVector3& origin) {
+	Matrix4 model = glm::toMat4(obj->getWorldRotation() * obj->getLocalRotation());
+	model = glm::scale(model, obj->getScale());
+	model[3] = Vector4(Vector3(obj->getWorldPosition() + obj->getLocalPosition() - origin), 1.0f);
+	return model;
+}
+
 void updateTransformMatrix(WorldObject* obj, Matrix4* dst) {
-	*dst = glm::translate(glm::mat4(1),
-						  obj->getWorldPosition() + obj->getLocalPosition());
-	*dst = *dst * glm::toMat4(obj->getWorldRotation() * obj->getLocalRotation());
-	*dst = glm::scale(*dst, obj->getScale());
+	*dst = createTransformMatrix(obj, WorldVector3(0.0));
 }
 
 void updateTransformMatrix(ScreenObject* obj, Matrix3* dst) {
@@ -55,6 +59,11 @@ std::ostream& operator<<(std::ostream& out, const Vector2& s) {
 }
 
 std::ostream& operator<<(std::ostream& out, const Vector3& s) {
+	out << "{" << s.x << ", " << s.y << ", " << s.z << "}";
+	return out;
+}
+
+std::ostream& operator<<(std::ostream& out, const WorldVector3& s) {
 	out << "{" << s.x << ", " << s.y << ", " << s.z << "}";
 	return out;
 }

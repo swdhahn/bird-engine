@@ -69,7 +69,7 @@ class LightComponent : public Component {
 	float getShadowNormalBias() const { return m_shadowNormalBias; }
 
 	/** World-space position of the host. */
-	Vector3 getWorldPosition();
+	WorldVector3 getWorldPosition();
 
 	/** Normalized world-space emission direction (host -Z). */
 	Vector3 getWorldDirection();

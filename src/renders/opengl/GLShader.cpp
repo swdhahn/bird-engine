@@ -36,7 +36,12 @@ GLenum glStageFor(format::ShaderStageKind stage) {
 			if (!caps.tessellationShaders) break;
 			return GL_TESS_EVALUATION_SHADER;
 		case format::SHADER_STAGE_COMPUTE:
-			break;	// GL 4.1 has no compute; not supported on this path
+#ifdef GL_COMPUTE_SHADER
+			if (!caps.gpuCulling) break;
+			return GL_COMPUTE_SHADER;
+#else
+			break;	// ES 3.0 has no compute
+#endif
 	}
 	throw std::runtime_error(
 		"Shader stage unsupported by this GL context (stage " +
@@ -95,6 +100,8 @@ format::ShaderStageKind expectedStage(ShaderPipeline pipeline) {
 			return format::SHADER_STAGE_FRAGMENT;
 		case GEOMETRY:
 			return format::SHADER_STAGE_GEOMETRY;
+		case COMPUTE:
+			return format::SHADER_STAGE_COMPUTE;
 		default:
 			throw std::runtime_error("Invalid shader stage.");
 	}

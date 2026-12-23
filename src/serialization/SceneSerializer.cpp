@@ -28,9 +28,23 @@ std::string objectTypeToString(OBJ_TYPES type) {
 	}
 }
 
+/** Written only when they differ from a new object's, so old files stay unchanged. */
+void serializeFlags(const WorldObject& entity, Archive& ar) {
+	bool visible = entity.isVisible();
+	bool isStatic = entity.isStatic();
+	if (!visible) ar.field("visible", visible);
+	if (isStatic) ar.field("static", isStatic);
+}
+
+void deserializeFlags(WorldObject& entity, Archive& ar) {
+	bool flag = true;
+	if (ar.field("visible", flag)) entity.setVisible(flag);
+	if (ar.field("static", flag)) entity.setStatic(flag);
+}
+
 void serializeTransform(const WorldObject& entity, Archive& ar) {
 	if (ar.beginObject("transform")) {
-		Vector3 worldPos = entity.getWorldPosition();
+		WorldVector3 worldPos = entity.getWorldPosition();
 		Vector3 localPos = entity.getLocalPosition();
 		Quaternion worldRot = entity.getWorldRotation();
 		Quaternion localRot = entity.getLocalRotation();
@@ -46,7 +60,7 @@ void serializeTransform(const WorldObject& entity, Archive& ar) {
 
 void deserializeTransform(WorldObject& entity, Archive& ar) {
 	if (ar.beginObject("transform")) {
-		Vector3 worldPos = entity.getWorldPosition();
+		WorldVector3 worldPos = entity.getWorldPosition();
 		Vector3 localPos = entity.getLocalPosition();
 		Quaternion worldRot = entity.getWorldRotation();
 		Quaternion localRot = entity.getLocalRotation();
@@ -98,7 +112,7 @@ void serializeComponents(const WorldObject& entity, Archive& ar) {
 		if (dynamic_cast<const PrefabInstanceComponent*>(compPtr.get())) {
 			continue;
 		}
-		if (reg.findForComponent(*compPtr) != nullptr) {
+		if (reg.canSerialize(*compPtr)) {
 			serializable.push_back(compPtr.get());
 		}
 	}
@@ -357,6 +371,7 @@ void serializeEntityNode(const WorldObject& entity, Archive& ar,
 	ar.field("name", name);
 	ar.field("objectType", objType);
 
+	serializeFlags(entity, ar);
 	serializeTransform(entity, ar);
 
 	if (entity.getType() == CAMERA) {
@@ -399,7 +414,8 @@ _own<WorldObject> createObjectByType(const std::string& objType) {
 	return _own_mk<WorldObject>();
 }
 
-_own<WorldObject> deserializeEntityNode(Archive& ar, PrefabManager* prefabs) {
+/** @param isRoot The document's root scene, which initializes its children at once. */
+_own<WorldObject> deserializeEntityNode(Archive& ar, PrefabManager* prefabs, bool isRoot = false) {
 	// Check if this entry is a prefab instance reference.
 	if (ar.hasField("prefab_asset_id")) {
 		AssetID assetId;
@@ -446,6 +462,7 @@ _own<WorldObject> deserializeEntityNode(Archive& ar, PrefabManager* prefabs) {
 		entity->setName(name);
 	}
 
+	deserializeFlags(*entity, ar);
 	deserializeTransform(*entity, ar);
 
 	if (entity->getType() == CAMERA) {
@@ -456,6 +473,7 @@ _own<WorldObject> deserializeEntityNode(Archive& ar, PrefabManager* prefabs) {
 
 	if (entity->getType() == SCENE) {
 		auto* scene = static_cast<Scene*>(entity.get());
+		if (!isRoot) scene->_deferChildren();
 		size_t childCount = 0;
 		if (ar.beginArray("children", childCount)) {
 			for (size_t i = 0; i < childCount; ++i) {
@@ -474,6 +492,18 @@ _own<WorldObject> deserializeEntityNode(Archive& ar, PrefabManager* prefabs) {
 }
 
 }  // namespace
+
+void SceneSerializer::serializeEntity(
+		const WorldObject& entity, Archive& ar, PrefabManager* prefabs) {
+	registerBuiltinComponents();
+	serializeEntityNode(entity, ar, prefabs ? prefabs : PrefabManager::get(),
+			/*allowPrefabCompression=*/true);
+}
+
+_own<WorldObject> SceneSerializer::deserializeEntity(Archive& ar, PrefabManager* prefabs) {
+	registerBuiltinComponents();
+	return deserializeEntityNode(ar, prefabs ? prefabs : PrefabManager::get());
+}
 
 void SceneSerializer::serializeEntityRaw(const WorldObject& entity,
 										 Archive& ar) {
@@ -510,6 +540,7 @@ _own<WorldObject> SceneSerializer::deserializeEntityFromPrefab(
 		entity->setName(name);
 	}
 
+	deserializeFlags(*entity, ar);
 	deserializeTransform(*entity, ar);
 
 	if (entity->getType() == CAMERA) {
@@ -535,6 +566,7 @@ _own<WorldObject> SceneSerializer::deserializeEntityFromPrefab(
 	// Recursively deserialize child entities inside Scene nodes.
 	if (entity->getType() == SCENE) {
 		auto* scene = static_cast<Scene*>(entity.get());
+		scene->_deferChildren();
 		size_t childCount = 0;
 		if (ar.beginArray("children", childCount)) {
 			for (size_t i = 0; i < childCount; ++i) {
@@ -577,7 +609,7 @@ _own<Scene> SceneSerializer::deserializeScene(Archive& ar,
 
 	if (!ar.beginObject("scene")) return nullptr;
 
-	_own<WorldObject> rootObj = deserializeEntityNode(ar, mgr);
+	_own<WorldObject> rootObj = deserializeEntityNode(ar, mgr, /*isRoot=*/true);
 	ar.endObject();
 
 	if (!rootObj || rootObj->getType() != SCENE) return nullptr;

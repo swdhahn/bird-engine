@@ -170,10 +170,10 @@ class CharacterControllerComponent : public Component {
 	 * Feet position blended between the last two steps by the world's
 	 * interpolation alpha: follow this with a camera for smooth motion.
 	 */
-	Vector3 getInterpolatedPosition() const;
+	WorldVector3 getInterpolatedPosition() const;
 
 	/** Moves the object and the character immediately (no sweep). */
-	void teleport(const Vector3& position);
+	void teleport(const WorldVector3& position);
 
 	using ContactCallback = std::function<void(const ContactEvent&)>;
 	CharacterControllerComponent& setOnContactBegin(ContactCallback callback);
@@ -190,7 +190,7 @@ class CharacterControllerComponent : public Component {
 	std::vector<ContactCallback> _receivers(ContactEventKind kind) const;
 	/** Called by the world's character contact listener during _step. */
 	void _recordTouch(uint32_t otherId, bool sensor, bool otherIsCharacter,
-					  const Vector3& point, const Vector3& normal);
+			const WorldVector3& point, const Vector3& normal);
 	size_t _index() const { return m_index; }
 	void _setIndex(size_t index) { m_index = index; }
 
@@ -217,7 +217,7 @@ class CharacterControllerComponent : public Component {
 	Vector3 m_knockback{0.0f};
 	Vector3 m_velocityOverride{0.0f};
 	uint64_t m_syncedRevision = 0;
-	Vector3 m_previousPosition{0.0f};
+	WorldVector3 m_previousPosition{0.0};
 	ContactCallback m_onContactBegin;
 	ContactCallback m_onContactEnd;
 	ContactCallback m_onTriggerEnter;

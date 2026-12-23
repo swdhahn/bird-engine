@@ -71,7 +71,7 @@ void NavAgent::_detachWorld() {
 	m_crowdIndex = -1;
 }
 
-bool NavAgent::setDestination(const Vector3& target) {
+bool NavAgent::setDestination(const WorldVector3& target) {
 	m_destination = target;
 	m_reachedDestination = false;
 
@@ -94,7 +94,8 @@ bool NavAgent::setDestination(const Vector3& target) {
 	const float* halfExtents = crowd->getQueryExtents();
 
 	float targetPos[3];
-	toRecast(target, targetPos);
+	const WorldVector3& origin = m_world->getNavMesh()->getOrigin();
+	toRecast(target, origin, targetPos);
 	dtPolyRef targetRef = 0;
 	float nearestPos[3] = {};
 
@@ -112,7 +113,7 @@ bool NavAgent::setDestination(const Vector3& target) {
 		return false;
 	}
 
-	m_destination = fromRecast(nearestPos);
+	m_destination = fromRecast(nearestPos, origin);
 	m_hasDestination = true;
 	m_pendingDestination = false;
 	return true;
@@ -120,7 +121,7 @@ bool NavAgent::setDestination(const Vector3& target) {
 
 void NavAgent::_applyPendingDestination() {
 	if (!m_pendingDestination && !m_hasDestination) return;
-	const Vector3 target = m_destination;
+	const WorldVector3 target = m_destination;
 	m_pendingDestination = false;
 	setDestination(target);
 }
@@ -162,7 +163,7 @@ Vector3 NavAgent::getVelocity() const {
 
 float NavAgent::getRemainingDistance() const {
 	if (!m_hasDestination || m_object == nullptr) return 0.0f;
-	return glm::length(m_destination - m_object->getWorldPosition());
+	return static_cast<float>(glm::length(m_destination - m_object->getWorldPosition()));
 }
 
 NavPath NavAgent::getCurrentPath() const {
@@ -173,12 +174,10 @@ NavPath NavAgent::getCurrentPath() const {
 	const dtCrowdAgent* ag = m_world->_impl().crowd->getAgent(m_crowdIndex);
 	if (!ag || !ag->active) return NavPath();
 
-	std::vector<Vector3> corners;
+	std::vector<WorldVector3> corners;
 	corners.reserve(static_cast<size_t>(ag->ncorners) + 1);
 	for (int i = 0; i < ag->ncorners; ++i) {
-		corners.emplace_back(ag->cornerVerts[i * 3 + 0],
-							 ag->cornerVerts[i * 3 + 1],
-							 ag->cornerVerts[i * 3 + 2]);
+		corners.push_back(fromRecast(&ag->cornerVerts[i * 3], m_world->getNavMesh()->getOrigin()));
 	}
 	// If Detour has not yet populated corners on the first frame, include the target.
 	if (corners.empty()) {

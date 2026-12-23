@@ -76,13 +76,12 @@ void TransformGizmo::setSpace(GizmoSpace space) {
 	m_space = space;
 }
 
-Vector3 TransformGizmo::entityOrigin(const WorldObject& target) const {
+WorldVector3 TransformGizmo::entityOrigin(const WorldObject& target) const {
 	return target.getWorldPosition() + target.getLocalPosition();
 }
 
-float TransformGizmo::computeScale(const Vector3& origin,
-								   const Camera& camera) const {
-	const float dist = glm::length(camera.getWorldPosition() - origin);
+float TransformGizmo::computeScale(const WorldVector3& origin, const Camera& camera) const {
+	const float dist = glm::length(Vector3(camera.getWorldPosition() - origin));
 	return std::max(kMinWorldScale, dist * kScreenSizeFactor);
 }
 
@@ -120,23 +119,20 @@ Vector3 TransformGizmo::planeNormal(GizmoAxis planeAxis) const {
 	}
 }
 
-bool TransformGizmo::intersectRayPlane(const Ray& ray,
-									   const Vector3& planeOrigin,
-									   const Vector3& planeNormal,
-									   Vector3& outHit) {
+bool TransformGizmo::intersectRayPlane(const Ray& ray, const WorldVector3& planeOrigin,
+		const Vector3& planeNormal, WorldVector3& outHit) {
 	const float denom = glm::dot(ray.direction, planeNormal);
 	if (std::abs(denom) < 1e-6f) return false;
-	const float t = glm::dot(planeOrigin - ray.origin, planeNormal) / denom;
+	const float t = glm::dot(Vector3(planeOrigin - ray.origin), planeNormal) / denom;
 	if (t < 0.0f) return false;
 	outHit = ray.at(t);
 	return true;
 }
 
-float TransformGizmo::closestParamOnAxis(const Ray& ray,
-										 const Vector3& axisOrigin,
-										 const Vector3& axisDir) {
+float TransformGizmo::closestParamOnAxis(
+		const Ray& ray, const WorldVector3& axisOrigin, const Vector3& axisDir) {
 	// Closest point on line L(s) = axisOrigin + s * axisDir to ray R(t).
-	const Vector3 w0 = axisOrigin - ray.origin;
+	const Vector3 w0(axisOrigin - ray.origin);
 	const float a = glm::dot(axisDir, axisDir);
 	const float b = glm::dot(axisDir, ray.direction);
 	const float c = glm::dot(ray.direction, ray.direction);
@@ -147,12 +143,11 @@ float TransformGizmo::closestParamOnAxis(const Ray& ray,
 	return (b * e - c * d) / denom;
 }
 
-float TransformGizmo::distanceRayToSegment(const Ray& ray, const Vector3& segA,
-										   const Vector3& segB,
-										   float& outRayT) {
+float TransformGizmo::distanceRayToSegment(
+		const Ray& ray, const WorldVector3& segA, const WorldVector3& segB, float& outRayT) {
 	const Vector3 u = ray.direction;
-	const Vector3 v = segB - segA;
-	const Vector3 w = ray.origin - segA;
+	const Vector3 v(segB - segA);
+	const Vector3 w(ray.origin - segA);
 	const float a = glm::dot(u, u);
 	const float b = glm::dot(u, v);
 	const float c = glm::dot(v, v);
@@ -182,13 +177,13 @@ float TransformGizmo::distanceRayToSegment(const Ray& ray, const Vector3& segA,
 	}
 
 	outRayT = sc;
-	const Vector3 diff = (ray.origin + u * sc) - (segA + v * tc);
+	const Vector3 diff = w + u * sc - v * tc;
 	return glm::length(diff);
 }
 
 GizmoAxis TransformGizmo::hitTest(const Ray& ray, const WorldObject& target,
 								  const Camera& camera) const {
-	const Vector3 origin = entityOrigin(target);
+	const WorldVector3 origin = entityOrigin(target);
 	const float s = computeScale(origin, camera);
 	Vector3 ax, ay, az;
 	getAxes(target, ax, ay, az);
@@ -197,7 +192,7 @@ GizmoAxis TransformGizmo::hitTest(const Ray& ray, const WorldObject& target,
 		// In Scale mode, check the center uniform-scale cube first.
 		if (m_mode == GizmoMode::Scale) {
 			const float half = s * 0.14f;
-			AABB centerBox{origin - Vector3(half), origin + Vector3(half)};
+			const WorldAABB centerBox{origin - Vector3(half), origin + Vector3(half)};
 			float hitDist = 0.0f;
 			if (ViewportPicker::intersectRayAABB(ray, centerBox, hitDist)) {
 				return GizmoAxis::Uniform;
@@ -222,13 +217,13 @@ GizmoAxis TransformGizmo::hitTest(const Ray& ray, const WorldObject& target,
 			float bestPlaneDist = std::numeric_limits<float>::max();
 			GizmoAxis bestPlane = GizmoAxis::None;
 			for (const PlaneDef& p : planes) {
-				Vector3 hit;
+				WorldVector3 hit;
 				if (!intersectRayPlane(ray, origin, p.n, hit)) continue;
-				const Vector3 rel = hit - origin;
+				const Vector3 rel(hit - origin);
 				const float cu = glm::dot(rel, p.u);
 				const float cv = glm::dot(rel, p.v);
 				if (cu >= pMin && cu <= pMax && cv >= pMin && cv <= pMax) {
-					const float rayDist = glm::length(hit - ray.origin);
+					const float rayDist = glm::length(Vector3(hit - ray.origin));
 					if (rayDist < bestPlaneDist) {
 						bestPlaneDist = rayDist;
 						bestPlane = p.axis;
@@ -264,11 +259,11 @@ GizmoAxis TransformGizmo::hitTest(const Ray& ray, const WorldObject& target,
 	GizmoAxis bestRing = GizmoAxis::None;
 	float bestRayDist = std::numeric_limits<float>::max();
 	for (const auto& [axis, normal] : rings) {
-		Vector3 hit;
+		WorldVector3 hit;
 		if (!intersectRayPlane(ray, origin, normal, hit)) continue;
-		const float radius = glm::length(hit - origin);
+		const float radius = glm::length(Vector3(hit - origin));
 		if (std::abs(radius - s) <= ringTolerance) {
-			const float rayDist = glm::length(hit - ray.origin);
+			const float rayDist = glm::length(Vector3(hit - ray.origin));
 			if (rayDist < bestRayDist) {
 				bestRayDist = rayDist;
 				bestRing = axis;
@@ -311,10 +306,10 @@ bool TransformGizmo::beginDrag(const Ray& ray, WorldObject* target,
 							  m_dragStartPlaneHit);
 		}
 	} else if (m_mode == GizmoMode::Rotate) {
-		Vector3 hitPt;
+		WorldVector3 hitPt;
 		const Vector3 normal = axisDirection(hit);
 		if (intersectRayPlane(ray, m_dragOrigin, normal, hitPt)) {
-			const Vector3 v = hitPt - m_dragOrigin;
+			const Vector3 v(hitPt - m_dragOrigin);
 			m_dragStartRotVec =
 				(glm::length(v) > 1e-5f) ? glm::normalize(v) : m_dragAxisX;
 		}
@@ -344,19 +339,19 @@ void TransformGizmo::updateDrag(const Ray& ray, const Camera& camera) {
 			m_dragTarget->setWorldPosition(m_beforeSnapshot.worldPosition +
 										   dir * delta);
 		} else {
-			Vector3 hitPt;
+			WorldVector3 hitPt;
 			if (intersectRayPlane(ray, m_dragOrigin, planeNormal(m_activeAxis),
 								  hitPt)) {
-				const Vector3 delta = hitPt - m_dragStartPlaneHit;
+				const Vector3 delta(hitPt - m_dragStartPlaneHit);
 				m_dragTarget->setWorldPosition(m_beforeSnapshot.worldPosition +
 											   delta);
 			}
 		}
 	} else if (m_mode == GizmoMode::Rotate) {
 		const Vector3 normal = axisDirection(m_activeAxis);
-		Vector3 hitPt;
+		WorldVector3 hitPt;
 		if (intersectRayPlane(ray, m_dragOrigin, normal, hitPt)) {
-			const Vector3 curr = hitPt - m_dragOrigin;
+			const Vector3 curr(hitPt - m_dragOrigin);
 			const float len = glm::length(curr);
 			if (len > 1e-5f) {
 				const Vector3 currDir = curr / len;
@@ -379,10 +374,9 @@ void TransformGizmo::updateDrag(const Ray& ray, const Camera& camera) {
 			const Vector3 camRight =
 				glm::normalize(camera.getWorldRotation() *
 							   Vector3(1.0f, 0.0f, 0.0f));
-			Vector3 hitPt;
+			WorldVector3 hitPt;
 			if (intersectRayPlane(ray, m_dragOrigin, camFwd, hitPt)) {
-				const float delta =
-					glm::dot(hitPt - m_dragStartPlaneHit, camRight);
+				const float delta = glm::dot(Vector3(hitPt - m_dragStartPlaneHit), camRight);
 				const float factor =
 					std::max(0.05f, 1.0f + delta / std::max(m_dragScale, 0.1f));
 				m_dragTarget->setScale(m_beforeSnapshot.scale * factor);

@@ -55,6 +55,8 @@ class GlfwWindow final : public Window {
 	static void onScroll(GLFWwindow* handle, double dx, double dy);
 
 	GLFWwindow* m_pWindow = nullptr;
+	/** Whether BIRD_PASSIVE_WINDOW keeps it off the focus and cursor. */
+	bool m_passive = false;
 	// Standard cursors, created on first use and owned by the window.
 	std::array<GLFWcursor*, 6> m_cursors{};
 };

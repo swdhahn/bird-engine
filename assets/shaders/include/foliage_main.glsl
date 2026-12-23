@@ -15,7 +15,17 @@ void main() {
     float crossfade = max(foliage.lodBand.z, 1e-3);
     float fadeIn = bandNear <= 0.0 ? 1.0 : smoothstep(bandNear - crossfade, bandNear, inst.distance);
     float fadeOut = 1.0 - smoothstep(bandFar - crossfade, bandFar, inst.distance);
-    bool visible = keep > 0.0 && fadeIn > 0.0 && fadeOut > 0.0;
+    if (keep <= 0.0 || fadeIn <= 0.0 || fadeOut <= 0.0) {
+        // Every vertex lands on one point beyond the far plane: no triangles,
+        // and none of the wind work below.
+        gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
+        fragWorldPos = inst.position;
+        fragNormal = vec3(0.0, 1.0, 0.0);
+        fragTexCoord = vec2(0.0);
+        fragTangent = vec4(1.0, 0.0, 0.0, 1.0);
+        fragFoliage = vec4(0.0);
+        return;
+    }
 
     // Fewer instances stay as wide: survivors widen to hold coverage.
     float widen = min(inversesqrt(max(kept, 1e-3)), 1.8);
@@ -30,7 +40,7 @@ void main() {
     v.height01 = clamp(position.y / max(foliage.prototypeParams.x, 1e-3), 0.0, 1.0);
     v = deform(v, inst);
 
-    vec3 world = visible ? inst.position + v.position : inst.position;
+    vec3 world = inst.position + v.position;
     gl_Position = foliage.viewProjection * vec4(world, 1.0);
     fragWorldPos = world;
     fragNormal = v.normal;

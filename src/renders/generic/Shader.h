@@ -20,7 +20,7 @@ namespace bird {
 /**
  * Shader pipeline stage bitmask flags.
  */
-enum ShaderPipeline { VERTEX = 1, FRAGMENT = 2, GEOMETRY = 4, TESSELATION = 8 };
+enum ShaderPipeline { VERTEX = 1, FRAGMENT = 2, GEOMETRY = 4, TESSELATION = 8, COMPUTE = 16 };
 
 class Shader;
 

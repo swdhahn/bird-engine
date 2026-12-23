@@ -67,13 +67,19 @@ struct GlobalUBOData {
 	 * z = frame counter (wrapped at 2^24), w unused. For animated shaders.
 	 */
 	Vector4 timeParams;
+	/**
+	 * xyz = the render origin, wrapped (see RenderOrigin.h). Positions in
+	 * shaders are relative to it; add it to anchor a pattern to the world.
+	 */
+	Vector4 renderOrigin;
 };
 static_assert(offsetof(GlobalUBOData, viewPos) == 128, "std140 drift");
 static_assert(offsetof(GlobalUBOData, inverseProjection) == 144, "std140 drift");
 static_assert(offsetof(GlobalUBOData, screenSize) == 272, "std140 drift");
 static_assert(offsetof(GlobalUBOData, cameraParams) == 304, "std140 drift");
 static_assert(offsetof(GlobalUBOData, timeParams) == 320, "std140 drift");
-static_assert(sizeof(GlobalUBOData) == 336, "std140 drift");
+static_assert(offsetof(GlobalUBOData, renderOrigin) == 336, "std140 drift");
+static_assert(sizeof(GlobalUBOData) == 352, "std140 drift");
 
 /** Bit positions within MaterialUBOData::textureMask. */
 enum MaterialTextureBits : uint32_t {
@@ -314,11 +320,30 @@ struct TramplePushConstants {
 };
 static_assert(sizeof(TramplePushConstants) == 32, "push constant drift");
 
-/** Impostor frame bake (impostor_bake.vert, 64 bytes). */
+/**
+ * One indirect draw command (GL DrawElementsIndirectCommand), read by
+ * glMultiDrawElementsIndirect from a GL_DRAW_INDIRECT_BUFFER.
+ */
+struct IndirectDrawCommand {
+	uint32_t count = 0;
+	uint32_t instanceCount = 0;
+	uint32_t firstIndex = 0;
+	int32_t baseVertex = 0;
+	uint32_t baseInstance = 0;
+};
+static_assert(sizeof(IndirectDrawCommand) == 20, "indirect command layout");
+
+/** Impostor frame bake (impostor_bake.vert and .frag, 80 bytes). */
 struct ImpostorBakePushConstants {
 	Matrix4 viewProjection;
+	/**
+	 * x = 1 when the mesh has texture coordinates, so the material's base
+	 * color and metallic-roughness maps apply; 0 skips them, since without
+	 * coordinates every sample would read the map's corner texel.
+	 */
+	Vector4 options;
 };
-static_assert(sizeof(ImpostorBakePushConstants) == 64, "push constant drift");
+static_assert(sizeof(ImpostorBakePushConstants) == 80, "push constant drift");
 
 }  // namespace bird
 

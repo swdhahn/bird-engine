@@ -133,7 +133,10 @@ class Mesh : public Resource {
 	/** Bumped by every recomputeBounds(); lets caches detect edited geometry. */
 	uint64_t getBoundsRevision() const { return m_boundsRevision; }
 
-	/** Bumped by recomputeBounds() on any mesh; see WorldObject::staticEpoch(). */
+	/**
+	 * Bumped when an existing mesh's geometry changes. Building a mesh does
+	 * not count: nothing can hold stale bounds of a mesh that just appeared.
+	 */
 	BIRD_NO_EXPORT static uint64_t boundsEpoch();
 
 	void setMaterial(const std::shared_ptr<Material>& material);

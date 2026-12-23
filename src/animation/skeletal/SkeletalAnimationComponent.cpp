@@ -1,6 +1,7 @@
 #include "SkeletalAnimationComponent.h"
 
 #include <algorithm>
+#include <cmath>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -8,7 +9,9 @@
 #include "../../Application.h"
 #include "../../scene/WorldObject.h"
 #include "BoneAttachmentComponent.h"
+#include "SkeletalAsset.h"
 #include "SkeletalPoseMath.h"
+#include "Skeleton.h"
 
 namespace bird {
 
@@ -42,6 +45,66 @@ std::shared_ptr<const SkeletalAsset> SkeletalAnimationComponent::requireAsset(
 SkeletalAnimationComponent::SkeletalAnimationComponent(
 	const std::string& modelPath)
 	: SkeletalAnimationComponent(loadFromResources(modelPath)) {}
+
+namespace {
+
+/** A procedural asset: the skeleton described by the arrays, no clips or skins. */
+std::shared_ptr<const SkeletalAsset> proceduralAsset(const std::vector<std::string>& names,
+		const std::vector<uint32_t>& parents, const std::vector<float>& positions,
+		const std::vector<float>& rotations) {
+	const size_t count = names.size();
+	if (count == 0) {
+		throw std::invalid_argument("SkeletalAnimationComponent: a skeleton needs joints");
+	}
+	if (parents.size() != count || positions.size() != count * 3 ||
+			rotations.size() != count * 4) {
+		throw std::invalid_argument(
+				"SkeletalAnimationComponent: expected " + std::to_string(count) +
+				" parents, " + std::to_string(count * 3) + " position floats and " +
+				std::to_string(count * 4) + " rotation floats");
+	}
+	for (float value : positions) {
+		if (!std::isfinite(value)) {
+			throw std::invalid_argument("SkeletalAnimationComponent: non-finite rest position");
+		}
+	}
+	auto skeleton = std::make_shared<Skeleton>();
+	std::vector<Matrix4> model(count);
+	for (size_t i = 0; i < count; i++) {
+		const float* q = &rotations[i * 4];
+		const Quaternion raw(q[3], q[0], q[1], q[2]);  // glm takes w first
+		const float length = glm::length(raw);
+		if (!std::isfinite(length) || length < 1e-8f) {
+			throw std::invalid_argument(
+					"SkeletalAnimationComponent: rest rotation of joint " + std::to_string(i) +
+					" is zero or not finite");
+		}
+		JointTransform rest;
+		rest.translation = Vector3(positions[i * 3], positions[i * 3 + 1], positions[i * 3 + 2]);
+		rest.rotation = raw / length;
+		const int32_t parent = parents[i] == SkeletalAnimationComponent::kRootParent
+									   ? -1
+									   : static_cast<int32_t>(std::min<uint32_t>(parents[i], 0x7FFFFFFFu));
+		if (parent >= static_cast<int32_t>(i)) {
+			throw std::invalid_argument("SkeletalAnimationComponent: joint " + std::to_string(i) +
+										" must be parented to an earlier joint or -1");
+		}
+		// The bind pose is the rest pose: inverseBind undoes the joint's rest model transform.
+		model[i] = parent < 0 ? rest.toMatrix() : model[parent] * rest.toMatrix();
+		skeleton->addJoint(names[i], parent, glm::inverse(model[i]), rest);
+	}
+	auto asset = std::make_shared<SkeletalAsset>();
+	asset->skeleton = std::move(skeleton);
+	return asset;
+}
+
+}  // namespace
+
+SkeletalAnimationComponent::SkeletalAnimationComponent(const std::vector<std::string>& jointNames,
+		const std::vector<uint32_t>& parents, const std::vector<float>& restPositions,
+		const std::vector<float>& restRotations)
+	: SkeletalAnimationComponent(
+			  proceduralAsset(jointNames, parents, restPositions, restRotations)) {}
 
 SkeletalAnimationComponent::SkeletalAnimationComponent(
 	std::shared_ptr<const SkeletalAsset> asset)
@@ -168,6 +231,48 @@ void SkeletalAnimationComponent::setJointLocalRotations(
 	}
 }
 
+void SkeletalAnimationComponent::setJointLocalTransforms(const std::vector<uint32_t>& joints,
+		const std::vector<float>& positionsXyz, const std::vector<float>& rotationsXyzw,
+		const std::vector<float>& scalesXyz) {
+	const size_t count = joints.size();
+	if (positionsXyz.size() != count * 3 || rotationsXyzw.size() != count * 4 ||
+			(!scalesXyz.empty() && scalesXyz.size() != count * 3)) {
+		throw std::invalid_argument("setJointLocalTransforms: expected " +
+									std::to_string(count * 3) + " position, " +
+									std::to_string(count * 4) + " rotation and 0 or " +
+									std::to_string(count * 3) + " scale floats");
+	}
+	// Validate everything first, so a bad entry changes nothing.
+	const int32_t jointCount = m_asset->skeleton->getJointCount();
+	auto finite = [](const std::vector<float>& values) {
+		return std::all_of(values.begin(), values.end(), [](float v) { return std::isfinite(v); });
+	};
+	if (!finite(positionsXyz) || !finite(rotationsXyzw) || !finite(scalesXyz)) {
+		throw std::invalid_argument("setJointLocalTransforms: non-finite value");
+	}
+	for (size_t i = 0; i < count; i++) {
+		if (joints[i] >= static_cast<uint32_t>(jointCount)) {
+			throw std::out_of_range(
+					"setJointLocalTransforms: joint " + std::to_string(joints[i]) + " out of range");
+		}
+		const float* q = &rotationsXyzw[i * 4];
+		if (q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3] < 1e-16f) {
+			throw std::invalid_argument("setJointLocalTransforms: zero rotation");
+		}
+	}
+	for (size_t i = 0; i < count; i++) {
+		const int32_t joint = static_cast<int32_t>(joints[i]);
+		const float* p = &positionsXyz[i * 3];
+		const float* q = &rotationsXyzw[i * 4];
+		m_animator.setJointOverrideTranslation(joint, Vector3(p[0], p[1], p[2]));
+		m_animator.setJointOverrideRotation(joint, Quaternion(q[3], q[0], q[1], q[2]));
+		if (!scalesXyz.empty()) {
+			const float* sc = &scalesXyz[i * 3];
+			m_animator.setJointOverrideScale(joint, Vector3(sc[0], sc[1], sc[2]));
+		}
+	}
+}
+
 void SkeletalAnimationComponent::setJointOverrideWeight(int32_t joint, float weight) {
 	m_animator.setJointOverrideWeight(joint, weight);
 }
@@ -195,8 +300,15 @@ Matrix4 SkeletalAnimationComponent::getJointWorldMatrix(int32_t joint) const {
 	return createTransformMatrix(owner) * model;
 }
 
-Vector3 SkeletalAnimationComponent::getJointWorldPosition(int32_t joint) const {
-	return Vector3(getJointWorldMatrix(joint)[3]);
+WorldVector3 SkeletalAnimationComponent::getJointWorldPosition(int32_t joint) const {
+	const Matrix4 model = m_animator.getJointModelMatrix(joint);
+	WorldObject* owner = const_cast<SkeletalAnimationComponent*>(this)->world_object();
+	if (owner == nullptr) {
+		throw std::logic_error("getJointWorldPosition: component is not attached to an object");
+	}
+	// Relative to the owner, which keeps full precision anywhere in the world.
+	const WorldVector3 origin = owner->getWorldPosition();
+	return origin + Vector3((createTransformMatrix(owner, origin) * model)[3]);
 }
 
 Quaternion SkeletalAnimationComponent::getJointWorldRotation(int32_t joint) const {
@@ -224,10 +336,11 @@ void SkeletalAnimationComponent::updateAttachments() {
 	if (m_attachments.empty()) return;
 	WorldObject* owner = world_object();
 	if (owner == nullptr) return;
-	const Matrix4 ownerWorld = createTransformMatrix(owner);
+	const WorldVector3 origin = owner->getWorldPosition();
+	const Matrix4 ownerModel = createTransformMatrix(owner, origin);
 	for (BoneAttachmentComponent* attachment : m_attachments) {
-		attachment->applyJointWorldMatrix(
-				ownerWorld * m_animator.getJointModelMatrix(attachment->getJoint()));
+		attachment->applyJointMatrix(
+				ownerModel * m_animator.getJointModelMatrix(attachment->getJoint()), origin);
 	}
 }
 
@@ -387,8 +500,7 @@ void SkeletalAnimationComponent::clearIKConstraints() {
 
 void SkeletalAnimationComponent::debugDraw(DebugDrawList& draw) const {
 	const WorldObject* owner = m_object;
-	const Matrix4 worldTransform =
-		owner ? owner->getTransformMatrix() : Matrix4(1.0f);
+	const Matrix4 worldTransform = owner ? owner->getRenderMatrix(draw.getOrigin()) : Matrix4(1.0f);
 	m_animator.debugDraw(draw, worldTransform, m_debugSettings);
 }
 

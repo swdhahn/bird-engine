@@ -2,7 +2,7 @@
 
 Foliage draws grass, flowers, bushes and trees in the millions with instancing. A `FoliageSystem` on a `Scene` owns prototypes and their instances, culls them per chunk for the camera and every shadow view, thins them smoothly with distance, cross-fades levels of detail into baked impostors, sways them in the wind, and gives solid plants collision.
 
-Everything runs on OpenGL 4.1, OpenGL ES 3.0 and WebGL 2: no compute shaders, storage buffers or indirect draws are used.
+Everything runs on OpenGL 4.1, OpenGL ES 3.0 and WebGL 2. On OpenGL 4.6 a compute shader additionally culls single instances (see Culling).
 
 ---
 
@@ -15,6 +15,7 @@ Everything runs on OpenGL 4.1, OpenGL ES 3.0 and WebGL 2: no compute shaders, st
 | `FoliageSystem` | `foliage/FoliageSystem.h` | Component on a `Scene`: prototypes, chunked instances, scatter, edits, raycasts, collision streaming, trample settings, BFOL persistence. |
 | `FoliageInteractor` | `foliage/FoliageInteractor.h` | Component that bends grass around its object, leaves trample trails and activates collision streaming. |
 | `GLFoliageRenderer` | `renders/opengl/GLFoliageRenderer.h` | Uploads instance buffers, bakes impostors, fills the wind block, updates the trample map and issues the instanced draws. |
+| `GLFoliageCuller` | `renders/opengl/GLFoliageCuller.h` | OpenGL 4.6 only: culls instances in a compute shader and writes indirect draws. |
 | `FoliageBrush` | `editor/FoliageBrush.h` | Level editor paint and erase brush (B toggles it; Shift erases). |
 
 ```cpp
@@ -41,7 +42,7 @@ foliage->scatterOnTerrain(terrain, id, meadow);
 
 Instances group by prototype into square chunks (16 m for plants under 4 m, 64 m otherwise; `setChunkSize` overrides). Inside a chunk they are stored sorted by **rank**, a stable hash of the instance id in [0, 1). Drawing the first N instances of a chunk therefore draws a uniform random subset.
 
-Each instance is a 32-byte GPU record (`FoliageInstanceGpu`): position (3 x float32), rotation quaternion (4 x snorm16), scale and rank (2 x float16), tint, sway phase, stiffness and a dither seed (4 x unorm8), and its id. Each prototype owns one static vertex buffer holding all its chunks back to back. Neither OpenGL 4.1 nor ES 3.0 has base-instance draws, so a draw rebases the instance attribute pointers (locations 7 to 10) to the chunk's offset. Edits rebuild the prototype's layout lazily and re-upload it once.
+Each instance is a 32-byte GPU record (`FoliageInstanceGpu`): position (3 x float32), rotation quaternion (4 x snorm16), scale and rank (2 x float16), tint, sway phase, stiffness and a dither seed (4 x unorm8), and its id. Each prototype owns one vertex buffer in which every chunk occupies its own range. Neither OpenGL 4.1 nor ES 3.0 has base-instance draws, so a draw rebases the instance attribute pointers (locations 7 to 10) to the chunk's offset. An edit uploads only the chunks it touched. The first upload of a new layer is spread over frames (16384 records each), and buffers of unloaded systems are reused, because drivers stall when megabytes are allocated and freed during streaming.
 
 ---
 
@@ -50,6 +51,8 @@ Each instance is a 32-byte GPU record (`FoliageInstanceGpu`): position (3 x floa
 Culling is hierarchical and CPU-side: coarse cells of 8 x 8 chunks, then chunks, against the view frustum and the prototype's maximum distance. Each chunk's nearest and farthest camera distances decide which level-of-detail bands it overlaps and how many ranked instances it needs. Cost per view is O(c + d) for c cells and chunks visited and d draws emitted, independent of the instance count.
 
 Shadow views reuse the main camera's position for density and level choice, so shadows match what the camera sees; they stop at `setShadowDistance` and draw `setShadowLodBias` levels cheaper. Grass usually disables shadows.
+
+On OpenGL 4.6 (`GLCapabilities::gpuCulling`) the chunk lists then pass through `foliage_cull.comp`: every instance is tested against its density, its band and the frustum, survivors are compacted, and one indirect draw per sub-mesh replaces the chunk draws of a run. Views of fewer than 10000 instances skip this pass, whose fixed cost would exceed its savings. `BIRD_GL_CAPS_DISABLE=gpuCulling` selects the portable path; both show the same plants (`tests/FoliageGpuCullingTest.cpp`). Instance and triangle counters then report the chunks' totals, an upper bound.
 
 Counters land in `CullingStats` and `FrameStats` (`foliageChunkDraws`, `foliageInstances`, `foliageImpostors`).
 
@@ -78,7 +81,7 @@ Past the last level an impostor takes over when `setImpostorMode` is not `None`:
 | `Billboard` | 16 azimuths (4 x 4 grid) | turns about +Y | two nearest azimuths |
 | `Octahedral` | 8 x 8 hemi-octahedral grid | faces the camera | three frames of the grid triangle |
 
-The renderer bakes the atlas on first use (one prototype per frame) by rendering level 0 orthographically into albedo and object-space-normal targets. Debug builds cache it next to the model as `<model>.impostor.<mode><size>.bird`; release builds read the cache or bake in memory. Impostors write albedo, normal, roughness and translucency into the G-buffer, so lights, shadows and image-based lighting treat them like the mesh.
+The renderer bakes the atlas on first use (one prototype per frame) by rendering level 0 orthographically into albedo and object-space-normal targets. The bake is cached next to the model as `<model>.impostor.<mode><size>.bird`; where that directory is not writable a warning is logged and the atlas stays in memory. Impostors write albedo, normal, roughness and translucency into the G-buffer, so lights, shadows and image-based lighting treat them like the mesh.
 
 ---
 
@@ -101,7 +104,7 @@ FoliageVertex deform(FoliageVertex v, FoliageInstance inst) {
 
 Shadows pair the same vertex hook with `foliage_shadow.frag`, which dithers and alpha-tests, so shadows sway with the leaves and leaf cards cast leaf-shaped shadows.
 
-**Wind** comes from `WorldEnvironment` (`windDirection`, `windStrength`, `windGustStrength`, `windGustScale`, `windGustSpeed`, `windTurbulence`) through the `Wind` block at binding 6. Gusts are value noise scrolling downwind. `grassSway` bends by height squared; `treeSway` combines trunk bend, branch sway and leaf flutter from the vertex's height and distance to the trunk axis.
+**Wind** comes from `WorldEnvironment` (`windDirection`, `windStrength`, `windGustStrength`, `windGustScale`, `windGustSpeed`, `windTurbulence`) through the `Wind` block at binding 6. Gusts are value noise scrolling downwind. `grassSway` bends by height squared; `treeSway` combines trunk bend, branch sway and leaf flutter from the vertex's height and distance to the trunk axis. Every sway term depends only on the vertex position, never on its normal, so flat-shaded models (one copy of each corner per face) do not split at their edges.
 
 **Interactors**: up to 16 `FoliageInteractor` spheres nearest the camera reach the shaders each frame; grass bends away from them. With `FoliageSystem::setTrampleEnabled(true)`, a 256 x 256 trample map around the camera records their footprints and recovers over `setTrampleRecoveryTime` seconds.
 
@@ -125,7 +128,7 @@ Prototypes declare `FoliageCollisionKind::Capsule` (solid) or `Sensor` (overlaps
 
 ## 8. Persistence
 
-`saveToFile` writes a BFOL package: each prototype by its model and shader paths and settings, plus every instance. Scenes save a `FoliageSystem` as a sibling `<owner uuid>.foliage.bird` and store its path as `foliageAsset`, like terrain. Prototypes built from in-memory meshes cannot be saved; the save throws a clear error.
+`saveToFile` writes a BFOL package: each prototype by its model and shader paths, material parameters and settings, plus every instance. Material textures are not stored, since a `Texture` does not know its file. Scenes save a `FoliageSystem` as a sibling `<owner uuid>.foliage.bird` and store its path as `foliageAsset`, like terrain. Prototypes built from in-memory meshes cannot be saved; the save throws a clear error.
 
 ---
 
@@ -137,7 +140,7 @@ Prototypes declare `FoliageCollisionKind::Capsule` (solid) or `Sensor` (overlaps
 
 ## 10. Limits and Follow-ups
 
-- Impostor bakes use each material's base color, roughness and vertex normals; custom surface shaders and normal maps are not baked.
+- Impostor bakes use each material's base color, roughness and vertex normals; custom surface shaders and normal maps are not baked. Base color and metallic-roughness maps apply only to meshes with texture coordinates; an untextured mesh bakes from the constant material values, so a `ShaderMaterial` may keep any data in its custom texture units without tinting the bake.
 - Foliage edits from the editor brush are not on the undo stack.
 - Tree sway weights are procedural; authored vertex-color weights are issue #50.
-- GPU-driven culling for desktop GL 4.3+ is issue #49; CPU occlusion culling is issue #48; parallel shadow-view culling is issue #52.
+- CPU occlusion culling is issue #48; parallel shadow-view culling is issue #52.

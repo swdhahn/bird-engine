@@ -100,4 +100,55 @@ std::vector<uint32_t> buildChunkIndices(uint32_t quads, uint32_t lod, uint8_t st
 	return indices;
 }
 
+namespace {
+
+/** Vertex of step i around a chunk's border, 0 <= i < 4 * quads. */
+uint32_t borderVertex(uint32_t i, uint32_t quads) {
+	const uint32_t side = quads + 1;
+	const uint32_t along = i % quads;
+	switch (i / quads) {
+		case 0:
+			return along;
+		case 1:
+			return along * side + quads;
+		case 2:
+			return quads * side + quads - along;
+		default:
+			return (quads - along) * side;
+	}
+}
+
+}  // namespace
+
+void addChunkSkirt(TerrainChunkGeometry& geometry, uint32_t quads, float depth) {
+	for (uint32_t i = 0; i < 4 * quads; i++) {
+		const size_t vertex = borderVertex(i, quads);
+		const auto copy = [vertex](std::vector<float>& stream, size_t components) {
+			for (size_t c = 0; c < components; c++) {
+				const float value = stream[vertex * components + c];
+				stream.push_back(value);
+			}
+		};
+		copy(geometry.positions, 3);
+		geometry.positions[geometry.positions.size() - 2] -= depth;
+		copy(geometry.normals, 3);
+		copy(geometry.uvs, 2);
+	}
+}
+
+std::vector<uint32_t> buildSkirtIndices(uint32_t quads) {
+	const uint32_t count = 4 * quads;
+	const uint32_t firstLow = (quads + 1) * (quads + 1);
+	std::vector<uint32_t> indices;
+	indices.reserve(static_cast<size_t>(count) * 12);
+	for (uint32_t i = 0; i < count; i++) {
+		const uint32_t next = (i + 1) % count;
+		const uint32_t a = borderVertex(i, quads), b = borderVertex(next, quads);
+		const uint32_t lowA = firstLow + i, lowB = firstLow + next;
+		indices.insert(indices.end(), {a, lowA, b, b, lowA, lowB});
+		indices.insert(indices.end(), {a, b, lowA, b, lowB, lowA});
+	}
+	return indices;
+}
+
 }  // namespace bird::TerrainMesher

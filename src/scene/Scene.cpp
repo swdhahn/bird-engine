@@ -29,6 +29,15 @@ Scene::~Scene() {
 	Scene::deinit();
 }
 
+void Scene::init(Scene* parent) {
+	WorldObject::init(parent);
+	m_childrenDeferred = false;
+	// By index: initializing a child may add siblings (terrain chunks do).
+	for (size_t i = 0; i < m_children.size(); i++) {
+		if (!m_children[i]->isInitiated()) m_children[i]->init(this);
+	}
+}
+
 void Scene::deinit() {
 	for (auto& child : m_children) {
 		child->deinit();
@@ -42,19 +51,25 @@ void Scene::addChild(_own<WorldObject> worldObject) {
 		m_childrenScenes.push_back((Scene*)world);
 	}
 	m_children.push_back(_mv(worldObject));
-	world->init(this);
+	if (!m_childrenDeferred) world->init(this);
 }
 
 _own<WorldObject> Scene::detachChild(WorldObject* worldObject) {
-	auto it = std::find_if(m_children.begin(), m_children.end(),
-						   [worldObject](const _own<WorldObject>& childPtr) {
-							   return childPtr.get() == worldObject;
-						   });
-	if (it == m_children.end()) {
+	// Searched from the back: objects created at run time are the ones that
+	// come and go. Erasing keeps the children's order, which saves rely on.
+	const auto find = [this, worldObject] {
+		return std::find_if(m_children.rbegin(), m_children.rend(),
+				[worldObject](const _own<WorldObject>& childPtr) {
+					return childPtr.get() == worldObject;
+				});
+	};
+	if (find() == m_children.rend()) {
 		throw std::invalid_argument("Scene::detachChild: not a child of this scene");
 	}
 	// Deinitialize while still attached, so components can reach the scene.
 	worldObject->deinit();
+	// deinit() may add or remove siblings (terrain chunks do), so look again.
+	const auto it = std::prev(find().base());
 	_own<WorldObject> owned = _mv(*it);
 	m_children.erase(it);
 	if (worldObject->getType() == SCENE) {
@@ -157,13 +172,12 @@ void Scene::setSpatialPartitionSettings(const SpatialPartitionSettings& settings
 	collectPartitionedMeshes(this, true, meshes);
 	// Detach every proxy first: the old partition may be this scene's own
 	// (about to be destroyed) or an ancestor's (kept for other meshes).
-	for (MeshComponent* mesh : meshes) {
-		MeshSpatialProxy& proxy = mesh->_spatialProxy();
-		if (proxy.partition != nullptr) proxy.partition->remove(proxy.id);
-		proxy = MeshSpatialProxy{};
+	// The pipeline counts meshes per partition, so it must do the removal.
+	GraphicsPipeline* pipeline = APPLICATION ? APPLICATION->getGraphicsPipeline() : nullptr;
+	if (pipeline != nullptr) {
+		for (MeshComponent* mesh : meshes) pipeline->_detachSpatialProxy(mesh);
 	}
 	m_spatialPartition = std::move(replacement);
-	GraphicsPipeline* pipeline = APPLICATION ? APPLICATION->getGraphicsPipeline() : nullptr;
 	if (pipeline != nullptr) {
 		for (MeshComponent* mesh : meshes) pipeline->_requeueSpatialProxy(mesh);
 	}

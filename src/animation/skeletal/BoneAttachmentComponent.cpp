@@ -59,11 +59,11 @@ void BoneAttachmentComponent::setOffset(
 	m_offset = composeOffset(offsetPosition, offsetRotation);
 }
 
-void BoneAttachmentComponent::applyJointWorldMatrix(const Matrix4& jointWorld) {
+void BoneAttachmentComponent::applyJointMatrix(const Matrix4& joint, const WorldVector3& origin) {
 	WorldObject* owner = world_object();
 	if (owner == nullptr) return;
-	const Matrix4 target = jointWorld * m_offset;
-	const Vector3 position(target[3]);
+	const Matrix4 target = joint * m_offset;
+	const WorldVector3 position = origin + Vector3(target[3]);
 	const Quaternion rotation = rotationOf(target);
 	// Rendering composes T(world + local) * R(world * local), so the owner's
 	// own local offsets are compensated to land exactly on the target.

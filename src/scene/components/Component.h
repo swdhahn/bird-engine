@@ -32,6 +32,12 @@ class Component {
 	virtual void _deinit();
 
 	/**
+	 * Internal hook: the host is static and it moved, changed its static flag
+	 * or gained or lost a component. Dynamic hosts are polled instead.
+	 */
+	BIRD_NO_EXPORT virtual void _onStaticHostChanged() {}
+
+	/**
 	 * Lifecycle hook called when the component is attached to an initialized
 	 * entity or when the host entity is initialized into a scene.
 	 */

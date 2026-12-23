@@ -31,7 +31,11 @@ target_link_libraries(BirdBake PUBLIC ${ASSIMP_LIBRARIES} glm
       spirv-cross-glsl
       spirv-cross-cpp)
 
-add_executable(BuildTools build-tools.cpp)
+# The world splitter shares its file formats with the runtime.
+add_executable(BuildTools build-tools.cpp
+      ../serialization/Json.cpp
+      ../world/WorldManifest.cpp
+      ../world/TerrainSplitter.cpp)
 target_link_libraries(BuildTools PRIVATE BirdBake)
 
 # --- NEW: Dart API Generator Target ---

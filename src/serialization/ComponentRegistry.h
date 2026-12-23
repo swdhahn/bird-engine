@@ -302,6 +302,9 @@ struct ComponentDescriptor {
 		const Component& comp)>
 		dynamicEnumerateFields;
 
+	/** Whether an instance can be saved; empty means always. */
+	std::function<bool(const Component& comp)> isSerializable;
+
 	/** Finds a statically registered FieldDescriptor by name, or nullptr. */
 	const FieldDescriptor* findField(const std::string& name) const {
 		for (const auto& f : fields) {
@@ -469,6 +472,14 @@ class ComponentMetaBuilder {
 		return *this;
 	}
 
+	/** Skips (with a warning) instances the predicate rejects when saving. */
+	ComponentMetaBuilder& serializableWhen(std::function<bool(const T&)> predicate) {
+		m_desc.isSerializable = [predicate](const Component& c) {
+			return predicate(static_cast<const T&>(c));
+		};
+		return *this;
+	}
+
 	/**
 	 * Registers dynamic field getters, setters, and enumerators for components
 	 * with runtime-defined property maps.
@@ -556,6 +567,9 @@ class ComponentRegistry {
 
 	/** Registers a fully constructed ComponentDescriptor directly. */
 	void registerDescriptor(ComponentDescriptor descriptor);
+
+	/** Whether a component is registered and this instance can be saved. */
+	bool canSerialize(const Component& component) const;
 
 	/** Removes a registration by type name (primarily useful in unit tests). */
 	void unregisterComponent(const std::string& typeName);

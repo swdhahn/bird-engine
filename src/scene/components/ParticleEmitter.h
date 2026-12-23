@@ -308,7 +308,9 @@ class ParticleEmitter : public ProcessScriptComponent {
 	 *         (padded by each particle's half-size), or an empty AABB when
 	 *         getActiveCount() == 0.
 	 */
-	const AABB& getWorldBounds() const { return m_worldBounds; }
+	BIRD_NO_EXPORT const WorldAABB& getWorldBounds() const {
+		return m_worldBounds;
+	}
 
 	/**
 	 * Populates the preallocated quad vertex buffer with camera-facing
@@ -319,12 +321,12 @@ class ParticleEmitter : public ProcessScriptComponent {
 	 * @param cameraUp Normalized camera up (+Y) vector in world space.
 	 * @param cameraForward Normalized camera forward (-Z) vector in world
 	 *        space; used to back-to-front sort alpha-blended particles.
+	 * @param origin World position the vertices are written relative to.
 	 * @return Number of vertices written into getQuadVertices()
 	 *         (4 * getActiveCount()).
 	 */
-	size_t buildBillboardQuads(const Vector3& cameraRight,
-							   const Vector3& cameraUp,
-							   const Vector3& cameraForward);
+	size_t buildBillboardQuads(const Vector3& cameraRight, const Vector3& cameraUp,
+			const Vector3& cameraForward, const WorldVector3& origin = WorldVector3(0.0));
 
 	/**
 	 * @return Pointer to the internal preallocated quad vertex buffer
@@ -353,7 +355,11 @@ class ParticleEmitter : public ProcessScriptComponent {
 
 	void spawnOne(const Vector3& emitterOrigin, const Matrix3& emitterBasis);
 	void evaluateParticleVisuals(Particle& p) const;
-	Vector3 emitterWorldOrigin() const;
+	WorldVector3 emitterWorldOrigin() const;
+	/** World position the particles' own coordinates are relative to. */
+	WorldVector3 particleOrigin() const;
+	/** Keeps m_simulationOrigin near the emitter, so floats stay precise. */
+	void followEmitter();
 	Matrix3 emitterWorldBasis() const;
 	float nextRandom01();
 	float nextRandomRange(float minVal, float maxVal);
@@ -391,7 +397,9 @@ class ParticleEmitter : public ProcessScriptComponent {
 
 	ParticleBlendMode m_blendMode = ParticleBlendMode::Alpha;
 	std::shared_ptr<Texture> m_texture = nullptr;
-	AABB m_worldBounds;
+	WorldAABB m_worldBounds;
+	/** World-space particles are stored relative to this position. */
+	WorldVector3 m_simulationOrigin{0.0};
 	uint32_t m_rngState = 0xA341316Cu;
 };
 

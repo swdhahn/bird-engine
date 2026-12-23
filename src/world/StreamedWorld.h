@@ -1,0 +1,141 @@
+#ifndef BIRD_WORLD_STREAMEDWORLD_H
+#define BIRD_WORLD_STREAMEDWORLD_H
+
+#include <memory>
+#include <optional>
+#include <set>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "WorldManifest.h"
+#include "WorldStreamer.h"
+
+namespace bird {
+
+class FoliageCellLoader;
+class FoliageSystem;
+class ObjectCellLoader;
+class ObjectResidents;
+class TerrainComponent;
+class TerrainTileSet;
+class TerrainTileSource;
+struct HeightFieldHit;
+
+/** One loaded ground tile and the foliage system that grows a prototype on it. */
+struct BIRD_NO_EXPORT FoliageTile {
+	TerrainComponent* terrain = nullptr;
+	FoliageSystem* foliage = nullptr;
+	/** Layer and cell, for markFoliageEdited(). */
+	uint32_t layer = 0;
+	CellCoord cell;
+};
+
+/**
+ * An open world read from a directory (see WorldManifest) and streamed around
+ * the StreamingSources: terrain with a coarse horizon, foliage grown on it,
+ * and objects. The terrain comes from files, from a TerrainGenerator, or from
+ * files surrounded by generated ground; the last two have no end. Attach it to the root scene.
+ * Objects of the root scene itself are always loaded: keep the player, camera and sun there.
+ */
+class StreamedWorld : public WorldStreamer {
+   public:
+	/**
+	 * @param directory Directory holding world.bird.json.
+	 * @throws std::runtime_error when the manifest or the foliage palette is
+	 *         missing or malformed, or names an unknown terrain generator.
+	 */
+	explicit StreamedWorld(const std::string& directory);
+	/** @param workerThreads 0 loads on the main thread, one cell per frame. */
+	BIRD_NO_EXPORT StreamedWorld(const std::string& directory, uint32_t workerThreads);
+	~StreamedWorld() override;
+
+	void init() override;
+	void deinit() override;
+
+	const std::string& getDirectory() const {
+		return m_directory;
+	}
+	BIRD_NO_EXPORT const WorldManifest& getManifest() const {
+		return m_manifest;
+	}
+
+	/** Full-detail terrain under a position, or null while it is not loaded. */
+	TerrainComponent* getTerrainAt(const WorldVector3& position) const;
+	/**
+	 * Height of the ground at a world XZ position, loaded or not: for spawn
+	 * points and placement. An unloaded tile is read or generated first, which
+	 * takes some milliseconds.
+	 * @throws std::out_of_range where a handmade world has no terrain.
+	 */
+	double getGroundHeight(double worldX, double worldZ) const;
+	/**
+	 * The ground as the terrain and foliage layers see it, for CellLoaders of
+	 * the game's own (see addLayer()). Any thread.
+	 */
+	BIRD_NO_EXPORT const std::shared_ptr<const TerrainTileSource>& getTerrainSource() const {
+		return m_source;
+	}
+	/** Nearest hit on the loaded full-detail terrain. O(tiles). */
+	BIRD_NO_EXPORT std::optional<HeightFieldHit> raycastTerrain(
+			const WorldVector3& origin, const Vector3& direction, float maxDistance) const;
+
+	/** Loaded tiles that a disc touches and that grow a prototype. */
+	BIRD_NO_EXPORT std::vector<FoliageTile> foliageTilesNear(
+			const WorldVector3& center, float radius, uint32_t prototype) const;
+	/** Keeps an edited tile loaded until save() has written it. */
+	BIRD_NO_EXPORT void markFoliageEdited(const FoliageTile& tile);
+	/** Keeps the cell an object streams with loaded until save(). */
+	void markObjectEdited(WorldObject* object);
+
+	/**
+	 * Writes edited foliage, and every loaded streamed object into the file of
+	 * the cell it is in now.
+	 * @throws std::runtime_error when a file cannot be read or written; files
+	 *         are replaced whole, never left half written.
+	 */
+	void save();
+
+	/**
+	 * Moves an object of the owner scene into the streamed world and saves.
+	 * From then on it loads and unloads with its cell.
+	 * @throws std::invalid_argument unless it is a child of the owner scene.
+	 */
+	void streamObject(WorldObject* object);
+	/** As streamObject(), for many objects at once. */
+	BIRD_NO_EXPORT void streamObjects(const std::vector<WorldObject*>& objects);
+
+   private:
+	struct FoliageLayer {
+		uint32_t layer;
+		const FoliageCellLoader* loader;
+	};
+	struct ObjectLayer {
+		uint32_t layer;
+		ObjectCellLoader* loader;
+		std::shared_ptr<ObjectResidents> residents;
+		WorldLayerManifest* manifest;
+		const char* suffix;
+	};
+
+	void addTerrainLayers();
+	void addFoliageLayers();
+	void addObjectLayer(const char* name, WorldLayerManifest& manifest, const char* suffix);
+	void saveFoliage();
+	void saveObjects(const std::vector<WorldObject*>& added);
+	const ObjectLayer& layerFor(WorldObject& object) const;
+
+	std::string m_directory;
+	WorldManifest m_manifest;
+	std::shared_ptr<const TerrainTileSource> m_source;
+	std::shared_ptr<TerrainTileSet> m_tiles;
+	std::vector<FoliageLayer> m_foliage;
+	std::vector<ObjectLayer> m_objects;
+	/** Pinned (layer, x, z) cells with unsaved changes. */
+	std::set<std::pair<uint32_t, std::pair<int32_t, int32_t>>> m_editedFoliage;
+	std::set<std::pair<uint32_t, std::pair<int32_t, int32_t>>> m_editedObjects;
+};
+
+}  // namespace bird
+
+#endif	// BIRD_WORLD_STREAMEDWORLD_H

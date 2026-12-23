@@ -7,6 +7,8 @@
 
 #include <cstdint>
 
+#include "../util/Constants.h"
+
 namespace bird {
 
 /**
@@ -22,6 +24,15 @@ enum GraphicsPipelineType {
 
 /** Currently active graphics backend. */
 extern GraphicsPipelineType CURRENT_GRAPHICS_PIPELINE;
+
+/**
+ * CURRENT_GRAPHICS_PIPELINE through a function call. Header templates use it:
+ * code outside the engine library cannot link to the variable on Windows.
+ */
+BIRD_NO_EXPORT GraphicsPipelineType currentGraphicsPipeline();
+
+/** Selects the backend without an Application, as tests that open a window do. */
+BIRD_NO_EXPORT void setCurrentGraphicsPipeline(GraphicsPipelineType pipeline);
 
 /** Window width in screen coordinate points. */
 extern uint32_t WINDOW_WIDTH;

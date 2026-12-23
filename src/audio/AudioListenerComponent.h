@@ -90,7 +90,7 @@ class AudioListenerComponent : public Component {
 	AudioSystem* m_system = nullptr;
 	bool m_active = true;
 	bool m_hasPrevPosition = false;
-	Vector3 m_prevPosition{0.0f, 0.0f, 0.0f};
+	WorldVector3 m_prevPosition{0.0};
 	bool m_hasVelocityOverride = false;
 	Vector3 m_velocityOverride{0.0f, 0.0f, 0.0f};
 	bool m_hasCone = false;

@@ -23,6 +23,10 @@ void recordDraw(uint64_t triangles) {
 	if (g_category == DrawCategory::Interface) ++g_frame.interfaceDrawCalls;
 }
 
+void recordUpload(uint64_t bytes) {
+	g_frame.uploadBytes += bytes;
+}
+
 FrameStats& current() {
 	return g_frame;
 }

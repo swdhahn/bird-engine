@@ -2,6 +2,8 @@
 
 #include <algorithm>
 
+#include "../diagnostics/Logger.h"
+
 namespace bird {
 
 ComponentRegistry& ComponentRegistry::instance() {
@@ -162,6 +164,15 @@ std::vector<std::string> ComponentRegistry::getRegisteredTypeNames() const {
 	}
 	std::sort(names.begin(), names.end());
 	return names;
+}
+
+bool ComponentRegistry::canSerialize(const Component& component) const {
+	const ComponentDescriptor* descriptor = findForComponent(component);
+	if (descriptor == nullptr) return false;
+	if (!descriptor->isSerializable || descriptor->isSerializable(component)) return true;
+	BIRD_LOG_WARN("Serialization",
+			descriptor->typeName + " was built from data without a file and is not saved");
+	return false;
 }
 
 }  // namespace bird

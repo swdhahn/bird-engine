@@ -58,8 +58,8 @@ void LightComponent::setShadowNormalBias(float bias) {
 	m_shadowNormalBias = std::max(bias, 0.0f);
 }
 
-Vector3 LightComponent::getWorldPosition() {
-	return Vector3(world_object()->getTransformMatrix()[3]);
+WorldVector3 LightComponent::getWorldPosition() {
+	return world_object()->getTransformPosition();
 }
 
 Vector3 LightComponent::getWorldDirection() {

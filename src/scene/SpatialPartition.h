@@ -51,13 +51,13 @@ class SpatialPartition {
 	 * @throws std::invalid_argument when payload is null.
 	 */
 	BIRD_NO_EXPORT virtual SpatialProxyId insert(
-			const AABB& bounds, void* payload, uint32_t weight = 1) = 0;
+			const WorldAABB& bounds, void* payload, uint32_t weight = 1) = 0;
 
 	/**
 	 * Moves a proxy to new bounds. O(1) when the proxy stays in its cell.
 	 * @throws std::out_of_range when the id is not a live proxy.
 	 */
-	BIRD_NO_EXPORT virtual void update(SpatialProxyId id, const AABB& bounds) = 0;
+	BIRD_NO_EXPORT virtual void update(SpatialProxyId id, const WorldAABB& bounds) = 0;
 
 	/**
 	 * Removes a proxy.
@@ -65,13 +65,16 @@ class SpatialPartition {
 	 */
 	BIRD_NO_EXPORT virtual void remove(SpatialProxyId id) = 0;
 
-	/** Appends the payload of every proxy that may intersect the frustum. */
+	/**
+	 * Appends the payload of every proxy that may intersect the frustum.
+	 * @param origin World position the frustum's coordinates are relative to.
+	 */
 	BIRD_NO_EXPORT virtual SpatialQueryStats queryFrustum(
-			const Frustum& frustum, std::vector<void*>& out) const = 0;
+			const Frustum& frustum, const WorldVector3& origin, std::vector<void*>& out) const = 0;
 
 	/** Appends the payload of every proxy that may intersect the box. */
 	BIRD_NO_EXPORT virtual SpatialQueryStats queryBox(
-			const AABB& box, std::vector<void*>& out) const = 0;
+			const WorldAABB& box, std::vector<void*>& out) const = 0;
 
 	/** Number of live proxies. */
 	virtual uint32_t getProxyCount() const = 0;
@@ -91,13 +94,13 @@ class FlatSpatialPartition final : public SpatialPartition {
 	BIRD_NO_EXPORT explicit FlatSpatialPartition(const SpatialPartitionSettings& settings);
 
 	BIRD_NO_EXPORT SpatialProxyId insert(
-			const AABB& bounds, void* payload, uint32_t weight = 1) override;
-	BIRD_NO_EXPORT void update(SpatialProxyId id, const AABB& bounds) override;
+			const WorldAABB& bounds, void* payload, uint32_t weight = 1) override;
+	BIRD_NO_EXPORT void update(SpatialProxyId id, const WorldAABB& bounds) override;
 	BIRD_NO_EXPORT void remove(SpatialProxyId id) override;
-	BIRD_NO_EXPORT SpatialQueryStats queryFrustum(
-			const Frustum& frustum, std::vector<void*>& out) const override;
+	BIRD_NO_EXPORT SpatialQueryStats queryFrustum(const Frustum& frustum,
+			const WorldVector3& origin, std::vector<void*>& out) const override;
 	BIRD_NO_EXPORT SpatialQueryStats queryBox(
-			const AABB& box, std::vector<void*>& out) const override;
+			const WorldAABB& box, std::vector<void*>& out) const override;
 	uint32_t getProxyCount() const override {
 		return m_live;
 	}
@@ -107,7 +110,7 @@ class FlatSpatialPartition final : public SpatialPartition {
 
    private:
 	struct Proxy {
-		AABB bounds;
+		WorldAABB bounds;
 		void* payload = nullptr;
 		uint32_t weight = 0;
 	};
@@ -139,13 +142,13 @@ class HashedGridSpatialPartition final : public SpatialPartition {
 	BIRD_NO_EXPORT explicit HashedGridSpatialPartition(const SpatialPartitionSettings& settings);
 
 	BIRD_NO_EXPORT SpatialProxyId insert(
-			const AABB& bounds, void* payload, uint32_t weight = 1) override;
-	BIRD_NO_EXPORT void update(SpatialProxyId id, const AABB& bounds) override;
+			const WorldAABB& bounds, void* payload, uint32_t weight = 1) override;
+	BIRD_NO_EXPORT void update(SpatialProxyId id, const WorldAABB& bounds) override;
 	BIRD_NO_EXPORT void remove(SpatialProxyId id) override;
-	BIRD_NO_EXPORT SpatialQueryStats queryFrustum(
-			const Frustum& frustum, std::vector<void*>& out) const override;
+	BIRD_NO_EXPORT SpatialQueryStats queryFrustum(const Frustum& frustum,
+			const WorldVector3& origin, std::vector<void*>& out) const override;
 	BIRD_NO_EXPORT SpatialQueryStats queryBox(
-			const AABB& box, std::vector<void*>& out) const override;
+			const WorldAABB& box, std::vector<void*>& out) const override;
 	uint32_t getProxyCount() const override {
 		return m_live;
 	}
@@ -163,7 +166,7 @@ class HashedGridSpatialPartition final : public SpatialPartition {
 	static constexpr uint32_t kOverflowLevel = 0xFFu;
 
 	struct Proxy {
-		AABB bounds;
+		WorldAABB bounds;
 		void* payload = nullptr;
 		uint32_t weight = 0;
 		uint64_t cell = 0;
@@ -173,7 +176,7 @@ class HashedGridSpatialPartition final : public SpatialPartition {
 		bool live = false;
 	};
 	struct Cell {
-		AABB bounds;
+		WorldAABB bounds;
 		std::vector<SpatialProxyId> items;
 		std::vector<uint64_t> children;
 		uint64_t parent = 0;
@@ -188,7 +191,7 @@ class HashedGridSpatialPartition final : public SpatialPartition {
 	void unplace(SpatialProxyId id);
 	Cell& acquireCell(uint32_t level, int32_t x, int32_t z);
 	void releaseCellIfEmpty(uint64_t key);
-	void expandUpward(uint64_t key, const AABB& bounds, int32_t weightDelta);
+	void expandUpward(uint64_t key, const WorldAABB& bounds, int32_t weightDelta);
 	void markDirtyUpward(uint64_t key);
 	void refreshDirty() const;
 	void recomputeBounds(Cell& cell) const;

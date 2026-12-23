@@ -61,7 +61,7 @@ class BoneAttachmentComponent : public Component {
 	}
 
 	/** Moves the owner to the joint; called by the skeleton. */
-	BIRD_NO_EXPORT void applyJointWorldMatrix(const Matrix4& jointWorld);
+	BIRD_NO_EXPORT void applyJointMatrix(const Matrix4& joint, const WorldVector3& origin);
 	/** Called by a skeleton that is going away. */
 	BIRD_NO_EXPORT void onSkeletonDetached() {
 		m_skeleton = nullptr;

@@ -96,7 +96,7 @@ class EditorCamera {
 	 * @param target World-space focal point.
 	 * @param distance Desired distance from @p target (clamped >= 0.5).
 	 */
-	void focusOn(const Vector3& target, float distance = 5.0f);
+	void focusOn(const WorldVector3& target, float distance = 5.0f);
 
 	/** Sets base movement speed in world units per second (clamped to valid range). */
 	void setMoveSpeed(float speed);

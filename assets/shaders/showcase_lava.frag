@@ -22,8 +22,8 @@ SurfaceSample surface(SurfaceInput i) {
     float t = customParams[0].x;
     // Project on the dominant axis so every face of a box gets the pattern.
     vec3 n = abs(i.normal);
-    vec2 p = n.y > max(n.x, n.z) ? i.worldPos.xz
-           : (n.x > n.z ? i.worldPos.zy : i.worldPos.xy);
+    vec3 world = i.worldPos + renderOrigin.xyz;
+    vec2 p = n.y > max(n.x, n.z) ? world.xz : (n.x > n.z ? world.zy : world.xy);
     p = p * 2.5 + vec2(t * 0.15, t * 0.05);
     float crust = valueNoise(p) * 0.6 + valueNoise(p * 2.7 - t * 0.2) * 0.4;
     float cracks = smoothstep(0.42, 0.18, abs(crust - 0.5));

@@ -136,7 +136,7 @@ void CharacterControllerComponent::_step(float fixedDelta) {
 		character.SetPosition(bird::toJolt(object->getWorldPosition()));  // game moved it
 	}
 
-	m_previousPosition = bird::toBird(JPH::Vec3(character.GetPosition()));
+	m_previousPosition = toBirdWorld(character.GetPosition());
 	const JPH::Vec3 up = character.GetUp();
 	const JPH::Vec3 gravity = gravityFor(m_world, m_settings.gravityFactor);
 	JPH::Vec3 velocity;
@@ -196,7 +196,7 @@ void CharacterControllerComponent::_step(float fixedDelta) {
 		m_knockback = Vector3(0.0f);
 	}
 
-	object->setWorldPosition(toBird(JPH::Vec3(character.GetPosition())));
+	object->setWorldPosition(toBirdWorld(character.GetPosition()));
 	m_syncedRevision = object->getTransformRevision();
 }
 
@@ -322,13 +322,13 @@ std::vector<RigidBodyComponent*> CharacterControllerComponent::getTouchingBodies
 	return bodies;
 }
 
-Vector3 CharacterControllerComponent::getInterpolatedPosition() const {
+WorldVector3 CharacterControllerComponent::getInterpolatedPosition() const {
 	requireWorld("getInterpolatedPosition");
-	return glm::mix(m_previousPosition, toBird(JPH::Vec3(m_native->character->GetPosition())),
-					m_world->getInterpolationAlpha());
+	return glm::mix(m_previousPosition, toBirdWorld(m_native->character->GetPosition()),
+			m_world->getInterpolationAlpha());
 }
 
-void CharacterControllerComponent::teleport(const Vector3& position) {
+void CharacterControllerComponent::teleport(const WorldVector3& position) {
 	requireWorld("teleport");
 	m_previousPosition = position;
 	world_object()->setWorldPosition(position);
@@ -345,8 +345,8 @@ void PhysicsWorldImpl::CharacterContactRecorder::record(const JPH::CharacterVirt
 	auto it = m_impl.byId.find(body.GetIndexAndSequenceNumber());
 	if (it == m_impl.byId.end()) return;  // not a component's body
 	auto* self = reinterpret_cast<CharacterControllerComponent*>(character->GetUserData());
-	self->_recordTouch(it->first, it->second->getSettings().isSensor, false,
-					   toBird(JPH::Vec3(point)), toBird(normal));
+	self->_recordTouch(it->first, it->second->getSettings().isSensor, false, toBirdWorld(point),
+			toBird(normal));
 }
 
 void PhysicsWorldImpl::CharacterContactRecorder::recordCharacter(
@@ -355,13 +355,12 @@ void PhysicsWorldImpl::CharacterContactRecorder::recordCharacter(
 	auto* self = reinterpret_cast<CharacterControllerComponent*>(character->GetUserData());
 	auto* otherComponent =
 		reinterpret_cast<CharacterControllerComponent*>(other->GetUserData());
-	self->_recordTouch(otherComponent->_innerBodyId(), false, true, toBird(JPH::Vec3(point)),
-					   toBird(normal));
+	self->_recordTouch(
+			otherComponent->_innerBodyId(), false, true, toBirdWorld(point), toBird(normal));
 }
 
 void CharacterControllerComponent::_recordTouch(uint32_t otherId, bool sensor,
-												bool otherIsCharacter, const Vector3& point,
-												const Vector3& normal) {
+		bool otherIsCharacter, const WorldVector3& point, const Vector3& normal) {
 	// Several sub-shape contacts with one body collapse into one touch.
 	m_native->touches.emplace(otherId, Native::Touch{sensor, otherIsCharacter, point, normal});
 }
@@ -379,7 +378,7 @@ void CharacterControllerComponent::diffTouches() {
 	while (it != impl.characterPairs.end() && it->first.first == self) {
 		if (m_native->touches.count(it->first.second) == 0) {
 			impl.characterEvents.push_back(
-				{false, self, it->first.second, it->second, Vector3(0.0f), Vector3(0.0f)});
+					{false, self, it->first.second, it->second, WorldVector3(0.0), Vector3(0.0f)});
 			it = impl.characterPairs.erase(it);
 		} else {
 			++it;

@@ -55,6 +55,25 @@ class SkeletalAnimationComponent : public ProcessScriptComponent {
 	 */
 	explicit SkeletalAnimationComponent(const std::string& modelPath);
 	/**
+	 * Builds a skeleton in code, for procedural rigs driven from scripts
+	 * (no clips). Joint i is named jointNames[i] and parented to parents[i]:
+	 * kRootParent for a root (Dart's -1 wraps to it), else an earlier joint.
+	 * Its rest pose is restPositions
+	 * (x, y, z per joint) and restRotations (x, y, z, w per joint), both
+	 * parent-local, and the bind pose is the rest pose, so a mesh skinned to
+	 * it is authored in the rest pose. Pose joints with
+	 * setJointLocalTransforms().
+	 * @throws std::invalid_argument when the arrays disagree in length, a
+	 *         name is empty or repeated, a parent is not an earlier joint, a
+	 *         value is not finite, a rotation is zero, or there are no joints
+	 *         or more than Skeleton::kMaxJoints.
+	 */
+	SkeletalAnimationComponent(const std::vector<std::string>& jointNames,
+			const std::vector<uint32_t>& parents, const std::vector<float>& restPositions,
+			const std::vector<float>& restRotations);
+	/** Parent index of a root joint in the joint-array constructor. */
+	static constexpr uint32_t kRootParent = 0xFFFFFFFFu;
+	/**
 	 * Uses an already loaded asset (tests, procedural rigs).
 	 * @throws std::invalid_argument when asset or its skeleton is null.
 	 */
@@ -160,6 +179,24 @@ class SkeletalAnimationComponent : public ProcessScriptComponent {
 	void setJointLocalRotations(
 			const std::vector<uint32_t>& joints, const std::vector<float>& rotationsXyzw);
 	/**
+	 * Sets many joints' parent-local position, rotation and scale in one
+	 * call: the per-frame path for procedural rigs. O(n) for n joints.
+	 *
+	 * @param joints Joint indices.
+	 * @param positionsXyz Positions, three floats per joint.
+	 * @param rotationsXyzw Quaternions packed x, y, z, w; four floats per joint.
+	 * @param scalesXyz Scales, three floats per joint; empty leaves scales
+	 *        unchanged.
+	 * @throws std::invalid_argument when an array's length does not match
+	 *         joints, or a value is non-finite, or a rotation is zero; nothing
+	 *         is applied then.
+	 * @throws std::out_of_range for an invalid joint index; nothing is
+	 *         applied then.
+	 */
+	void setJointLocalTransforms(const std::vector<uint32_t>& joints,
+			const std::vector<float>& positionsXyz, const std::vector<float>& rotationsXyzw,
+			const std::vector<float>& scalesXyz = {});
+	/**
 	 * Blends the joint's override with the animated pose: 0 keeps the
 	 * animation, 1 (the default) applies the override fully.
 	 * @throws std::out_of_range when the joint has no override.
@@ -186,7 +223,7 @@ class SkeletalAnimationComponent : public ProcessScriptComponent {
 	 * @throws std::out_of_range for an invalid joint index.
 	 * @throws std::logic_error when the component has no owner.
 	 */
-	Vector3 getJointWorldPosition(int32_t joint) const;
+	WorldVector3 getJointWorldPosition(int32_t joint) const;
 	/**
 	 * World rotation with scale removed from the basis.
 	 * @throws std::out_of_range for an invalid joint index.

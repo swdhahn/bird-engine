@@ -9,7 +9,8 @@ Terrain is a height field cut into chunks. One `HeightField` is the source of tr
 | Type | Header | Role |
 |------|--------|------|
 | `HeightField` | `terrain/HeightField.h` | Regular grid of heights in meters. Edits, bilinear queries, normals, and a full-resolution raycast. |
-| `TerrainNoise` | `terrain/TerrainNoise.h` | Seeded fractal noise used by `HeightField::generate`. |
+| `TerrainNoise` | `terrain/TerrainNoise.h` | Seeded fractal noise used by `HeightField::generate`. `sampleWorld` is the variant for unbounded worlds: precise far away and never repeating. |
+| `TerrainGenerator` | `terrain/TerrainGenerator.h` | Interface with which a game invents the ground of an endless world: see [Large Worlds](large_worlds.md). |
 | `TerrainMesher` | `terrain/TerrainMesher.h` | Chunk positions, normals and geomipmap index lists. Pure CPU; the tests call it directly. |
 | `TerrainLod` | `terrain/TerrainLod.h` | Picks a level per chunk from the viewer distance and keeps neighbors within one level. |
 | `TerrainSplatMap` | `terrain/TerrainSplatMap.h` | RGBA8 control map, four layers, normalized weights. |
@@ -62,7 +63,7 @@ A sharpness of zero leaves the splat weights unchanged. Any other value multipli
 
 Saving a scene with `SceneSerializer::saveSceneToFile` writes a sibling `BTRN` package and stores its path on the component as `terrainAsset`. The scene JSON also stores `lodDistance`, `collision` and `castShadows`. Those three override the values inside the package, so a scene can retune LOD or shadows without a new height field. Chunk layout and the collision flag cannot change after `init`.
 
-The package is little-endian. Heights are `uint16` quantized across `[minHeight, maxHeight]`; a flat field stores zeros and dequantizes with a height scale of zero. The splat block is RGBA8. Four layers follow, each with a tint, tiling, roughness, metallic and an albedo path. The reader rejects a bad magic, an unknown version, implausible dimensions, a truncated file and trailing bytes.
+The package is little-endian. Heights are `uint16` quantized across `[minHeight, maxHeight]`; a flat field stores zeros and dequantizes with a height scale of zero. Version 2 may add an apron: the samples just outside the field, which let neighboring tiles compute identical border normals. Version 1 files still load. The splat block is RGBA8. Four layers follow, each with a tint, tiling, roughness, metallic and an albedo path. The reader rejects a bad magic, an unknown version, implausible dimensions, a truncated file and trailing bytes.
 
 Chunk objects are ephemeral. `serializeEntityNode` skips them, so a saved scene does not contain a mesh child per chunk and a prefab diff does not treat those children as overrides. `init` builds the chunks again. An in-memory `serializeSceneToJson` has no scene directory; a terrain with no asset path then fails the save, because there is nowhere to put the package.
 
@@ -73,7 +74,7 @@ Chunk objects are ephemeral. `serializeEntityNode` skips them, so a saved scene 
 The following are deliberately not part of this terrain:
 
 - Texture arrays, extra samplers, a custom vertex stage, geomorphing and screen-space LOD.
-- Holes, navigation areas, collision streaming and editor brushes. Grass and trees are a separate system: see [Foliage](foliage.md), whose `scatterOnTerrain` reads the splat map. Terrain chunks are marked static for the [spatial partition](spatial_partition.md).
-- Skirts. Stitching already closes the cracks.
+- Holes, navigation areas and editor brushes. Terrain larger than one component streams in tiles: see [Large Worlds](large_worlds.md). Grass and trees are a separate system: see [Foliage](foliage.md), whose `scatterOnTerrain` reads the splat map. Terrain chunks are marked static for the [spatial partition](spatial_partition.md).
+- Skirts within a terrain. Stitching already closes the cracks; only the distant horizon tiles of a streamed world carry skirts.
 
 `buildNavMesh` bakes one level of detail for the whole field through the existing navmesh path. Coarser levels bake faster; finer levels follow the ground more closely.

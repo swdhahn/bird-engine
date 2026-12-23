@@ -44,7 +44,11 @@ set(BIRD_SCRIPT_HEADERS
     ${CMAKE_SOURCE_DIR}/src/foliage/FoliageMaterial.h
     ${CMAKE_SOURCE_DIR}/src/foliage/FoliagePrototype.h
     ${CMAKE_SOURCE_DIR}/src/foliage/FoliageInteractor.h
+    ${CMAKE_SOURCE_DIR}/src/foliage/FoliageScatter.h
     ${CMAKE_SOURCE_DIR}/src/foliage/FoliageSystem.h
+    ${CMAKE_SOURCE_DIR}/src/world/StreamingSource.h
+    ${CMAKE_SOURCE_DIR}/src/world/WorldStreamer.h
+    ${CMAKE_SOURCE_DIR}/src/world/StreamedWorld.h
     ${CMAKE_SOURCE_DIR}/src/scene/2D/ScreenObject.h
     ${CMAKE_SOURCE_DIR}/src/scene/2D/UILayout.h
     ${CMAKE_SOURCE_DIR}/src/scene/2D/UIEvents.h
@@ -93,6 +97,7 @@ set(BIRD_SCRIPT_HEADERS
     ${CMAKE_SOURCE_DIR}/src/animation/skeletal/RootMotion.h
     ${CMAKE_SOURCE_DIR}/src/animation/skeletal/SkeletalDebugDraw.h
     ${CMAKE_SOURCE_DIR}/src/animation/skeletal/SkeletalAnimationComponent.h
+    ${CMAKE_SOURCE_DIR}/src/animation/skeletal/SkinnedMeshArrays.h
     ${CMAKE_SOURCE_DIR}/src/animation/skeletal/BoneAttachmentComponent.h
     ${CMAKE_SOURCE_DIR}/src/serialization/PrefabManager.h
     ${CMAKE_SOURCE_DIR}/src/serialization/SceneSerializer.h

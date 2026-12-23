@@ -482,7 +482,8 @@ static TypeInfo translateType(CXType t) {
 			info.cat = TypeCat::GlmVec2;
 			return info;
 		}
-		if (canonStr == "glm::vec3" || startsWith(canonStr, "glm::vec<3, float")) {
+		if (canonStr == "glm::vec3" || startsWith(canonStr, "glm::vec<3, float") ||
+				canonStr == "glm::dvec3" || startsWith(canonStr, "glm::vec<3, double")) {
 			info.cat = TypeCat::GlmVec3;
 			return info;
 		}
@@ -1956,7 +1957,7 @@ static void writeFiles(const fs::path& outDir,
 
 	hdr << "// ---- GLM POD mirrors ----\n";
 	hdr << "typedef struct BVec2 { float x, y; } BVec2;\n";
-	hdr << "typedef struct BVec3 { float x, y, z; } BVec3;\n";
+	hdr << "typedef struct BVec3 { double x, y, z; } BVec3;\n";
 	hdr << "typedef struct BVec4 { float x, y, z, w; } BVec4;\n";
 	hdr << "typedef struct BQuat { float x, y, z, w; } BQuat;\n";
 	hdr << "typedef struct BMat3 { float m[9]; } BMat3;\n";
@@ -2017,7 +2018,7 @@ static void writeFiles(const fs::path& outDir,
 	src << "struct BirdScopedDartIsolate { explicit BirdScopedDartIsolate(void*) {} };\n";
 	src << "#endif\n\n";
 	src << "static inline glm::vec2 to_glm(BVec2 v) { return {v.x, v.y}; }\n";
-	src << "static inline glm::vec3 to_glm(BVec3 v) { return {v.x, v.y, v.z}; }\n";
+	src << "static inline glm::dvec3 to_glm(BVec3 v) { return {v.x, v.y, v.z}; }\n";
 	src << "static inline glm::vec4 to_glm(BVec4 v) { return {v.x, v.y, v.z, v.w}; }\n";
 	src << "static inline glm::quat to_glm(BQuat q) { return glm::quat(q.w, q.x, q.y, q.z); }\n";
 	src << "static inline glm::mat3 to_glm(const BMat3& m) {\n";
@@ -2028,6 +2029,7 @@ static void writeFiles(const fs::path& outDir,
 	src << "}\n";
 	src << "static inline BVec2 from_glm(const glm::vec2& v) { return {v.x, v.y}; }\n";
 	src << "static inline BVec3 from_glm(const glm::vec3& v) { return {v.x, v.y, v.z}; }\n";
+	src << "static inline BVec3 from_glm(const glm::dvec3& v) { return {v.x, v.y, v.z}; }\n";
 	src << "static inline BVec4 from_glm(const glm::vec4& v) { return {v.x, v.y, v.z, v.w}; }\n";
 	src << "static inline BQuat from_glm(const glm::quat& q) { return {q.x, q.y, q.z, q.w}; }\n";
 	src << "static inline BMat3 from_glm(const glm::mat3& m) {\n";
@@ -2383,10 +2385,11 @@ static void writeFile(const fs::path& outDir, const std::string& libName,
 	f << "final class BVec2 extends ffi.Struct {\n"
 	  << "  @ffi.Float() external double x;\n"
 	  << "  @ffi.Float() external double y;\n}\n\n";
+	// Doubles: the same struct carries directions (float) and world positions.
 	f << "final class BVec3 extends ffi.Struct {\n"
-	  << "  @ffi.Float() external double x;\n"
-	  << "  @ffi.Float() external double y;\n"
-	  << "  @ffi.Float() external double z;\n}\n\n";
+	  << "  @ffi.Double() external double x;\n"
+	  << "  @ffi.Double() external double y;\n"
+	  << "  @ffi.Double() external double z;\n}\n\n";
 	f << "final class BVec4 extends ffi.Struct {\n"
 	  << "  @ffi.Float() external double x;\n"
 	  << "  @ffi.Float() external double y;\n"
@@ -2716,7 +2719,7 @@ class Vector2 {
   String toString() => 'Vector2($x, $y)';
 }
 
-/// 3D floating-point vector mirroring `bird::Vector3` (`glm::vec3`).
+/// 3D floating-point vector mirroring `bird::Vector3` and `bird::WorldVector3`.
 class Vector3 {
   double x;
   double y;

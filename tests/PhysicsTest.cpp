@@ -509,7 +509,7 @@ TEST_F(CharacterTest, JumpsOnlyFromTheGround) {
 	float peak = 0;
 	for (int i = 0; i < 60; i++) {
 		run(1);
-		peak = std::max(peak, w.object->getWorldPosition().y);
+		peak = std::max(peak, static_cast<float>(w.object->getWorldPosition().y));
 		if (i == 5) EXPECT_FALSE(w.character->jump(5));	// airborne: refused
 	}
 	EXPECT_NEAR(peak - 1.0f, 5.0f * 5.0f / (2 * 9.81f), 0.15f);	 // v^2 / 2g
@@ -944,12 +944,12 @@ TEST_F(PhysicsTest, JointsDieWithTheirBodiesAndValidate) {
 TEST_F(PhysicsTest, InterpolationBlendsTheLastTwoPoses) {
 	Body ball = add(CollisionShape::sphere(0.5f), {0, 10, 0});
 	run(10);
-	const Vector3 previous = ball.object->getWorldPosition();
+	const WorldVector3 previous = ball.object->getWorldPosition();
 	run(1);
-	const Vector3 current = ball.object->getWorldPosition();
+	const WorldVector3 current = ball.object->getWorldPosition();
 	world().interpolate(0.25f);
 	const Vector3 drawn = Vector3(ball.object->getTransformMatrix()[3]);
-	EXPECT_NEAR(drawn.y, glm::mix(previous.y, current.y, 0.25f), 1e-4f);
+	EXPECT_NEAR(drawn.y, glm::mix(previous.y, current.y, 0.25), 1e-4);
 	EXPECT_EQ(ball.object->getWorldPosition(), current);	 // logic untouched
 	EXPECT_FLOAT_EQ(world().getInterpolationAlpha(), 0.25f);
 
@@ -987,7 +987,7 @@ TEST_F(CharacterTest, ImpulseAddsToSteeringAndLaunchesUpward) {
 	float peak = 0;
 	for (int i = 0; i < 40; i++) {
 		run(1);
-		peak = std::max(peak, w.object->getWorldPosition().y);
+		peak = std::max(peak, static_cast<float>(w.object->getWorldPosition().y));
 	}
 	EXPECT_NEAR(peak - 1.0f, 25.0f / (2 * 9.81f), 0.2f);
 	EXPECT_GT(w.object->getWorldPosition().z, 1.0f);  // still steering

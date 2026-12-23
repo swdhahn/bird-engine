@@ -44,10 +44,13 @@ Vector2 SerializedValue::asVec2(const Vector2& fallback) const {
 }
 
 Vector3 SerializedValue::asVec3(const Vector3& fallback) const {
-	if (auto* p = std::get_if<Vector3>(&m_data)) return *p;
+	return Vector3(asWorldVec3(WorldVector3(fallback)));
+}
+
+WorldVector3 SerializedValue::asWorldVec3(const WorldVector3& fallback) const {
+	if (auto* p = std::get_if<WorldVector3>(&m_data)) return *p;
 	if (auto* arr = std::get_if<Array>(&m_data); arr && arr->size() == 3) {
-		return Vector3((*arr)[0].asFloat(), (*arr)[1].asFloat(),
-					   (*arr)[2].asFloat());
+		return WorldVector3((*arr)[0].asDouble(), (*arr)[1].asDouble(), (*arr)[2].asDouble());
 	}
 	return fallback;
 }
@@ -120,8 +123,8 @@ bool SerializedValue::approxEquals(const SerializedValue& other,
 				   std::abs(a.y - b.y) <= epsilon;
 		}
 		case SerializedValueType::Vec3: {
-			const Vector3 a = asVec3();
-			const Vector3 b = other.asVec3();
+			const WorldVector3 a = asWorldVec3();
+			const WorldVector3 b = other.asWorldVec3();
 			return std::abs(a.x - b.x) <= epsilon &&
 				   std::abs(a.y - b.y) <= epsilon &&
 				   std::abs(a.z - b.z) <= epsilon;

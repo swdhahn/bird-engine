@@ -33,7 +33,7 @@ layout(binding = 3) uniform sampler2D customTexture3;
 layout(binding = 4) uniform sampler2D customTexture4;
 
 struct SurfaceInput {
-    vec3 worldPos;     // fragment position, world space
+    vec3 worldPos;     // fragment position relative to renderOrigin (globals.glsl)
     vec3 normal;       // interpolated vertex normal, normalized, facing the viewer
     vec2 uv;           // first texture coordinate
     vec4 tangent;      // xyz tangent, w handedness; zero when the mesh has none

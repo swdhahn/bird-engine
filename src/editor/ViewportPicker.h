@@ -13,11 +13,13 @@ namespace bird::editor {
  * World-space half-line defined by an origin and a unit direction vector.
  */
 struct Ray {
-	Vector3 origin{0.0f};
+	WorldVector3 origin{0.0};
 	Vector3 direction{0.0f, 0.0f, -1.0f};
 
 	/** Evaluates a point along the ray at parameter @p t. */
-	Vector3 at(float t) const { return origin + direction * t; }
+	WorldVector3 at(float t) const {
+		return origin + direction * t;
+	}
 };
 
 /**
@@ -29,7 +31,7 @@ struct PickHit {
 	/** Distance from the ray origin to the entry intersection point. */
 	float distance = 0.0f;
 	/** World-space intersection point. */
-	Vector3 point{0.0f};
+	WorldVector3 point{0.0};
 
 	explicit operator bool() const { return entity != nullptr; }
 };
@@ -66,8 +68,7 @@ class ViewportPicker {
 	 * @param outDistance Receives the non-negative hit distance along @p ray.
 	 * @return True if the ray intersects @p box in front of its origin.
 	 */
-	static bool intersectRayAABB(const Ray& ray, const AABB& box,
-								 float& outDistance);
+	static bool intersectRayAABB(const Ray& ray, const WorldAABB& box, float& outDistance);
 
 	/**
 	 * Computes the world-space AABB for @p entity.
@@ -80,9 +81,8 @@ class ViewportPicker {
 	 * @param defaultHalfExtent Half-extent fallback for non-mesh entities.
 	 * @return World-space bounding box.
 	 */
-	static AABB computeEntityBounds(
-		WorldObject* entity,
-		float defaultHalfExtent = kDefaultPickHalfExtent);
+	static WorldAABB computeEntityBounds(
+			WorldObject* entity, float defaultHalfExtent = kDefaultPickHalfExtent);
 
 	/**
 	 * Casts @p ray against every entity in @p rootScene (recursing into nested

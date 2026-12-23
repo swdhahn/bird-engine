@@ -12,7 +12,10 @@
 //                       w macro-variation strength (0 unchanged, 1 full)
 #include "include/custom_material.glsl"
 
+// Lattice points repeat every 256 cells, which keeps the sine argument small and
+// lets uvs wrap (see worldUv).
 float hash(vec2 p) {
+    p = mod(p, 256.0);
     return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
 }
 
@@ -32,13 +35,25 @@ float sideWeight(vec3 normal) {
     return smoothstep(start, end, slope);
 }
 
-// World-space UV in texture repeats: top-down XZ, blended toward the
+// Projection plane coordinates in meters: top-down XZ, blended toward the
 // dominant vertical axis so cliffs receive the same texture upright.
-vec2 layerUv(vec3 worldPos, vec3 normal, float tiling) {
+vec2 projectSurface(vec3 worldPos, vec3 normal) {
     vec2 side = abs(normal.x) > abs(normal.z) ? worldPos.zy : worldPos.xy;
-    vec2 projected = mix(worldPos.xz, side, sideWeight(normal));
-    return projected / max(tiling, 1e-3);
+    return mix(worldPos.xz, side, sideWeight(normal));
 }
+
+// Texture repeats at a projected position. The render origin is a multiple of
+// 2048 m, so adding it modulo 256 repeats keeps textures and noise in place
+// when the origin moves, without the precision loss of large uvs.
+vec2 worldUv(vec2 projected, vec2 projectedOrigin, float tiling) {
+    float t = max(tiling, 1e-3);
+    return projected / t + mod(projectedOrigin / t, 256.0);
+}
+
+// Height-blend noise repeats with the layer textures, a few meters apart. Far
+// ground cannot show it, so its 16 hashes fade out over this range (meters).
+const float HEIGHT_BLEND_NEAR = 120.0;
+const float HEIGHT_BLEND_FAR = 200.0;
 
 vec3 layerAlbedo(sampler2D albedoMap, vec4 params, vec4 tint, vec2 uv) {
     vec3 color = tint.rgb;
@@ -46,8 +61,9 @@ vec3 layerAlbedo(sampler2D albedoMap, vec4 params, vec4 tint, vec2 uv) {
     return color;
 }
 
-vec4 blendHeights(vec4 weights, vec2 uv0, vec2 uv1, vec2 uv2, vec2 uv3) {
-    float sharpness = customParams[8].x;
+vec4 blendHeights(vec4 weights, vec2 uv0, vec2 uv1, vec2 uv2, vec2 uv3, float viewDistance) {
+    float sharpness = customParams[8].x *
+                      (1.0 - smoothstep(HEIGHT_BLEND_NEAR, HEIGHT_BLEND_FAR, viewDistance));
     if (abs(sharpness) < 1e-5) return weights;
     weights.r *= exp(sharpness * (valueNoise(uv0) - 0.5));
     weights.g *= exp(sharpness * (valueNoise(uv1) - 0.5));
@@ -57,13 +73,18 @@ vec4 blendHeights(vec4 weights, vec2 uv0, vec2 uv1, vec2 uv2, vec2 uv3) {
 }
 
 SurfaceSample surface(SurfaceInput i) {
-    vec2 uv0 = layerUv(i.worldPos, i.normal, customParams[0].x);
-    vec2 uv1 = layerUv(i.worldPos, i.normal, customParams[1].x);
-    vec2 uv2 = layerUv(i.worldPos, i.normal, customParams[2].x);
-    vec2 uv3 = layerUv(i.worldPos, i.normal, customParams[3].x);
+    vec2 projected = projectSurface(i.worldPos, i.normal);
+    vec2 origin = projectSurface(renderOrigin.xyz, i.normal);
+    vec2 uv0 = worldUv(projected, origin, customParams[0].x);
+    vec2 uv1 = worldUv(projected, origin, customParams[1].x);
+    vec2 uv2 = worldUv(projected, origin, customParams[2].x);
+    vec2 uv3 = worldUv(projected, origin, customParams[3].x);
 
-    vec4 w = texture(customTexture0, i.uv);
-    w = blendHeights(w, uv0, uv1, uv2, uv3);
+    // uv 0 and 1 fall on the centers of the border texels, so neighboring
+    // world tiles, which share them, blend without a seam.
+    vec2 controlSize = vec2(textureSize(customTexture0, 0));
+    vec4 w = texture(customTexture0, (i.uv * (controlSize - 1.0) + 0.5) / controlSize);
+    w = blendHeights(w, uv0, uv1, uv2, uv3, distance(i.worldPos, viewPos.xyz));
     w /= max(w.r + w.g + w.b + w.a, 1e-4);
 
     vec3 albedo =
@@ -73,7 +94,7 @@ SurfaceSample surface(SurfaceInput i) {
         w.a * layerAlbedo(customTexture4, customParams[3], customParams[7], uv3);
 
     float macro = clamp(customParams[8].w, 0.0, 1.0);
-    float variation = 0.85 + 0.30 * valueNoise(i.worldPos.xz * 0.03);
+    float variation = 0.85 + 0.30 * valueNoise(i.worldPos.xz * 0.03 + mod(renderOrigin.xz * 0.03, 256.0));
     albedo *= mix(1.0, variation, macro);
 
     SurfaceSample s;
