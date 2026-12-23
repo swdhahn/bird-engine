@@ -54,6 +54,8 @@ struct GLCapabilities {
 	 * or ARB_multi_draw_indirect with ARB_base_instance). Never on ES or WebGL.
 	 */
 	bool multiDrawIndirect = false;
+	/** Slices of RGBA16F 3D textures are color-renderable, for volumetric fog. */
+	bool volumetricFog = false;
 
 	/** @return true for OpenGL ES and WebGL contexts. */
 	bool isEmbedded() const { return family != GLApiFamily::Desktop; }

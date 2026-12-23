@@ -38,6 +38,15 @@ float filterShadow(bool directional, int index, vec3 tileCoord, float texel) {
     return lit / 9.0;
 }
 
+// Atlas tile coordinates and biased depth of a point; false outside the tile.
+bool shadowTileCoord(int index, vec3 P, GpuLight light, out vec3 coord) {
+    vec4 clip = shadowMatrices[index] * vec4(P, 1.0);
+    coord = clip.xyz / clip.w * 0.5 + 0.5;
+    if (any(lessThan(coord, vec3(0.0))) || any(greaterThan(coord, vec3(1.0)))) return false;
+    coord.z -= light.shadowParams.z * (shadowMatrixParams[index].y > 0.5 ? 0.00002 : 0.0002);
+    return true;
+}
+
 // Projects a normal-offset receiver into one shadow matrix and filters.
 float sampleShadowMatrix(bool directional, int index, vec3 P, vec3 N,
                          float distanceToLight, GpuLight light) {
@@ -46,35 +55,44 @@ float sampleShadowMatrix(bool directional, int index, vec3 P, vec3 N,
     float worldTexel =
         perspectiveProjection ? params.x * distanceToLight : params.x;
     vec3 offsetP = P + N * (light.shadowParams.w * worldTexel);
-    vec4 clip = shadowMatrices[index] * vec4(offsetP, 1.0);
-    vec3 coord = clip.xyz / clip.w * 0.5 + 0.5;
-    if (any(lessThan(coord, vec3(0.0))) || any(greaterThan(coord, vec3(1.0)))) {
-        return 1.0;
-    }
-    float depthBias = light.shadowParams.z *
-                      (perspectiveProjection ? 0.00002 : 0.0002);
-    coord.z -= depthBias;
+    vec3 coord;
+    if (!shadowTileCoord(index, offsetP, light, coord)) return 1.0;
     float texel = directional ? shadowInfo.y : shadowInfo.z;
     return filterShadow(directional, index, coord, texel);
 }
 
-// Visibility in [0, 1] of light at world position P.
-float lightShadow(GpuLight light, vec3 P, vec3 N) {
+// Shadow matrix of a light that covers P, or -1 when nothing shadows P there.
+int shadowMatrixIndex(GpuLight light, vec3 P) {
     int base = int(light.shadowParams.y);
-    if (base < 0) return 1.0;
+    if (base < 0) return -1;
     float type = light.colorType.w;
     if (type == LIGHT_DIRECTIONAL) {
         int cascadeCount = int(shadowInfo.x);
         float viewDepth = -(view * vec4(P, 1.0)).z;
         for (int c = 0; c < cascadeCount; c++) {
-            if (viewDepth < cascadeSplits[c]) {
-                return sampleShadowMatrix(true, base + c, P, N, 0.0, light);
-            }
+            if (viewDepth < cascadeSplits[c]) return base + c;
         }
-        return 1.0;
+        return -1;
     }
-    vec3 fromLight = P - light.positionRange.xyz;
-    int index = base;
-    if (type == LIGHT_POINT) index += selectCubeFace(fromLight);
-    return sampleShadowMatrix(false, index, P, N, length(fromLight), light);
+    return type == LIGHT_POINT ? base + selectCubeFace(P - light.positionRange.xyz) : base;
+}
+
+// Visibility in [0, 1] of light at world position P.
+float lightShadow(GpuLight light, vec3 P, vec3 N) {
+    int index = shadowMatrixIndex(light, P);
+    if (index < 0) return 1.0;
+    bool directional = light.colorType.w == LIGHT_DIRECTIONAL;
+    float distanceToLight = directional ? 0.0 : length(P - light.positionRange.xyz);
+    return sampleShadowMatrix(directional, index, P, N, distanceToLight, light);
+}
+
+// lightShadow for a point in the air, with one sample instead of nine.
+float lightShadowSingle(GpuLight light, vec3 P) {
+    int index = shadowMatrixIndex(light, P);
+    vec3 coord;
+    if (index < 0 || !shadowTileCoord(index, P, light, coord)) return 1.0;
+    vec4 rect = shadowAtlasRects[index];
+    coord.xy = rect.xy + coord.xy * rect.zw;
+    return light.colorType.w == LIGHT_DIRECTIONAL ? texture(directionalShadowAtlas, coord)
+                                                  : texture(localShadowAtlas, coord);
 }

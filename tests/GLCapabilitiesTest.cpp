@@ -41,6 +41,9 @@ TEST(GLCapabilities, Desktop41HasCoreFeaturesButNoDebugOutput) {
 	EXPECT_TRUE(newest.gpuCulling);
 	newest.disable("gpuCulling");
 	EXPECT_FALSE(newest.gpuCulling);
+	EXPECT_TRUE(caps.volumetricFog);
+	newest.disable("volumetricFog");
+	EXPECT_FALSE(newest.volumetricFog);
 }
 
 TEST(GLCapabilities, Es30BaselineNeedsExtensionsForOptionalFeatures) {
@@ -52,6 +55,7 @@ TEST(GLCapabilities, Es30BaselineNeedsExtensionsForOptionalFeatures) {
 	EXPECT_FALSE(caps.linearDepthFiltering);
 	EXPECT_FALSE(caps.geometryShaders);
 	EXPECT_FALSE(caps.debugOutput);
+	EXPECT_FALSE(caps.volumetricFog);
 
 	const auto extended = GLCapabilities::derive(
 		context(GLApiFamily::ES, 3, 0,
@@ -59,6 +63,7 @@ TEST(GLCapabilities, Es30BaselineNeedsExtensionsForOptionalFeatures) {
 				 "GL_EXT_sRGB_write_control", "GL_KHR_debug"}));
 	EXPECT_TRUE(extended.depthClamp);
 	EXPECT_TRUE(extended.halfFloatRenderTargets);
+	EXPECT_TRUE(extended.volumetricFog);
 	EXPECT_TRUE(extended.srgbWriteControl);
 	EXPECT_TRUE(extended.debugOutput);
 }

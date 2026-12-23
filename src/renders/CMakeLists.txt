@@ -36,6 +36,8 @@ add_library(
   generic/GpuLayouts.h
   generic/RenderQueue.h
   generic/RenderQueue.cpp
+  generic/Fog.h
+  generic/Fog.cpp
   generic/LightList.h
   generic/LightList.cpp
   generic/ShadowAtlas.h

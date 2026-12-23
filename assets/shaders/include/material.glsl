@@ -25,6 +25,7 @@ const uint TEX_OCCLUSION = 8u;
 const uint TEX_EMISSIVE = 16u;
 const uint FLAG_ALPHA_TEST = 1u;
 const uint FLAG_UNLIT = 2u;
+const uint FLAG_ADDITIVE = 4u;
 
 struct SurfaceSample {
     vec4 albedo;      // linear rgb, alpha

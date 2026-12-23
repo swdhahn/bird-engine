@@ -31,6 +31,10 @@ constexpr uint32_t UBO_BINDING_SKINNING = 4;
 constexpr uint32_t UBO_BINDING_CUSTOM_MATERIAL = 5;
 /** Wind, foliage interactors and the trample region (include/foliage_wind_block.glsl). */
 constexpr uint32_t UBO_BINDING_WIND = 6;
+/** Camera fog (include/fog.glsl). */
+constexpr uint32_t UBO_BINDING_FOG = 7;
+/** Local fog volumes (fog_scatter.frag). */
+constexpr uint32_t UBO_BINDING_FOG_VOLUMES = 8;
 
 constexpr uint32_t SAMPLER_BINDING_GBUFFER_ALBEDO = 5;
 constexpr uint32_t SAMPLER_BINDING_GBUFFER_NORMAL = 6;
@@ -42,6 +46,8 @@ constexpr uint32_t SAMPLER_BINDING_IBL_PREFILTER = 11;
 constexpr uint32_t SAMPLER_BINDING_IBL_BRDF_LUT = 12;
 /** Foliage trample map, sampled by foliage vertex stages. */
 constexpr uint32_t SAMPLER_BINDING_TRAMPLE = 13;
+/** Volumetric fog grid (3D), sampled by include/fog.glsl. */
+constexpr uint32_t SAMPLER_BINDING_FOG_GRID = 14;
 
 /** Number of roughness mip levels in the specular prefiltered cubemap. */
 constexpr uint32_t IBL_PREFILTER_MIP_LEVELS = 5;
@@ -93,7 +99,9 @@ enum MaterialTextureBits : uint32_t {
 /** Bit positions within MaterialUBOData::flags. */
 enum MaterialFlagBits : uint32_t {
 	MATERIAL_FLAG_ALPHA_TEST = 1u << 0,
-	MATERIAL_FLAG_UNLIT = 1u << 1
+	MATERIAL_FLAG_UNLIT = 1u << 1,
+	/** Adds light to the background, so fog dims it without tinting. */
+	MATERIAL_FLAG_ADDITIVE = 1u << 2
 };
 
 /** Metallic-roughness PBR parameters (binding 1). */
@@ -252,7 +260,10 @@ static_assert(sizeof(IBLPrefilterPushConstants) == 80, "push constant drift");
 
 /** Per-emitter push constants for batched particle rendering (16 bytes). */
 struct ParticlePushConstants {
-	/** x = 1.0 when sampling a sprite texture, 0.0 for procedural soft circle. */
+	/**
+	 * x = 1.0 when sampling a sprite texture, 0.0 for procedural soft circle,
+	 * y = 1.0 for additive blending.
+	 */
 	Vector4 params;
 };
 static_assert(sizeof(ParticlePushConstants) == 16, "push constant drift");
@@ -292,6 +303,52 @@ struct WindUBOData {
 };
 static_assert(offsetof(WindUBOData, interactors) == 64, "std140 drift");
 static_assert(sizeof(WindUBOData) == 384, "std140 drift");
+
+/** Camera fog (binding 7); built by bird::fog::resolve. */
+struct FogUBOData {
+	/** rgb = scattered ambient light, w = blend toward the sky's color. */
+	Vector4 color;
+	/** x = haze per meter, y = extra below a height, z = height, w = falloff rate. */
+	Vector4 density;
+	/** x = start distance, y = greatest opacity, z = amount over the sky, w = anisotropy. */
+	Vector4 shape;
+	/** rgb = sunlight times scattering, w = scattering. */
+	Vector4 sunColor;
+	/** xyz = unit direction toward the sun. */
+	Vector4 sunDirection;
+	/** x = grid distance (m), y = 1 when filled, z = slices, w = 1 when fog is on. */
+	Vector4 grid;
+	/** x = noise strength, y = noise cells per meter. */
+	Vector4 noise;
+	/** xyz = noise cell coordinates of the render origin. */
+	Vector4 noiseOffset;
+};
+static_assert(offsetof(FogUBOData, grid) == 80, "std140 drift");
+static_assert(sizeof(FogUBOData) == 128, "std140 drift");
+
+/** Local fog volumes drawn at once. */
+constexpr uint32_t MAX_FOG_VOLUMES = 16;
+
+/** One local fog volume (std140, 96 bytes). */
+struct GpuFogVolume {
+	/** Rows of the world-to-volume transform. */
+	Vector4 worldToLocal[3];
+	/** xyz = half size, w = 1 for spheres. */
+	Vector4 halfSizeShape;
+	/** rgb = tint of scattered light, w = density per meter. */
+	Vector4 colorDensity;
+	/** x = edge softness (m), y = height falloff rate. */
+	Vector4 params;
+};
+static_assert(sizeof(GpuFogVolume) == 96, "std140 drift");
+
+/** Local fog volumes (binding 8); built by bird::fog::buildVolumesBlock. */
+struct FogVolumesUBOData {
+	GpuFogVolume volumes[MAX_FOG_VOLUMES];
+	/** x = volume count. */
+	int32_t counts[4];
+};
+static_assert(sizeof(FogVolumesUBOData) == 96 * MAX_FOG_VOLUMES + 16, "std140 drift");
 
 /** Per-draw foliage constants (include/foliage_common.glsl, 128 bytes). */
 struct FoliagePushConstants {

@@ -14,6 +14,7 @@
 #include "../physics/CharacterControllerComponent.h"
 #include "../physics/RigidBodyComponent.h"
 #include "../renders/generic/Material.h"
+#include "../scene/components/FogVolumeComponent.h"
 #include "../scene/components/LightComponent.h"
 #include "../scene/components/MeshComponent.h"
 #include "../scene/components/ParticleEmitter.h"
@@ -564,6 +565,22 @@ void registerBuiltinComponents() {
 				b.field("shadowNormalBias", &LightComponent::getShadowNormalBias,
 						&LightComponent::setShadowNormalBias);
 			});
+
+		// -------------------------------------------------- FogVolumeComponent
+		reg.registerComponent<FogVolumeComponent>(
+				"FogVolumeComponent", [](ComponentMetaBuilder<FogVolumeComponent>& b) {
+					b.enumField<FogVolumeShape>(
+							"shape", [](const FogVolumeComponent& f) { return f.getShape(); },
+							[](FogVolumeComponent& f, FogVolumeShape shape) { f.setShape(shape); });
+					b.field("size", &FogVolumeComponent::getSize, &FogVolumeComponent::setSize);
+					b.field("color", &FogVolumeComponent::getColor, &FogVolumeComponent::setColor);
+					b.field("density", &FogVolumeComponent::getDensity,
+							&FogVolumeComponent::setDensity);
+					b.field("edgeSoftness", &FogVolumeComponent::getEdgeSoftness,
+							&FogVolumeComponent::setEdgeSoftness);
+					b.field("heightFalloff", &FogVolumeComponent::getHeightFalloff,
+							&FogVolumeComponent::setHeightFalloff);
+				});
 
 		// ------------------------------------------------------- MeshComponent
 		reg.registerComponent<MeshComponent>(

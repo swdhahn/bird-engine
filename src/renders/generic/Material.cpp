@@ -141,6 +141,7 @@ MaterialUBOData Material::buildGpuData() const {
 		data.flags |= MATERIAL_FLAG_ALPHA_TEST;
 	}
 	if (m_domain == MaterialDomain::Unlit) data.flags |= MATERIAL_FLAG_UNLIT;
+	if (m_blendMode == BlendMode::Additive) data.flags |= MATERIAL_FLAG_ADDITIVE;
 	return data;
 }
 

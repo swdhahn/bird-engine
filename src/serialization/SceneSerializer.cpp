@@ -74,15 +74,37 @@ void deserializeTransform(WorldObject& entity, Archive& ar) {
 	}
 }
 
+/** Reads or writes the saved settings; fields missing from a file keep their values. */
+void archiveEnvironment(WorldEnvironment& env, Archive& ar) {
+	ar.field("clearColor", env.clearColor);
+	ar.field("ambientColor", env.ambientColor);
+	ar.field("ambientIntensity", env.ambientIntensity);
+	ar.field("exposure", env.exposure);
+	ar.field("debugView", env.debugView);
+	ar.field("fogEnabled", env.fogEnabled);
+	ar.field("fogColor", env.fogColor);
+	ar.field("fogSkyBlend", env.fogSkyBlend);
+	ar.field("fogDensity", env.fogDensity);
+	ar.field("fogStart", env.fogStart);
+	ar.field("fogHeightDensity", env.fogHeightDensity);
+	ar.field("fogHeight", env.fogHeight);
+	ar.field("fogHeightFalloff", env.fogHeightFalloff);
+	ar.field("fogSunScattering", env.fogSunScattering);
+	ar.field("fogAnisotropy", env.fogAnisotropy);
+	ar.field("fogMaxOpacity", env.fogMaxOpacity);
+	ar.field("fogSkyAmount", env.fogSkyAmount);
+	ar.fieldEnum("volumetricFogMode", env.volumetricFogMode);
+	ar.fieldEnum("volumetricFogQuality", env.volumetricFogQuality);
+	ar.field("volumetricFogDistance", env.volumetricFogDistance);
+	ar.field("volumetricFogNoise", env.volumetricFogNoise);
+	ar.field("volumetricFogNoiseScale", env.volumetricFogNoiseScale);
+}
+
 void serializeCameraData(const Camera& cam, Archive& ar) {
 	if (ar.beginObject("camera")) {
 		// getWorldEnvironment() is non-const on Camera; read-only access here.
 		WorldEnvironment env = const_cast<Camera&>(cam).getWorldEnvironment();
-		ar.field("clearColor", env.clearColor);
-		ar.field("ambientColor", env.ambientColor);
-		ar.field("ambientIntensity", env.ambientIntensity);
-		ar.field("exposure", env.exposure);
-		ar.field("debugView", env.debugView);
+		archiveEnvironment(env, ar);
 		ar.endObject();
 	}
 }
@@ -90,11 +112,7 @@ void serializeCameraData(const Camera& cam, Archive& ar) {
 void deserializeCameraData(Camera& cam, Archive& ar) {
 	if (ar.beginObject("camera")) {
 		WorldEnvironment env = cam.getWorldEnvironment();
-		ar.field("clearColor", env.clearColor);
-		ar.field("ambientColor", env.ambientColor);
-		ar.field("ambientIntensity", env.ambientIntensity);
-		ar.field("exposure", env.exposure);
-		ar.field("debugView", env.debugView);
+		archiveEnvironment(env, ar);
 		cam.setWorldEnvironment(env);
 		ar.endObject();
 	}
