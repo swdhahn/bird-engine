@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <tuple>
 
 #include "FoliagePrototype.h"
 
@@ -68,6 +69,25 @@ std::vector<FoliageLodBand> lodBands(
 		bands.push_back(band);
 	}
 	return bands;
+}
+
+std::vector<FoliageDrawBatch> batchDraws(std::vector<FoliageDraw>& draws) {
+	draws.erase(std::remove_if(draws.begin(), draws.end(),
+						[](const FoliageDraw& draw) { return draw.instanceCount == 0; }),
+			draws.end());
+	auto key = [](const FoliageDraw& draw) {
+		return std::make_tuple(draw.prototype, draw.lod, draw.band);
+	};
+	std::stable_sort(draws.begin(), draws.end(),
+			[&key](const FoliageDraw& a, const FoliageDraw& b) { return key(a) < key(b); });
+	std::vector<FoliageDrawBatch> batches;
+	for (uint32_t i = 0; i < draws.size(); i++) {
+		if (batches.empty() || key(draws[batches.back().first]) != key(draws[i])) {
+			batches.push_back(FoliageDrawBatch{i, 0});
+		}
+		batches.back().count++;
+	}
+	return batches;
 }
 
 uint32_t keptPrefix(const std::vector<FoliageInstance>& rankSorted, float density) {

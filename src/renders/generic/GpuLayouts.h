@@ -320,6 +320,19 @@ struct TramplePushConstants {
 };
 static_assert(sizeof(TramplePushConstants) == 32, "push constant drift");
 
+/**
+ * One indirect draw command (GL DrawElementsIndirectCommand), read by
+ * glMultiDrawElementsIndirect from a GL_DRAW_INDIRECT_BUFFER.
+ */
+struct IndirectDrawCommand {
+	uint32_t count = 0;
+	uint32_t instanceCount = 0;
+	uint32_t firstIndex = 0;
+	int32_t baseVertex = 0;
+	uint32_t baseInstance = 0;
+};
+static_assert(sizeof(IndirectDrawCommand) == 20, "indirect command layout");
+
 /** Impostor frame bake (impostor_bake.vert and .frag, 80 bytes). */
 struct ImpostorBakePushConstants {
 	Matrix4 viewProjection;

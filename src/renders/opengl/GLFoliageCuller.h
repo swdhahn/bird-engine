@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "../../foliage/FoliageCulling.h"
+#include "../generic/GpuLayouts.h"
 
 namespace bird::gl {
 
@@ -46,7 +47,7 @@ class GLFoliageCuller {
 	struct Output {
 		/** First record in visibleBuffer(). */
 		uint32_t firstVisible = 0;
-		/** First DrawElementsIndirectCommand in commandBuffer(). */
+		/** First IndirectDrawCommand in commandBuffer(). */
 		uint32_t firstCommand = 0;
 	};
 
@@ -103,13 +104,6 @@ class GLFoliageCuller {
 		uint32_t first;
 		uint32_t count;
 	};
-	struct Command {
-		uint32_t indexCount;
-		uint32_t instanceCount;
-		uint32_t firstIndex;
-		int32_t baseVertex;
-		uint32_t baseInstance;
-	};
 	/** Mirrors Run in foliage_cull.comp (std430). */
 	struct GpuRun {
 		std::array<Vector4, 6> planes;
@@ -124,7 +118,6 @@ class GLFoliageCuller {
 		uint32_t commandCount;
 	};
 	static_assert(sizeof(GpuRun) == 192, "foliage_cull.comp Run layout drift");
-	static_assert(sizeof(Command) == 20, "indirect command layout drift");
 
 	/** Reserves bytes in a stream and uploads data (when not null). @return Byte offset. */
 	static uint32_t append(Stream& stream, const void* data, size_t bytes);
@@ -138,7 +131,7 @@ class GLFoliageCuller {
 	std::vector<uint32_t> m_instanceBuffers;
 	std::vector<uint32_t> m_segmentCounts;
 	std::vector<Segment> m_segments;
-	std::vector<Command> m_commands;
+	std::vector<IndirectDrawCommand> m_commands;
 	std::vector<Output> m_outputs;
 	uint32_t m_visibleRecords = 0;
 };

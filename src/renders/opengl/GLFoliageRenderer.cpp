@@ -116,6 +116,7 @@ GLFoliageRenderer::~GLFoliageRenderer() {
 	}
 	glDeleteTextures(2, m_trampleTextures);
 	glDeleteFramebuffers(2, m_trampleFramebuffers);
+	if (m_indirectBuffer != 0) glDeleteBuffers(1, &m_indirectBuffer);
 	glDeleteTextures(1, &m_trampleDummy);
 }
 
@@ -275,6 +276,7 @@ void GLFoliageRenderer::prepareFrame(const std::vector<FoliageSystem*>& systems,
 	if (m_culler) m_culler->beginFrame();
 	m_impostorBakesThisFrame = 0;
 	m_uploadBudget = kUploadsPerFrame;
+	m_indirectCursor = 0;
 	for (auto& [system, gpu] : m_systems) {
 		(void)system;
 		gpu.cameraDraws.clear();
@@ -599,24 +601,59 @@ void GLFoliageRenderer::bakeImpostor(FoliagePrototype& prototype, GLRenderState&
 
 // ---------------------------------------------------------------- draws
 
-void GLFoliageRenderer::collectRuns(SystemGpu& gpu, const std::vector<FoliageDraw>& draws) {
-	// The list is sorted, so draws sharing every piece of state are adjacent:
-	// a run binds program, material, uniforms and mesh once.
-	for (size_t begin = 0; begin < draws.size();) {
-		const FoliageDraw& first = draws[begin];
-		size_t end = begin + 1;
-		while (end < draws.size() && draws[end].prototype == first.prototype &&
-				draws[end].lod == first.lod && draws[end].band == first.band) {
-			end++;
+void GLFoliageRenderer::collectRuns(SystemGpu& gpu, std::vector<FoliageDraw>& draws) {
+	for (const FoliageDrawBatch& batch : foliage::batchDraws(draws)) {
+		const FoliageDraw& first = draws[batch.first];
+		if (first.prototype >= gpu.prototypes.size()) continue;
+		const PrototypeGpu& entry = gpu.prototypes[first.prototype];
+		if (entry.prototype != nullptr && entry.vbo != 0 && entry.ready) {
+			m_runs.push_back({&gpu, &entry, &first, batch.count});
 		}
-		if (first.prototype < gpu.prototypes.size()) {
-			const PrototypeGpu& entry = gpu.prototypes[first.prototype];
-			if (entry.prototype != nullptr && entry.vbo != 0 && entry.ready) {
-				m_runs.push_back({&gpu, &entry, &draws[begin], end - begin});
-			}
-		}
-		begin = end;
 	}
+}
+
+void GLFoliageRenderer::uploadCommands() {
+	m_commands.clear();
+	for (Run& run : m_runs) {
+		run.firstCommand = m_commands.size();
+		const auto addDraws = [&](uint32_t indices) {
+			for (size_t i = 0; i < run.drawCount; i++) {
+				IndirectDrawCommand command;
+				command.count = indices;
+				command.instanceCount = run.draws[i].instanceCount;
+				command.baseInstance = run.draws[i].firstInstance;
+				m_commands.push_back(command);
+			}
+		};
+		const uint32_t lod = run.draws[0].lod;
+		if (lod == FOLIAGE_IMPOSTOR_LOD) {
+			addDraws(6);
+			continue;
+		}
+		for (const auto& mesh : run.entry->prototype->getLodMeshes(lod)) {
+			addDraws(indexCount(*mesh));
+		}
+	}
+
+	const size_t bytes = m_commands.size() * sizeof(IndirectDrawCommand);
+	if (m_indirectBuffer == 0) glGenBuffers(1, &m_indirectBuffer);
+	glBindBuffer(GL_DRAW_INDIRECT_BUFFER, m_indirectBuffer);
+	// The camera and every shadow view append their commands to one buffer,
+	// which is orphaned (reallocated) once per frame, or when it must grow, so
+	// a write never waits on draws still reading earlier commands.
+	const bool grow = m_indirectCursor + bytes > m_indirectCapacity;
+	if (grow) {
+		m_indirectCapacity = std::max({m_indirectCapacity * 2, bytes * 4, size_t{64} * 1024});
+	}
+	if (grow || m_indirectCursor == 0) {
+		glBufferData(GL_DRAW_INDIRECT_BUFFER, static_cast<GLsizeiptr>(m_indirectCapacity), nullptr,
+				GL_STREAM_DRAW);
+		m_indirectCursor = 0;
+	}
+	glBufferSubData(GL_DRAW_INDIRECT_BUFFER, static_cast<GLintptr>(m_indirectCursor),
+			static_cast<GLsizeiptr>(bytes), m_commands.data());
+	m_indirectListBase = m_indirectCursor;
+	m_indirectCursor += bytes;
 }
 
 void GLFoliageRenderer::cullRuns(const Frustum& frustum) {
@@ -663,7 +700,10 @@ void GLFoliageRenderer::drawRuns(
 		for (size_t i = 0; i < run.drawCount; i++) instances += run.draws[i].instanceCount;
 	}
 	m_gpuCulledView = m_culler && instances >= kMinimumGpuCulledInstances;
+	const bool multiDraw = !m_gpuCulledView && GLCapabilities::current().multiDrawIndirect;
+	m_commands.clear();
 	if (m_gpuCulledView) cullRuns(frustum);
+	if (multiDraw) uploadCommands();
 	bindTrampleForSampling();
 	FoliagePushConstants push{};
 	push.viewProjection = viewProjection;
@@ -671,6 +711,7 @@ void GLFoliageRenderer::drawRuns(
 	for (size_t i = 0; i < m_runs.size(); i++) drawRun(i, push, shadow, state);
 	glBindVertexArray(0);
 	glBindBuffer(GL_ARRAY_BUFFER, 0);
+	if (m_gpuCulledView || multiDraw) glBindBuffer(GL_DRAW_INDIRECT_BUFFER, 0);
 	m_runs.clear();
 }
 
@@ -679,6 +720,8 @@ void GLFoliageRenderer::submitRun(
 	const Run& run = m_runs[index];
 	glBindVertexArray(vaoFor(mesh));
 	const Vector3& origin = run.system->offset;
+	uint64_t instances = 0;
+	for (size_t i = 0; i < run.drawCount; i++) instances += run.draws[i].instanceCount;
 	glVertexAttrib3f(GLMesh::ATTRIBUTE_INSTANCE_ORIGIN, origin.x, origin.y, origin.z);
 #ifndef BIRD_GL_ES
 	if (m_gpuCulledView) {
@@ -686,18 +729,26 @@ void GLFoliageRenderer::submitRun(
 		glBindBuffer(GL_ARRAY_BUFFER, m_culler->visibleBuffer());
 		setInstanceStream(output.firstVisible);
 		glBindBuffer(GL_DRAW_INDIRECT_BUFFER, m_culler->commandBuffer());
-		const uintptr_t offset = (uintptr_t{output.firstCommand} + subMesh) * 5 * sizeof(uint32_t);
+		const uintptr_t offset = (uintptr_t{output.firstCommand} + subMesh) *
+								 sizeof(IndirectDrawCommand);
 		glDrawElementsIndirect(
 				GL_TRIANGLES, GL_UNSIGNED_INT, reinterpret_cast<const void*>(offset));
 		// The surviving count stays on the GPU; the chunks' total bounds it.
-		uint64_t instances = 0;
-		for (size_t i = 0; i < run.drawCount; i++) instances += run.draws[i].instanceCount;
 		frame_stats::recordDraw(indices / 3 * instances);
 		return;
 	}
 #endif
-	(void)subMesh;
 	glBindBuffer(GL_ARRAY_BUFFER, run.entry->vbo);
+	if (!m_commands.empty()) {
+		// Each command's base instance selects its chunk in the stream.
+		setInstanceStream(0);
+		glBindBuffer(GL_DRAW_INDIRECT_BUFFER, m_indirectBuffer);
+		const size_t first = run.firstCommand + subMesh * run.drawCount;
+		multiDrawTrianglesIndirect(m_indirectListBase + first * sizeof(IndirectDrawCommand),
+				static_cast<uint32_t>(run.drawCount));
+		frame_stats::recordDraw(indices / 3 * instances);
+		return;
+	}
 	for (size_t i = 0; i < run.drawCount; i++) {
 		const FoliageDraw& draw = run.draws[i];
 		setInstanceStream(draw.firstInstance);

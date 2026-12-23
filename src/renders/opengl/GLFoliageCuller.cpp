@@ -114,8 +114,8 @@ void GLFoliageCuller::dispatch() {
 			append(frame.segments, m_segments.data(), m_segments.size() * sizeof(Segment)) /
 			static_cast<uint32_t>(sizeof(Segment));
 	const uint32_t firstCommand =
-			append(frame.commands, m_commands.data(), m_commands.size() * sizeof(Command)) /
-			static_cast<uint32_t>(sizeof(Command));
+			append(frame.commands, m_commands.data(), m_commands.size() * sizeof(IndirectDrawCommand)) /
+			static_cast<uint32_t>(sizeof(IndirectDrawCommand));
 	const uint32_t firstVisible =
 			append(frame.visible, nullptr, size_t{m_visibleRecords} * sizeof(FoliageInstanceGpu)) /
 			static_cast<uint32_t>(sizeof(FoliageInstanceGpu));
@@ -147,10 +147,10 @@ std::vector<uint32_t> GLFoliageCuller::readVisibleIds(size_t run) const {
 	const Output& result = output(run);
 	const Frame& frame = m_frames[m_frame];
 	glMemoryBarrier(GL_BUFFER_UPDATE_BARRIER_BIT);
-	Command command{};
+	IndirectDrawCommand command;
 	glBindBuffer(GL_SHADER_STORAGE_BUFFER, frame.commands.id);
 	glGetBufferSubData(GL_SHADER_STORAGE_BUFFER,
-			static_cast<GLintptr>(result.firstCommand) * sizeof(Command), sizeof(Command),
+			static_cast<GLintptr>(result.firstCommand) * sizeof(IndirectDrawCommand), sizeof(IndirectDrawCommand),
 			&command);
 	std::vector<FoliageInstanceGpu> records(command.instanceCount);
 	glBindBuffer(GL_SHADER_STORAGE_BUFFER, frame.visible.id);

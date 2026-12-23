@@ -47,14 +47,18 @@ struct FoliageFrameInfo {
 /**
  * Draws FoliageSystems with instancing: uploads instance buffers, bakes
  * or loads impostors, updates the wind block and the trample map, and
- * issues one instanced draw per chunk, level and sub-mesh in the G-buffer
- * and shadow passes.
+ * draws every chunk, level and sub-mesh in the G-buffer and shadow passes.
  *
- * Instance streams occupy attribute locations 7 to 10; their pointers are
- * rebased per chunk, since neither OpenGL 4.1 nor OpenGL ES 3.0 offers
- * base-instance draws. One vertex array per mesh serves every prototype.
- * On OpenGL 4.6 a compute shader culls single instances first and one
- * indirect draw replaces the chunk draws of a run (GLFoliageCuller).
+ * Chunks sharing prototype, level and band form a run, whose state is bound
+ * once. A run is drawn in the best way the context offers:
+ * - OpenGL 4.6, in views of many instances: a compute shader culls single
+ *   instances and one indirect draw shows those left (GLFoliageCuller);
+ * - GLCapabilities::multiDrawIndirect: one multi-draw for all its chunks;
+ * - otherwise (OpenGL 4.1, OpenGL ES 3.0): one instanced draw per chunk,
+ *   rebasing the instance stream, since base instances are unavailable.
+ *
+ * Instance streams occupy attribute locations 7 to 10. One vertex array per
+ * mesh serves every prototype.
  */
 class GLFoliageRenderer {
    public:
@@ -106,6 +110,8 @@ class GLFoliageRenderer {
 		const PrototypeGpu* entry;
 		const FoliageDraw* draws;
 		size_t drawCount;
+		/** First of the run's commands in m_commands: every draw of mesh 0, then of mesh 1. */
+		size_t firstCommand = 0;
 	};
 	struct VaoEntry {
 		std::weak_ptr<Mesh> mesh;
@@ -122,8 +128,10 @@ class GLFoliageRenderer {
 	uint32_t vaoFor(const std::shared_ptr<Mesh>& mesh);
 	/** Points the instance attributes at a record of the bound array buffer. */
 	void setInstanceStream(uint32_t firstInstance);
-	/** Splits a sorted draw list into m_runs. */
-	void collectRuns(SystemGpu& gpu, const std::vector<FoliageDraw>& draws);
+	/** Appends the batches of a draw list to m_runs, which refer to the list. */
+	void collectRuns(SystemGpu& gpu, std::vector<FoliageDraw>& draws);
+	/** Writes and uploads the indirect commands of m_runs. */
+	void uploadCommands();
 	/** Culls the instances of m_runs on the GPU. */
 	void cullRuns(const Frustum& frustum);
 	/** Culls (where the GPU can) and draws m_runs, then clears them. */
@@ -182,6 +190,15 @@ class GLFoliageRenderer {
 	static constexpr uint64_t kMinimumGpuCulledInstances = 10000;
 	/** Whether m_culler handles the view being drawn. */
 	bool m_gpuCulledView = false;
+	/** Commands of the view being drawn, where multi-draw indirect replaces chunk draws. */
+	std::vector<IndirectDrawCommand> m_commands;
+	uint32_t m_indirectBuffer = 0;
+	/** Bytes allocated for m_indirectBuffer. */
+	size_t m_indirectCapacity = 0;
+	/** Bytes of m_indirectBuffer already used this frame. */
+	size_t m_indirectCursor = 0;
+	/** Byte offset of m_commands in m_indirectBuffer. */
+	size_t m_indirectListBase = 0;
 };
 
 }  // namespace bird::gl
