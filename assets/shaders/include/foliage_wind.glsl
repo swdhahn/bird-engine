@@ -79,7 +79,8 @@ FoliageVertex grassSway(FoliageVertex v, FoliageInstance inst) {
 }
 
 // Trees: trunk bend, branch sway and leaf flutter. Weights come from the
-// vertex's height and its distance from the trunk axis.
+// vertex's height and its distance from the trunk axis. Only the position
+// drives the motion, so vertices that share a position stay together.
 FoliageVertex treeSway(FoliageVertex v, FoliageInstance inst) {
     float height = max(foliage.prototypeParams.x * inst.scale, 1e-3);
     float canopy = max(foliage.prototypeParams.z * inst.scale, 1e-3);
@@ -102,9 +103,14 @@ FoliageVertex treeSway(FoliageVertex v, FoliageInstance inst) {
               radial * strength * amplitude * 0.35;
 
     if (inst.distance < FOLIAGE_DETAIL_DISTANCE) {
-        // Leaves: small fast flutter along the normal at the canopy's edge.
-        float flutter = sin(t * 9.0 + foliageHash12(v.position.xz * 13.0) * 6.2831853);
-        offset += v.normal * flutter * radial * radial * strength * amplitude * 0.08;
+        // Leaves: small fast flutter at the canopy's edge, in a direction hashed
+        // from the position. Every term depends on the position alone, so the
+        // per-face copies of a corner in flat-shaded models (same position,
+        // different normals) move together and the surface never splits.
+        float seed = foliageHash12(v.position.xz * 13.0 + v.position.y * 7.0) * 6.2831853;
+        vec3 flutterDir = vec3(cos(seed), 0.6 * sin(seed * 1.7), sin(seed));
+        float flutter = sin(t * 9.0 + seed);
+        offset += flutterDir * flutter * radial * radial * strength * amplitude * 0.08;
 
         offset += foliageInteraction(inst.position + v.position, foliage.prototypeParams.w) *
                   height * 0.05 * trunkWeight;
