@@ -19,6 +19,7 @@ add_executable(Bird_unit_tests
   TerrainTest.cpp
   MeshArraysTest.cpp
   JointAccessTest.cpp
+  ProceduralSkinningTest.cpp
   SpatialPartitionTest.cpp
   FoliageTest.cpp
   LargeWorldTest.cpp
