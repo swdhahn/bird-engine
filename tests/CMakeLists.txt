@@ -27,6 +27,7 @@ add_executable(Bird_unit_tests
   WorldStreamingTest.cpp
   StreamedWorldTest.cpp
   InfiniteWorldTest.cpp
+  RenderScaleTest.cpp
 )
 target_include_directories(Bird_unit_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
 if(NOT BIRD_GL_PROFILE STREQUAL "ES")

@@ -365,8 +365,8 @@ void GLFoliageRenderer::prepareFrame(const std::vector<FoliageSystem*>& systems,
 	}
 
 	glBindFramebuffer(GL_FRAMEBUFFER, 0);
-	glViewport(0, 0, static_cast<GLsizei>(frame.windowWidth),
-			static_cast<GLsizei>(frame.windowHeight));
+	glViewport(0, 0, static_cast<GLsizei>(frame.targetWidth),
+			static_cast<GLsizei>(frame.targetHeight));
 	state.invalidate();
 }
 

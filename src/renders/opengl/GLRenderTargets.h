@@ -10,7 +10,7 @@
 namespace bird::gl {
 
 /**
- * Screen-sized render targets for one frame.
+ * Render targets for one frame: the window's size times the render scale.
  *
  *   gBuffer  RT0 albedo+AO (sRGB8A8), RT1 normal+roughness+metallic
  *            (RGBA16F), RT2 HDR accumulation (RGBA16F), sampleable depth

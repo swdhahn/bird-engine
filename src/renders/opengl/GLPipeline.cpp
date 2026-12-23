@@ -21,6 +21,7 @@
 #include "../../scene/2D/UIManager.h"
 #include "../generic/Font.h"
 #include "../generic/FrameBuffer.h"
+#include "../generic/RenderScale.h"
 #include "GLCapabilities.h"
 #include "GLFrameBuffer.h"
 #include "GLIBLEnvironment.h"
@@ -78,19 +79,23 @@ void GLPipeline::init() {
 	m_skyboxPass = std::make_unique<GLSkyboxPass>(resources);
 	m_forwardPass = std::make_unique<GLForwardPass>(resources, *m_skinning);
 	m_postProcessPass = std::make_unique<GLPostProcessPass>(resources);
-	createRenderTargets();
+	GLint maxTextureSize = 0;
+	glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxTextureSize);
+	m_maxTextureSize = static_cast<uint32_t>(maxTextureSize);
+	updateRenderTargets();
 }
 
-void GLPipeline::createRenderTargets() {
-	m_targets = std::make_unique<GLRenderTargets>(WINDOW_WIDTH, WINDOW_HEIGHT,
+void GLPipeline::updateRenderTargets() {
+	const render_scale::TargetSize size = render_scale::targetSize(
+		WINDOW_WIDTH, WINDOW_HEIGHT,
+		m_camera->getWorldEnvironment().renderScale, m_maxTextureSize);
+	if (m_targets && size == render_scale::TargetSize{m_targets->width(),
+													  m_targets->height()}) {
+		return;
+	}
+	m_targets.reset();	// frees the old memory before taking the new
+	m_targets = std::make_unique<GLRenderTargets>(size.width, size.height,
 												  m_postProcessShader);
-}
-
-void GLPipeline::resize(uint32_t framebufferWidth, uint32_t framebufferHeight,
-						uint32_t uiWidth, uint32_t uiHeight) {
-	GraphicsPipeline::resize(framebufferWidth, framebufferHeight, uiWidth,
-							 uiHeight);
-	createRenderTargets();
 }
 
 void GLPipeline::renderRootScene(Scene* scene) {
@@ -150,7 +155,12 @@ void GLPipeline::captureFrameIfRequested() {
 void GLPipeline::renderWorld() {
 	m_skinning->beginFrame();  // palettes were rewritten since last frame
 	updateRenderOrigin();
+	updateRenderTargets();
 	GlobalUBOData global = buildGlobalData();
+	// Shaders divide gl_FragCoord by this, so it is the targets' size.
+	const float width = static_cast<float>(m_targets->width());
+	const float height = static_cast<float>(m_targets->height());
+	global.screenSize = Vector4(width, height, 1.0f / width, 1.0f / height);
 	m_globalUBO->update(&global, 1, 0);
 	m_globalUBO->bindToBindingPoint();
 
@@ -183,8 +193,8 @@ void GLPipeline::renderWorld() {
 	foliageFrame.projectionScale = global.perspective[1][1];
 	foliageFrame.frustum = frustum;
 	foliageFrame.deltaSeconds = m_shaderDelta;
-	foliageFrame.windowWidth = WINDOW_WIDTH;
-	foliageFrame.windowHeight = WINDOW_HEIGHT;
+	foliageFrame.targetWidth = m_targets->width();
+	foliageFrame.targetHeight = m_targets->height();
 	const bool drawFoliage = !m_foliageSystems.empty();
 	m_foliage->prepareFrame(m_foliageSystems, foliageFrame, m_camera->getWorldEnvironment(),
 							m_state, m_frustumCuller.mutableStats());
