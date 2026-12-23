@@ -320,11 +320,17 @@ struct TramplePushConstants {
 };
 static_assert(sizeof(TramplePushConstants) == 32, "push constant drift");
 
-/** Impostor frame bake (impostor_bake.vert, 64 bytes). */
+/** Impostor frame bake (impostor_bake.vert and .frag, 80 bytes). */
 struct ImpostorBakePushConstants {
 	Matrix4 viewProjection;
+	/**
+	 * x = 1 when the mesh has texture coordinates, so the material's base
+	 * color and metallic-roughness maps apply; 0 skips them, since without
+	 * coordinates every sample would read the map's corner texel.
+	 */
+	Vector4 options;
 };
-static_assert(sizeof(ImpostorBakePushConstants) == 64, "push constant drift");
+static_assert(sizeof(ImpostorBakePushConstants) == 80, "push constant drift");
 
 }  // namespace bird
 
