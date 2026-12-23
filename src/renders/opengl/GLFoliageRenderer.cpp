@@ -55,8 +55,12 @@ std::shared_ptr<Mesh> buildImpostorQuad() {
 			.build();
 }
 
-std::shared_ptr<Texture> atlasTexture(std::vector<uint8_t>& pixels, uint32_t size, bool srgb) {
-	TextureBuilder builder(pixels.data(), size, size, FORMAT_8RGBA);
+std::shared_ptr<Texture> atlasTexture(
+		const std::vector<uint8_t>& pixels, uint32_t size, bool srgb) {
+	// Texture takes ownership of a new[] buffer; the atlas keeps its own pixels.
+	auto* copy = new uint8_t[pixels.size()];
+	std::memcpy(copy, pixels.data(), pixels.size());
+	TextureBuilder builder(copy, size, size, FORMAT_8RGBA);
 	builder.generateMipMaps().filterLinear().clampToEdge();
 	if (srgb) builder.srgb();
 	return builder.build();
