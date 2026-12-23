@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <limits>
 #include <memory>
@@ -22,7 +23,9 @@
 #include "foliage/FoliageTypes.h"
 #include "foliage/ImpostorAtlas.h"
 #include "renders/generic/FrustumCuller.h"
+#include "renders/generic/Buffer.h"
 #include "renders/generic/Material.h"
+#include "renders/generic/Mesh.h"
 #include "renders/generic/MeshArrays.h"
 #include "terrain/HeightField.h"
 #include "terrain/TerrainComponent.h"
@@ -56,6 +59,50 @@ std::shared_ptr<Mesh> gridMesh(uint32_t quads, float height = 1.0f) {
 	// Lift one vertex so the bounds reach the requested height exactly.
 	positions[1] = height;
 	return createMeshFromArrays(positions, indices, std::make_shared<Material>());
+}
+
+/**
+ * gridMesh(quads) split flat shaded: three vertices per triangle carrying its
+ * face normal, the way low-poly models store their facets.
+ */
+std::shared_ptr<Mesh> facetedGridMesh(uint32_t quads) {
+	auto smooth = gridMesh(quads);
+	const float* p = smooth->getVertexBuffer()->m_pData.get();
+	const uint32_t* idx = smooth->getIndexBuffer()->m_pData.get();
+	const size_t indexCount = smooth->getIndexBuffer()->getBufferSize();
+	std::vector<float> positions, normals;
+	std::vector<uint32_t> indices;
+	for (size_t i = 0; i < indexCount; i += 3) {
+		const Vector3 a(p[idx[i] * 3], p[idx[i] * 3 + 1], p[idx[i] * 3 + 2]);
+		const Vector3 b(p[idx[i + 1] * 3], p[idx[i + 1] * 3 + 1], p[idx[i + 1] * 3 + 2]);
+		const Vector3 c(p[idx[i + 2] * 3], p[idx[i + 2] * 3 + 1], p[idx[i + 2] * 3 + 2]);
+		const Vector3 n = glm::normalize(glm::cross(b - a, c - a));
+		for (const Vector3& v : {a, b, c}) {
+			indices.push_back(static_cast<uint32_t>(positions.size() / 3));
+			positions.insert(positions.end(), {v.x, v.y, v.z});
+			normals.insert(normals.end(), {n.x, n.y, n.z});
+		}
+	}
+	return createMeshFromArrays(positions, indices, std::make_shared<Material>(), normals);
+}
+
+/** Whether every triangle of `mesh` carries its own face normal on all three corners. */
+bool everyTriangleFlat(Mesh& mesh) {
+	const float* p = mesh.getVertexBuffer()->m_pData.get();
+	const float* n = mesh.getNormalBuffer()->m_pData.get();
+	const uint32_t* idx = mesh.getIndexBuffer()->m_pData.get();
+	const size_t indexCount = mesh.getIndexBuffer()->getBufferSize();
+	for (size_t i = 0; i < indexCount; i += 3) {
+		auto at = [&](const float* data, uint32_t v) {
+			return Vector3(data[v * 3], data[v * 3 + 1], data[v * 3 + 2]);
+		};
+		const Vector3 face = glm::normalize(glm::cross(at(p, idx[i + 1]) - at(p, idx[i]),
+				at(p, idx[i + 2]) - at(p, idx[i])));
+		for (size_t k = 0; k < 3; k++) {
+			if (glm::dot(at(n, idx[i + k]), face) < 0.999f) return false;
+		}
+	}
+	return true;
 }
 
 std::shared_ptr<FoliagePrototype> bushPrototype() {
@@ -259,6 +306,87 @@ TEST(FoliagePrototype, GeneratedLevelsSimplifyProgressively) {
 	}
 	EXPECT_EQ(foliage::simplifyMesh(gridMesh(1), 0.5f)->getIndexBuffer()->getBufferSize(), 6u);
 	EXPECT_THROW(foliage::simplifyMesh(gridMesh(4), 0.0f), std::invalid_argument);
+}
+
+TEST(FoliageLodGenerator, FacetedMeshesSimplifyToFlatShadedLevels) {
+	auto source = facetedGridMesh(16);
+	ASSERT_TRUE(everyTriangleFlat(*source));
+	const uint32_t before = foliage::triangleCount(*source);
+	auto level = foliage::simplifyMesh(source, 0.25f);
+	ASSERT_NE(level, source);
+	const uint32_t after = foliage::triangleCount(*level);
+	// Split corners would block topology-aware collapse; welding lets it reach the target.
+	EXPECT_GT(after, 0u);
+	EXPECT_LE(after, before / 2);
+	EXPECT_TRUE(everyTriangleFlat(*level));
+	EXPECT_EQ(level->getMaterial(), source->getMaterial());
+	// The simplified surface stays within the source's extent.
+	const float* p = level->getVertexBuffer()->m_pData.get();
+	for (size_t i = 0; i < level->getVertexBuffer()->getBufferSize(); i += 3) {
+		EXPECT_GE(p[i], -0.5f - 1e-4f);
+		EXPECT_LE(p[i], 0.5f + 1e-4f);
+		EXPECT_GE(p[i + 2], -0.5f - 1e-4f);
+		EXPECT_LE(p[i + 2], 0.5f + 1e-4f);
+	}
+}
+
+TEST(FoliageLodGenerator, QuadsThatAreNotPlanarStillSimplifyFlatShaded) {
+	// Both triangles of a cell carry the quad's normal, as OBJ quads do, so
+	// neither matches its own face normal exactly.
+	auto faceted = facetedGridMesh(16);
+	const float* p = faceted->getVertexBuffer()->m_pData.get();
+	const float* n = faceted->getNormalBuffer()->m_pData.get();
+	const size_t count = faceted->getVertexBuffer()->getBufferSize();
+	std::vector<float> positions(p, p + count), normals(count);
+	std::vector<uint32_t> indices(count / 3);
+	for (size_t i = 0; i < indices.size(); i++) indices[i] = static_cast<uint32_t>(i);
+	for (size_t cell = 0; cell < count; cell += 18) {
+		const Vector3 first(n[cell], n[cell + 1], n[cell + 2]);
+		const Vector3 second(n[cell + 9], n[cell + 10], n[cell + 11]);
+		const Vector3 shared = glm::normalize(first + second);
+		for (size_t v = cell; v < cell + 18; v += 3) {
+			normals[v] = shared.x;
+			normals[v + 1] = shared.y;
+			normals[v + 2] = shared.z;
+		}
+	}
+	auto source = createMeshFromArrays(positions, indices, std::make_shared<Material>(), normals);
+	ASSERT_FALSE(everyTriangleFlat(*source));
+	auto level = foliage::simplifyMesh(source, 0.5f);
+	ASSERT_NE(level, source);
+	EXPECT_LT(foliage::triangleCount(*level), foliage::triangleCount(*source));
+	EXPECT_TRUE(everyTriangleFlat(*level));
+}
+
+TEST(FoliageLodGenerator, SmoothMeshesKeepTheirVertexStreams) {
+	auto source = gridMesh(16);
+	auto level = foliage::simplifyMesh(source, 0.25f);
+	ASSERT_NE(level, source);
+	EXPECT_EQ(level->getVertexBuffer()->getBufferSize(), source->getVertexBuffer()->getBufferSize());
+	EXPECT_LT(foliage::triangleCount(*level), foliage::triangleCount(*source));
+}
+
+TEST(FoliageLodGenerator, PartialTrianglesAreLeftUnchanged) {
+	// An imported line record leaves two stray indices after the triangles.
+	auto source = gridMesh(4);
+	const size_t count = source->getIndexBuffer()->getBufferSize() + 2;
+	auto indices = std::make_unique<uint32_t[]>(count);
+	std::memcpy(indices.get(), source->getIndexBuffer()->m_pData.get(), (count - 2) * sizeof(uint32_t));
+	indices[count - 2] = 0;
+	indices[count - 1] = 1;
+	const size_t floats = source->getVertexBuffer()->getBufferSize();
+	auto positions = std::make_unique<float[]>(floats);
+	std::memcpy(positions.get(), source->getVertexBuffer()->m_pData.get(), floats * sizeof(float));
+	MeshBuilder builder;
+	builder.setIndexBuffer(BufferBuilder<uint32_t>(BUFFER_STAGED | BUFFER_ELEMENT_ARRAY)
+								   .data(std::move(indices), count)
+								   .build())
+			.setVertexBuffer(BufferBuilder<float>(BUFFER_STAGED | BUFFER_ARRAY)
+							.data(std::move(positions), floats)
+							.build())
+			.setMaterial(std::make_shared<Material>());
+	std::shared_ptr<Mesh> partial = builder.build();
+	EXPECT_EQ(foliage::simplifyMesh(partial, 0.5f), partial);
 }
 
 TEST(FoliageMaterial, DefaultsToMaskedDoubleSidedSurfaces) {
