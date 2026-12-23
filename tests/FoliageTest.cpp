@@ -371,6 +371,34 @@ TEST(FoliageLodGenerator, FacetedMeshesSimplifyToFlatShadedLevels) {
 	}
 }
 
+TEST(FoliageLodGenerator, QuadsThatAreNotPlanarStillSimplifyFlatShaded) {
+	// Both triangles of a cell carry the quad's normal, as OBJ quads do, so
+	// neither matches its own face normal exactly.
+	auto faceted = facetedGridMesh(16);
+	const float* p = faceted->getVertexBuffer()->m_pData.get();
+	const float* n = faceted->getNormalBuffer()->m_pData.get();
+	const size_t count = faceted->getVertexBuffer()->getBufferSize();
+	std::vector<float> positions(p, p + count), normals(count);
+	std::vector<uint32_t> indices(count / 3);
+	for (size_t i = 0; i < indices.size(); i++) indices[i] = static_cast<uint32_t>(i);
+	for (size_t cell = 0; cell < count; cell += 18) {
+		const Vector3 first(n[cell], n[cell + 1], n[cell + 2]);
+		const Vector3 second(n[cell + 9], n[cell + 10], n[cell + 11]);
+		const Vector3 shared = glm::normalize(first + second);
+		for (size_t v = cell; v < cell + 18; v += 3) {
+			normals[v] = shared.x;
+			normals[v + 1] = shared.y;
+			normals[v + 2] = shared.z;
+		}
+	}
+	auto source = createMeshFromArrays(positions, indices, std::make_shared<Material>(), normals);
+	ASSERT_FALSE(everyTriangleFlat(*source));
+	auto level = foliage::simplifyMesh(source, 0.5f);
+	ASSERT_NE(level, source);
+	EXPECT_LT(foliage::triangleCount(*level), foliage::triangleCount(*source));
+	EXPECT_TRUE(everyTriangleFlat(*level));
+}
+
 TEST(FoliageLodGenerator, SmoothMeshesKeepTheirVertexStreams) {
 	auto source = gridMesh(16);
 	auto level = foliage::simplifyMesh(source, 0.25f);
