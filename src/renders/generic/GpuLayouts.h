@@ -67,13 +67,19 @@ struct GlobalUBOData {
 	 * z = frame counter (wrapped at 2^24), w unused. For animated shaders.
 	 */
 	Vector4 timeParams;
+	/**
+	 * xyz = the render origin, wrapped (see RenderOrigin.h). Positions in
+	 * shaders are relative to it; add it to anchor a pattern to the world.
+	 */
+	Vector4 renderOrigin;
 };
 static_assert(offsetof(GlobalUBOData, viewPos) == 128, "std140 drift");
 static_assert(offsetof(GlobalUBOData, inverseProjection) == 144, "std140 drift");
 static_assert(offsetof(GlobalUBOData, screenSize) == 272, "std140 drift");
 static_assert(offsetof(GlobalUBOData, cameraParams) == 304, "std140 drift");
 static_assert(offsetof(GlobalUBOData, timeParams) == 320, "std140 drift");
-static_assert(sizeof(GlobalUBOData) == 336, "std140 drift");
+static_assert(offsetof(GlobalUBOData, renderOrigin) == 336, "std140 drift");
+static_assert(sizeof(GlobalUBOData) == 352, "std140 drift");
 
 /** Bit positions within MaterialUBOData::textureMask. */
 enum MaterialTextureBits : uint32_t {

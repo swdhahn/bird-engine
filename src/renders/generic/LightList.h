@@ -31,7 +31,7 @@ struct LightSnapshot {
 };
 
 /** Captures a component's state; requires an attached world object. */
-LightSnapshot snapshotLight(LightComponent& light);
+LightSnapshot snapshotLight(LightComponent& light, const WorldVector3& origin = WorldVector3(0.0));
 
 /** Packs a snapshot into the std140 shader representation. */
 GpuLight toGpuLight(const LightSnapshot& light);

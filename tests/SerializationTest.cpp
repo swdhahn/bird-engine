@@ -4,14 +4,11 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <set>
 #include <sstream>
 #include <string>
 #include <unordered_map>
-
-#include "terrain/HeightField.h"
-#include "terrain/TerrainComponent.h"
-#include "terrain/TerrainMaterial.h"
 
 #include "scene/Camera.h"
 #include "scene/Scene.h"
@@ -30,6 +27,9 @@
 #include "serialization/SaveGame.h"
 #include "serialization/SceneSerializer.h"
 #include "serialization/UUID.h"
+#include "terrain/HeightField.h"
+#include "terrain/TerrainComponent.h"
+#include "terrain/TerrainMaterial.h"
 
 using namespace bird;
 
@@ -678,6 +678,24 @@ TEST_F(SerializationTest, SaveGameDirectoryResolutionAndAtomicIO) {
 	EXPECT_THROW(SaveGame::getSaveFilePath(appName, "/etc/passwd"),
 				 std::invalid_argument);
 
+	// A link inside the directory must not lead out of it. Creating one may
+	// need a privilege on Windows; the check is then left to other systems.
+	const fs::path outside = tempBase / "outside";
+	const fs::path link = fs::path(dataDir) / "link";
+	std::error_code linkError;
+	fs::create_directories(outside);
+	fs::create_directories(dataDir);
+	fs::remove(link, linkError);
+	fs::create_directory_symlink(outside, link, linkError);
+	if (!linkError) {
+		EXPECT_THROW(
+				SaveGame::writeTextFile(appName, "link/slot.json", "x"), std::invalid_argument);
+		EXPECT_TRUE(fs::is_empty(outside));
+		fs::remove(link);
+	} else {
+		std::cout << "symbolic links unavailable: " << linkError.message() << "\n";
+	}
+
 	// Atomic text save / read / overwrite / delete round-trip
 	const std::string payload = "{\"slot\":1,\"gold\":999}";
 	EXPECT_FALSE(SaveGame::fileExists(appName, "slots/slot1.json"));
@@ -708,6 +726,28 @@ TEST_F(SerializationTest, SaveGameDirectoryResolutionAndAtomicIO) {
 	else
 		unsetenv("XDG_CONFIG_HOME");
 #endif
+}
+
+TEST_F(SerializationTest, SaveGameRejectsNamesThatLeaveItsDirectory) {
+	const std::string app = "BirdTestGame";
+	const std::vector<std::string> badFiles = {"", "/etc/passwd", "\\Windows\\x",
+			"//server/share/x", "\\\\server\\share\\x", "C:\\x", "C:/x", "C:x", "slot.json:stream",
+			"..", ".", "a/../../x", "a\\..\\..\\x", "a/.. /x", "a/.../x", "a//x", "a/",
+			std::string("a\0b", 3)};
+	for (const std::string& file : badFiles) {
+		EXPECT_THROW(SaveGame::getSaveFilePath(app, file), std::invalid_argument) << file;
+		EXPECT_THROW(SaveGame::getConfigFilePath(app, file), std::invalid_argument) << file;
+		EXPECT_THROW(SaveGame::writeTextFile(app, file, "x"), std::invalid_argument) << file;
+		EXPECT_THROW(SaveGame::deleteFile(app, file), std::invalid_argument) << file;
+	}
+	for (const std::string& name : {"", ".", "..", ".. ", "a/b", "a\\b", "C:", "/a"}) {
+		EXPECT_THROW(SaveGame::getUserDataDirectory(name), std::invalid_argument) << name;
+		EXPECT_THROW(SaveGame::getConfigDirectory(name), std::invalid_argument) << name;
+	}
+	for (const std::string& file :
+			{"slot1.json", "saves/slot 1.json", ".hidden", "a..b/v1.2.json"}) {
+		EXPECT_NO_THROW(SaveGame::getSaveFilePath(app, file)) << file;
+	}
 }
 
 TEST_F(SerializationTest, SkipsEphemeralChildren) {

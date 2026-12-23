@@ -1,0 +1,5 @@
+add_library(jobs OBJECT JobSystem.h JobSystem.cpp)
+set_target_properties(jobs PROPERTIES POSITION_INDEPENDENT_CODE TRUE)
+if(MSVC)
+  set_target_properties(jobs PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS TRUE)
+endif()

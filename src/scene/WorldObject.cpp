@@ -34,6 +34,7 @@ WorldObject::WorldObject()
 	  m_worldRotation(glm::quat(1.0, 0.0, 0.0, 0.0)),
 	  m_localRotation(glm::quat(1.0, 0.0, 0.0, 0.0)),
 	  m_transformMatrix(1),
+	  m_transformPosition(0.0),
 	  m_parent(nullptr),
 	  m_needsMatrixUpdate(true),
 	  m_isInitiated(false),
@@ -48,6 +49,7 @@ void WorldObject::init(Scene* parent) {
 		m_components[i]->init();
 	}
 	m_isInitiated = true;
+	if (m_needsMatrixUpdate) enqueueTransform();
 }
 
 void WorldObject::deinit() {
@@ -57,6 +59,7 @@ void WorldObject::deinit() {
 		m_components[i]->_deinit();
 	}
 	if (EVENT_BUS) EVENT_BUS->unsubscribeByOwner(m_id);
+	dequeueTransform();
 	m_isInitiated = false;
 }
 
@@ -112,7 +115,7 @@ void WorldObject::setName(const std::string& name) {
 	m_name = name;
 }
 
-void WorldObject::translate(const Vector3& delta) {
+void WorldObject::translate(const WorldVector3& delta) {
 	m_worldPosition += delta;
 	markTransformChanged();
 }
@@ -132,11 +135,11 @@ void WorldObject::rotateLocal(const Vector3& axis, const float& angle) {
 	markTransformChanged();
 }
 
-const Vector3& WorldObject::getWorldPosition() const {
+const WorldVector3& WorldObject::getWorldPosition() const {
 	return m_worldPosition;
 }
 
-void WorldObject::setWorldPosition(Vector3 mWorldPosition) {
+void WorldObject::setWorldPosition(WorldVector3 mWorldPosition) {
 	m_worldPosition = mWorldPosition;
 	markTransformChanged();
 }
@@ -174,11 +177,27 @@ const Matrix4& WorldObject::getTransformMatrix() const {
 
 void WorldObject::setTransformMatrix(Matrix4 transformMatrix) {
 	m_transformMatrix = transformMatrix;
+	m_transformPosition = WorldVector3(Vector3(transformMatrix[3]));
 	m_needsMatrixUpdate = true;
+	enqueueTransform();
+}
+
+Matrix4 WorldObject::getRenderMatrix(const WorldVector3& origin) const {
+	Matrix4 model = m_transformMatrix;
+	model[3] = Vector4(Vector3(m_transformPosition - origin), 1.0f);
+	return model;
+}
+
+void WorldObject::_setRenderPose(const WorldVector3& position, const Quaternion& rotation) {
+	Matrix4 model = glm::scale(glm::toMat4(rotation), m_scale);
+	model[3] = Vector4(Vector3(position), 1.0f);
+	setTransformMatrix(model);
+	m_transformPosition = position;
 }
 
 void WorldObject::updateTransformationMatrix() {
 	updateTransformMatrix(this, &m_transformMatrix);
+	m_transformPosition = m_worldPosition + m_localPosition;
 	m_needsMatrixUpdate = false;
 }
 
@@ -202,7 +221,39 @@ namespace {
 // counter the engine never writes.
 uint64_t s_staticEpoch = 0;
 
+/** Live objects whose matrix is stale. Entries hold their own index. */
+std::vector<WorldObject*>& dirtyTransforms() {
+	// Never destroyed: objects with static storage may outlive any order.
+	static auto* list = new std::vector<WorldObject*>();
+	return *list;
+}
+
 }  // namespace
+
+void WorldObject::enqueueTransform() {
+	if (!m_isInitiated || m_dirtyIndex != kNotQueued) return;
+	m_dirtyIndex = static_cast<uint32_t>(dirtyTransforms().size());
+	dirtyTransforms().push_back(this);
+}
+
+void WorldObject::dequeueTransform() {
+	if (m_dirtyIndex == kNotQueued) return;
+	std::vector<WorldObject*>& list = dirtyTransforms();
+	list[m_dirtyIndex] = list.back();
+	list[m_dirtyIndex]->m_dirtyIndex = m_dirtyIndex;
+	list.pop_back();
+	m_dirtyIndex = kNotQueued;
+}
+
+void WorldObject::_updateDirtyTransforms() {
+	std::vector<WorldObject*>& list = dirtyTransforms();
+	for (WorldObject* object : list) {
+		object->m_dirtyIndex = kNotQueued;
+		// Already false when something refreshed the matrix by hand.
+		if (object->m_needsMatrixUpdate) object->updateTransformationMatrix();
+	}
+	list.clear();
+}
 
 uint64_t WorldObject::staticEpoch() {
 	return s_staticEpoch;
@@ -211,13 +262,20 @@ uint64_t WorldObject::staticEpoch() {
 void WorldObject::markTransformChanged() {
 	m_needsMatrixUpdate = true;
 	m_transformRevision++;
-	if (m_static) s_staticEpoch++;
+	enqueueTransform();
+	if (m_static) notifyStaticChanged();
+}
+
+void WorldObject::notifyStaticChanged() {
+	s_staticEpoch++;
+	if (!m_isInitiated) return;
+	for (auto& component : m_components) component->_onStaticHostChanged();
 }
 
 void WorldObject::setStatic(bool isStatic) {
 	if (m_static == isStatic) return;
 	m_static = isStatic;
-	s_staticEpoch++;
+	notifyStaticChanged();
 }
 
 uint64_t WorldObject::getTransformRevision() const {
@@ -231,10 +289,12 @@ std::vector<_own<Component>>& WorldObject::getComponents() {
 void WorldObject::addComponent(_own<Component> component) {
 	Component* c = component.get();
 	m_components.emplace_back(_mv(component));
+	m_componentRevision++;
 	c->setWorldObject(this);
 	if (m_isInitiated) {
 		c->_init();
 		c->init();
+		if (m_static) notifyStaticChanged();
 	}
 }
 
@@ -248,6 +308,8 @@ void WorldObject::removeComponent(Component* component) {
 										  return (component == comp.get());
 									  }),
 					   m_components.end());
+	m_componentRevision++;
+	if (m_static) notifyStaticChanged();
 }
 
 Scene* WorldObject::getParent() {

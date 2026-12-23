@@ -117,29 +117,30 @@ size_t ParticleEmitter::emitBurst(uint32_t count) {
 	const size_t toSpawn = std::min<size_t>(count, available);
 	if (toSpawn == 0) return 0;
 
+	followEmitter();
 	const Vector3 origin =
-		m_localSpace ? m_positionOffset : emitterWorldOrigin();
+			m_localSpace ? m_positionOffset : Vector3(emitterWorldOrigin() - m_simulationOrigin);
 	const Matrix3 basis =
 		m_localSpace ? Matrix3(1.0f) : emitterWorldBasis();
-	const Vector3 worldOffset =
-		m_localSpace ? (emitterWorldOrigin() - m_positionOffset) : Vector3(0.0f);
+	AABB bounds;
 
 	for (size_t i = 0; i < toSpawn; i++) {
 		spawnOne(origin, basis);
 		const Particle& p = m_pool[m_activeCount - 1];
-		const Vector3 wp = p.position + worldOffset;
 		const Vector3 halfExt(p.size * 0.5f);
-		m_worldBounds.expand(wp - halfExt);
-		m_worldBounds.expand(wp + halfExt);
+		bounds.expand(p.position - halfExt);
+		bounds.expand(p.position + halfExt);
 	}
+	m_worldBounds.expand(WorldAABB(bounds, particleOrigin()));
 	return toSpawn;
 }
 
 void ParticleEmitter::step(float dt) {
 	if (dt <= 0.0f || !std::isfinite(dt)) return;
 
+	followEmitter();
 	const Vector3 simOrigin =
-		m_localSpace ? m_positionOffset : emitterWorldOrigin();
+			m_localSpace ? m_positionOffset : Vector3(emitterWorldOrigin() - m_simulationOrigin);
 	const Matrix3 simBasis =
 		m_localSpace ? Matrix3(1.0f) : emitterWorldBasis();
 
@@ -222,16 +223,14 @@ void ParticleEmitter::step(float dt) {
 	}
 
 	// 3. Recompute enclosing world-space AABB for frustum culling.
-	m_worldBounds = AABB{};
-	const Vector3 worldOffset =
-		m_localSpace ? (emitterWorldOrigin() - m_positionOffset) : Vector3(0.0f);
+	AABB bounds;
 	for (size_t idx = 0; idx < m_activeCount; idx++) {
 		const Particle& p = m_pool[idx];
-		const Vector3 wp = p.position + worldOffset;
 		const Vector3 halfExt(std::max(p.size * 0.5f, 1e-3f));
-		m_worldBounds.expand(wp - halfExt);
-		m_worldBounds.expand(wp + halfExt);
+		bounds.expand(p.position - halfExt);
+		bounds.expand(p.position + halfExt);
 	}
+	m_worldBounds = WorldAABB(bounds, particleOrigin());
 }
 
 void ParticleEmitter::spawnOne(const Vector3& emitterOrigin,
@@ -281,12 +280,27 @@ void ParticleEmitter::evaluateParticleVisuals(Particle& p) const {
 				 : std::max(0.0f, m_sizeOverLife.sample(normalizedAge));
 }
 
-Vector3 ParticleEmitter::emitterWorldOrigin() const {
+WorldVector3 ParticleEmitter::emitterWorldOrigin() const {
 	if (m_object != nullptr) {
-		const Matrix4& model = m_object->getTransformMatrix();
-		return Vector3(model * Vector4(m_positionOffset, 1.0f));
+		return m_object->getTransformPosition() +
+			   Matrix3(m_object->getTransformMatrix()) * m_positionOffset;
 	}
-	return m_positionOffset;
+	return WorldVector3(m_positionOffset);
+}
+
+WorldVector3 ParticleEmitter::particleOrigin() const {
+	return m_localSpace ? emitterWorldOrigin() - m_positionOffset : m_simulationOrigin;
+}
+
+void ParticleEmitter::followEmitter() {
+	if (m_localSpace) return;
+	constexpr double kMaxDistance = 2048.0;
+	const WorldVector3 emitter = emitterWorldOrigin();
+	const WorldVector3 offset = glm::abs(emitter - m_simulationOrigin);
+	if (std::max({offset.x, offset.y, offset.z}) <= kMaxDistance) return;
+	const Vector3 shift(m_simulationOrigin - emitter);
+	for (size_t i = 0; i < m_activeCount; i++) m_pool[i].position += shift;
+	m_simulationOrigin = emitter;
 }
 
 Matrix3 ParticleEmitter::emitterWorldBasis() const {
@@ -303,17 +317,15 @@ Matrix3 ParticleEmitter::emitterWorldBasis() const {
 	return Matrix3(1.0f);
 }
 
-size_t ParticleEmitter::buildBillboardQuads(const Vector3& cameraRight,
-											const Vector3& cameraUp,
-											const Vector3& cameraForward) {
+size_t ParticleEmitter::buildBillboardQuads(const Vector3& cameraRight, const Vector3& cameraUp,
+		const Vector3& cameraForward, const WorldVector3& origin) {
 	if (m_activeCount == 0) return 0;
 
 	for (size_t i = 0; i < m_activeCount; i++) {
 		m_sortIndices[i] = static_cast<uint32_t>(i);
 	}
 
-	const Vector3 worldOffset =
-		m_localSpace ? (emitterWorldOrigin() - m_positionOffset) : Vector3(0.0f);
+	const Vector3 worldOffset(particleOrigin() - origin);
 
 	// Sort alpha-blended particles back-to-front along cameraForward so
 	// overlapping translucent particles composite without popping.

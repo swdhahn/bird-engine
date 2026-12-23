@@ -1,11 +1,13 @@
 #ifndef BIRD_FOLIAGE_PACKAGE_H
 #define BIRD_FOLIAGE_PACKAGE_H
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
 
+#include "../renders/generic/ShaderMaterial.h"
 #include "../util/Constants.h"
 #include "FoliagePrototype.h"
 #include "FoliageTypes.h"
@@ -17,6 +19,25 @@ struct BIRD_NO_EXPORT FoliageFileLod {
 	/** Model path; empty for a generated level. */
 	std::string path;
 	float screenSize = 0.0f;
+};
+
+/** Scalar parameters of a FoliageMaterial (its textures have no file names). */
+struct BIRD_NO_EXPORT FoliageFileMaterial {
+	Vector4 baseColor{1.0f};
+	float metallic = 0.0f;
+	float roughness = 1.0f;
+	Vector3 emissive{0.0f};
+	float emissiveStrength = 1.0f;
+	float alphaCutoff = 0.5f;
+	std::array<Vector4, ShaderMaterial::kParameterCount> parameters{};
+	uint8_t blendMode = 1;	// masked, as FoliageMaterial defaults to
+	uint8_t doubleSided = 1;
+
+	/** The floats above in file order. */
+	std::array<float*, 11> values() {
+		return {&baseColor.x, &baseColor.y, &baseColor.z, &baseColor.w, &metallic, &roughness,
+				&emissive.x, &emissive.y, &emissive.z, &emissiveStrength, &alphaCutoff};
+	}
 };
 
 /** A prototype as the BFOL package stores it: paths, settings and instances. */
@@ -31,6 +52,7 @@ struct BIRD_NO_EXPORT FoliageFilePrototype {
 	/** FoliageMaterial override: vertex and fragment paths (both empty: none). */
 	std::string materialVertex;
 	std::string materialFragment;
+	FoliageFileMaterial material;
 	float densityStart = 30.0f;
 	float densityEnd = 90.0f;
 	float densityFloor = 1.0f;
@@ -73,7 +95,7 @@ BIRD_NO_EXPORT FoliageFilePrototype describePrototype(const FoliagePrototype& pr
 BIRD_NO_EXPORT std::shared_ptr<FoliagePrototype> buildPrototype(const FoliageFilePrototype& stored);
 
 /**
- * Writes a BFOL package (version 1, little-endian).
+ * Writes a BFOL package (version 2, little-endian; version 1 lacks material parameters).
  * @throws std::runtime_error when the file cannot be written.
  */
 BIRD_NO_EXPORT void writeFoliageFile(const std::string& path, const FoliageFileData& data);

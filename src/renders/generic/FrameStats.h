@@ -40,6 +40,8 @@ class FrameStats {
 	uint32_t foliageInstances = 0;
 	/** Foliage instances submitted to impostors. */
 	uint32_t foliageImpostors = 0;
+	/** Bytes of foliage instance data uploaded to the GPU this frame. */
+	uint64_t uploadBytes = 0;
 	/** Lights evaluated this frame (hidden objects excluded). */
 	uint32_t lights = 0;
 	/** Wall-clock time of the frame in milliseconds. */
@@ -58,6 +60,8 @@ BIRD_NO_EXPORT void beginFrame();
 BIRD_NO_EXPORT void setCategory(DrawCategory category);
 /** Records one draw of `triangles` triangles in the current category. */
 BIRD_NO_EXPORT void recordDraw(uint64_t triangles);
+/** Records bytes of instance data sent to the GPU. */
+BIRD_NO_EXPORT void recordUpload(uint64_t bytes);
 /** The accumulator for the frame in progress. */
 BIRD_NO_EXPORT FrameStats& current();
 

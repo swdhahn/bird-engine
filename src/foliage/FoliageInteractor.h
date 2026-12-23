@@ -64,7 +64,7 @@ class FoliageInteractor : public Component {
 	}
 
 	/** World-space center of the sphere. */
-	Vector3 getWorldCenter();
+	WorldVector3 getWorldCenter();
 
 	/** Every initialized interactor (internal). */
 	BIRD_NO_EXPORT static const std::vector<FoliageInteractor*>& all();

@@ -7,6 +7,15 @@
 
 namespace bird::foliage {
 
+FoliageView relativeView(const FoliageView& view, const WorldVector3& origin) {
+	FoliageView moved = view;
+	const Vector3 offset(origin - view.origin);
+	moved.origin = origin;
+	moved.cameraPosition = view.cameraPosition - offset;
+	for (Vector4& plane : moved.frustum.planes) plane.w += glm::dot(Vector3(plane), offset);
+	return moved;
+}
+
 float densityAt(float distance, float start, float end, float floor) {
 	if (floor >= 1.0f || !(end > start)) return 1.0f;
 	const float t = std::clamp((distance - start) / (end - start), 0.0f, 1.0f);

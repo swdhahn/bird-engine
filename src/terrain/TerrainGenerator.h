@@ -1,0 +1,120 @@
+#ifndef BIRD_TERRAIN_TERRAINGENERATOR_H
+#define BIRD_TERRAIN_TERRAINGENERATOR_H
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "../util/Math.h"
+#include "TerrainNoise.h"
+#include "TerrainSplatMap.h"
+
+namespace bird {
+
+class JsonValue;
+
+/** World X and Z. */
+using WorldVector2 = glm::dvec2;
+
+/** One point of the generated ground. */
+struct TerrainSurfacePoint {
+	WorldVector2 position{0.0};
+	/** Relative to the height of the world grid's origin, as generated heights are. */
+	float height = 0.0f;
+	Vector3 normal{0.0f, 1.0f, 0.0f};
+
+	/** Degrees from horizontal. */
+	float slopeDegrees() const;
+};
+
+/**
+ * Invents the ground of a streamed world. Games derive from this class and
+ * register their generator with TerrainGeneratorRegistry.
+ *
+ * Every result must depend on nothing but the arguments and the generator's
+ * own settings, fixed at construction. Neighboring tiles then agree along
+ * their border, and a tile looks the same on every visit. All member
+ * functions run on several worker threads at once.
+ */
+class TerrainGenerator {
+   public:
+	using GroundRules = std::array<TerrainSplatRule, TerrainSplatMap::kLayerCount>;
+
+	/** Starts with grass, dirt, rock and snow rules for layers 0 to 3. */
+	TerrainGenerator();
+	virtual ~TerrainGenerator();
+
+	/**
+	 * Ground heights in meters, relative to the world grid's origin.
+	 *
+	 * @param positions World positions, count of them.
+	 * @param out Receives one finite height per position.
+	 */
+	virtual void heights(const WorldVector2* positions, size_t count, float* out) const = 0;
+
+	/** Weights of the four ground layers. By default the ground rules decide. */
+	virtual Vector4 groundWeights(const TerrainSurfacePoint& point) const;
+
+	/**
+	 * Share, in [0, 1], of the plants of a foliage rule that grow here, on top
+	 * of the rule's own conditions. By default all of them.
+	 *
+	 * @param prototype Palette index the rule grows.
+	 */
+	virtual float foliageDensity(uint32_t prototype, const TerrainSurfacePoint& point) const;
+
+	/** Heights and slopes at which each layer appears. Set before the world uses this. */
+	void setGroundRules(const GroundRules& rules);
+	const GroundRules& getGroundRules() const {
+		return m_rules;
+	}
+
+   private:
+	GroundRules m_rules;
+};
+
+/** Rolling ground from TerrainNoise. Registered as "noise". */
+class NoiseTerrainGenerator : public TerrainGenerator {
+   public:
+	/** @throws std::invalid_argument on out-of-range settings. */
+	explicit NoiseTerrainGenerator(const TerrainNoiseSettings& settings);
+
+	void heights(const WorldVector2* positions, size_t count, float* out) const override;
+
+   private:
+	TerrainNoise m_noise;
+};
+
+/**
+ * Generators by the name a world manifest stores. Register a game's generators
+ * before opening its worlds. Main thread.
+ */
+namespace TerrainGeneratorRegistry {
+
+/**
+ * Builds a generator from the manifest's parameters, a JSON object.
+ * Throws when a parameter is invalid.
+ */
+using Factory = std::function<std::unique_ptr<TerrainGenerator>(const JsonValue& parameters)>;
+
+/**
+ * Registers a generator, replacing one of the same name.
+ * @throws std::invalid_argument for an empty name or factory.
+ */
+void add(const std::string& name, Factory factory);
+
+/**
+ * @throws std::runtime_error for an unknown name (the message lists the known
+ *         ones), or when the factory rejects the parameters.
+ */
+std::unique_ptr<TerrainGenerator> create(const std::string& name, const JsonValue& parameters);
+
+}  // namespace TerrainGeneratorRegistry
+
+}  // namespace bird
+
+#endif	// BIRD_TERRAIN_TERRAINGENERATOR_H

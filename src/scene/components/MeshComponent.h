@@ -30,6 +30,23 @@ struct BIRD_NO_EXPORT MeshSpatialProxy {
 	uint64_t boundsSignature = ~0ull;
 };
 
+class SkeletalAnimationComponent;
+
+/**
+ * Positions of a mesh component inside the GraphicsPipeline's lists, so
+ * registering and unregistering cost O(1). Maintained by the pipeline.
+ */
+struct BIRD_NO_EXPORT MeshRegistryEntry {
+	static constexpr uint32_t kAbsent = 0xFFFFFFFFu;
+	uint32_t registered = kAbsent;
+	uint32_t dynamic = kAbsent;
+	uint32_t pending = kAbsent;
+	uint32_t unpartitioned = kAbsent;
+	/** Skeletal animation of the host, valid for this component revision. */
+	SkeletalAnimationComponent* skeletal = nullptr;
+	uint32_t skeletalRevision = kAbsent;
+};
+
 /** How a MeshComponent's geometry feeds NavMesh::buildFromScene. */
 enum class NavContribution : uint8_t {
 	/**
@@ -81,6 +98,8 @@ class MeshComponent : public Component {
 	 */
 	void deinit() override;
 
+	BIRD_NO_EXPORT void _onStaticHostChanged() override;
+
 	void process(float delta);
 
 	/** Returns the collection of meshes associated with this component. */
@@ -113,6 +132,11 @@ class MeshComponent : public Component {
 	/** Records the source asset path associated with this mesh component. */
 	void setAssetPath(const std::string& path) { m_assetPath = path; }
 
+	/** Per-mesh overrides; empty or null entries use the mesh's own material. */
+	BIRD_NO_EXPORT const std::vector<_ref<Material>>& getMaterialOverrides() const {
+		return m_materialOverrides;
+	}
+
 	/** Sets how this mesh feeds navigation baking (default Auto). */
 	void setNavContribution(NavContribution contribution) {
 		m_navContribution = contribution;
@@ -122,6 +146,11 @@ class MeshComponent : public Component {
 	/** The renderer's partition entry for this component (internal). */
 	BIRD_NO_EXPORT MeshSpatialProxy& _spatialProxy() { return m_spatialProxy; }
 
+	/** The renderer's list positions for this component (internal). */
+	BIRD_NO_EXPORT MeshRegistryEntry& _registryEntry() {
+		return m_registryEntry;
+	}
+
    protected:
 	std::string m_assetPath;
 	std::vector<_ref<Mesh>> m_meshes;
@@ -129,6 +158,7 @@ class MeshComponent : public Component {
 	std::vector<_ref<Material>> m_materialOverrides;
 	NavContribution m_navContribution = NavContribution::Auto;
 	MeshSpatialProxy m_spatialProxy;
+	MeshRegistryEntry m_registryEntry;
 };
 
 }  // namespace bird

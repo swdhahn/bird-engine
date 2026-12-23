@@ -175,7 +175,7 @@ void RigidBodyComponent::_preStep(float fixedDelta) {
 						JPH::EActivation::Activate);
 		m_syncedScale = object->getScale();
 	}
-	const JPH::Vec3 position = bird::toJolt(object->getWorldPosition());
+	const JPH::RVec3 position = bird::toJolt(object->getWorldPosition());
 	const JPH::Quat rotation = bird::toJolt(object->getWorldRotation());
 	if (m_settings.motionType == MotionType::Kinematic) {
 		bodies.MoveKinematic(id, position, rotation, fixedDelta);
@@ -189,7 +189,7 @@ void RigidBodyComponent::_preStep(float fixedDelta) {
 	m_syncedRevision = revision;
 }
 
-void RigidBodyComponent::_writeBack(const Vector3& position, const Quaternion& rotation) {
+void RigidBodyComponent::_writeBack(const WorldVector3& position, const Quaternion& rotation) {
 	if (m_settings.motionType != MotionType::Dynamic) return;
 	WorldObject* object = world_object();
 	object->setWorldPosition(position);
@@ -277,7 +277,7 @@ void RigidBodyComponent::applyForce(const Vector3& force) {
 	bodyInterface(m_world).AddForce(JPH::BodyID(m_bodyId), bird::toJolt(force));
 }
 
-void RigidBodyComponent::applyForceAt(const Vector3& force, const Vector3& point) {
+void RigidBodyComponent::applyForceAt(const Vector3& force, const WorldVector3& point) {
 	requireWorld("applyForceAt");
 	bodyInterface(m_world).AddForce(JPH::BodyID(m_bodyId), bird::toJolt(force),
 									bird::toJolt(point));
@@ -293,13 +293,13 @@ void RigidBodyComponent::applyImpulse(const Vector3& impulse) {
 	bodyInterface(m_world).AddImpulse(JPH::BodyID(m_bodyId), bird::toJolt(impulse));
 }
 
-void RigidBodyComponent::applyImpulseAt(const Vector3& impulse, const Vector3& point) {
+void RigidBodyComponent::applyImpulseAt(const Vector3& impulse, const WorldVector3& point) {
 	requireWorld("applyImpulseAt");
 	bodyInterface(m_world).AddImpulse(JPH::BodyID(m_bodyId), bird::toJolt(impulse),
 									  bird::toJolt(point));
 }
 
-void RigidBodyComponent::teleport(const Vector3& position, const Quaternion& rotation) {
+void RigidBodyComponent::teleport(const WorldVector3& position, const Quaternion& rotation) {
 	requireWorld("teleport");
 	WorldObject* object = world_object();
 	object->setWorldPosition(position);

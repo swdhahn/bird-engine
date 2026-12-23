@@ -5,6 +5,8 @@ add_library(
   HeightField.cpp
   TerrainNoise.h
   TerrainNoise.cpp
+  TerrainGenerator.h
+  TerrainGenerator.cpp
   TerrainMesher.h
   TerrainMesher.cpp
   TerrainLod.h
@@ -13,6 +15,8 @@ add_library(
   TerrainSplatMap.cpp
   TerrainMaterial.h
   TerrainMaterial.cpp
+  TerrainPackage.h
+  TerrainPackage.cpp
   TerrainComponent.h
   TerrainComponent.cpp)
 

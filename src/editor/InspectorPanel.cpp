@@ -172,25 +172,23 @@ void InspectorPanel::buildEntityView() {
 		}
 	};
 
-	const Vector3 pos = target->getWorldPosition();
+	const WorldVector3 pos = target->getWorldPosition();
 	const Vector3 rotDeg = quatToEulerDegrees(target->getWorldRotation());
 	const Vector3 scl = target->getScale();
 
-	makeVec3Row("Position (X, Y, Z)", pos, -100000.0, 100000.0, 0.25,
-				m_posFields, [this](int axis, double v) {
-					const TransformSnapshot before =
-						TransformSnapshot::capture(*m_target);
-					Vector3 next = m_target->getWorldPosition();
-					next[axis] = static_cast<float>(v);
-					m_target->setWorldPosition(next);
-					m_syncedRevision = m_target->getTransformRevision();
-					const TransformSnapshot after =
-						TransformSnapshot::capture(*m_target);
-					if (m_undoStack && before != after) {
-						m_undoStack->push(std::make_unique<TransformCommand>(
+	makeVec3Row("Position (X, Y, Z)", pos, -1.0e9, 1.0e9, 0.25, m_posFields,
+			[this](int axis, double v) {
+				const TransformSnapshot before = TransformSnapshot::capture(*m_target);
+				WorldVector3 next = m_target->getWorldPosition();
+				next[axis] = v;
+				m_target->setWorldPosition(next);
+				m_syncedRevision = m_target->getTransformRevision();
+				const TransformSnapshot after = TransformSnapshot::capture(*m_target);
+				if (m_undoStack && before != after) {
+					m_undoStack->push(std::make_unique<TransformCommand>(
 							m_target, before, after, "Edit Position"));
-					}
-				});
+				}
+			});
 
 	makeVec3Row("Rotation (Deg X, Y, Z)", rotDeg, -360.0, 360.0, 5.0,
 				m_rotFields, [this](int, double) {
@@ -269,7 +267,7 @@ void InspectorPanel::syncTransformFields() {
 	if (m_target->getTransformRevision() == m_syncedRevision) return;
 
 	m_syncing = true;
-	const Vector3 pos = m_target->getWorldPosition();
+	const WorldVector3 pos = m_target->getWorldPosition();
 	const Vector3 rotDeg = quatToEulerDegrees(m_target->getWorldRotation());
 	const Vector3 scl = m_target->getScale();
 

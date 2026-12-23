@@ -55,15 +55,24 @@ GlfwWindow::GlfwWindow(uint32_t width, uint32_t height,
 		glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
 		glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 0);
 #else
-		glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
-		glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 1);
 #ifdef __APPLE__
 		glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE);
 #endif
 		glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
 #endif
+#if defined(BIRD_GL_ES)
 		m_pWindow =
 			glfwCreateWindow(width, height, title.c_str(), nullptr, nullptr);
+#else
+		// Some drivers grant exactly the version requested: ask for the one
+		// with compute shaders first, then for the engine's baseline.
+		for (const auto& [major, minor] : {std::pair{4, 6}, std::pair{4, 1}}) {
+			glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, major);
+			glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, minor);
+			m_pWindow = glfwCreateWindow(width, height, title.c_str(), nullptr, nullptr);
+			if (m_pWindow != nullptr) break;
+		}
+#endif
 		if (m_pWindow == nullptr) {
 			glfwTerminate();
 			throw std::runtime_error("GLFW could not create an OpenGL window");

@@ -21,8 +21,21 @@ add_executable(Bird_unit_tests
   JointAccessTest.cpp
   SpatialPartitionTest.cpp
   FoliageTest.cpp
+  LargeWorldTest.cpp
+  JobSystemTest.cpp
+  WorldStreamingTest.cpp
+  StreamedWorldTest.cpp
+  InfiniteWorldTest.cpp
 )
 target_include_directories(Bird_unit_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
+if(NOT BIRD_GL_PROFILE STREQUAL "ES")
+  # These open a window: skipped where no suitable OpenGL context exists.
+  target_sources(Bird_unit_tests PRIVATE
+    FoliageGpuCullingTest.cpp InfiniteWorldOnScreenTest.cpp)
+  set_source_files_properties(
+    FoliageGpuCullingTest.cpp InfiniteWorldOnScreenTest.cpp PROPERTIES
+    COMPILE_DEFINITIONS BIRD_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+endif()
 target_link_libraries(Bird_unit_tests PRIVATE Bird_core GTest::gtest_main)
 if(BIRD_ENABLE_HOT_RELOAD)
   target_sources(Bird_unit_tests PRIVATE HotReloadTest.cpp)

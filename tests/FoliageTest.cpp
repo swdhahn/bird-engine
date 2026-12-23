@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <fstream>
+#include <limits>
 #include <memory>
 #include <set>
 #include <stdexcept>
@@ -322,7 +323,7 @@ TEST(FoliageSystem, GpuLayoutKeepsEveryChunkSortedByRank) {
 	}
 	system.addInstances(id, packed);
 	const uint64_t revision = system.gpuRevision(id);
-	const std::vector<FoliageInstanceGpu>& gpu = system.gpuInstances(id);
+	const std::vector<FoliageInstanceGpu> gpu = system.gpuInstances(id);
 	ASSERT_EQ(gpu.size(), 2000u);
 	EXPECT_NE(system.gpuRevision(id), 0u);
 	// Every chunk's run is rank-sorted: within a run, ranks never decrease.
@@ -336,7 +337,76 @@ TEST(FoliageSystem, GpuLayoutKeepsEveryChunkSortedByRank) {
 	EXPECT_LT(descents, system.getChunkCount(id));	// only at chunk boundaries
 	system.removeInstance(id, 5);
 	EXPECT_NE(system.gpuRevision(id), revision);
-	EXPECT_EQ(system.gpuInstances(id).size(), 1999u);
+	// The edited chunk keeps its range; the freed record reads as scale 0.
+	const std::vector<FoliageInstanceGpu> edited = system.gpuInstances(id);
+	EXPECT_EQ(std::count_if(edited.begin(), edited.end(),
+					  [](const FoliageInstanceGpu& record) { return record.scaleRank[0] != 0; }),
+			1999);
+}
+
+TEST(FoliageSystem, EditsUploadOnlyTheTouchedChunks) {
+	FoliageSystem system;
+	const uint32_t id = system.addPrototype(bushPrototype());
+	std::vector<float> packed;
+	for (int i = 0; i < 4096; i++) {
+		const std::vector<float> one =
+				instanceAt(static_cast<float>(i % 64) * 2.0f, static_cast<float>(i / 64) * 2.0f);
+		packed.insert(packed.end(), one.begin(), one.end());
+	}
+	system.addInstances(id, packed);
+	// A stand-in for the GPU buffer, kept current through the change stream.
+	std::vector<FoliageInstanceGpu> buffer(system.gpuCapacity(id));
+	uint32_t uploaded = 0;
+	const auto upload = [&](uint32_t offset, const FoliageInstanceGpu* records, uint32_t count) {
+		ASSERT_LE(offset + count, buffer.size());
+		std::copy(records, records + count, buffer.begin() + offset);
+		uploaded += count;
+	};
+	// A small budget spreads the upload over calls, in whole chunks.
+	uint32_t budget = 100;
+	EXPECT_FALSE(system.flushGpuChanges(id, upload, budget));
+	EXPECT_EQ(budget, 0u);
+	EXPECT_GE(uploaded, 100u);
+	EXPECT_LT(uploaded, 4096u);
+	uint32_t unlimited = std::numeric_limits<uint32_t>::max();
+	EXPECT_TRUE(system.flushGpuChanges(id, upload, unlimited));
+	EXPECT_EQ(uploaded, 4096u);
+
+	uploaded = 0;
+	EXPECT_TRUE(system.flushGpuChanges(id, upload, unlimited));
+	EXPECT_EQ(uploaded, 0u);  // nothing changed
+
+	const uint32_t added = system.addInstance(id, Vector3(8.0f, 0.0f, 8.0f), 0.0f, 1.0f);
+	buffer.resize(system.gpuCapacity(id));
+	EXPECT_TRUE(system.flushGpuChanges(id, upload, unlimited));
+	EXPECT_EQ(uploaded, 65u);  // one 16 m chunk of 8 x 8 instances, plus one
+
+	EXPECT_TRUE(system.removeInstance(id, added));
+	EXPECT_GT(system.removeInstancesInRadius(Vector3(100.0f, 0.0f, 100.0f), 30.0f), 100u);
+	buffer.resize(system.gpuCapacity(id));
+	EXPECT_TRUE(system.flushGpuChanges(id, upload, unlimited));
+	const std::vector<FoliageInstanceGpu> image = system.gpuInstances(id);
+	ASSERT_EQ(image.size(), buffer.size());
+	for (size_t i = 0; i < image.size(); i++) {
+		if (image[i].scaleRank[0] == 0) continue;  // free record: contents do not matter
+		EXPECT_EQ(image[i].id, buffer[i].id) << "record " << i;
+	}
+}
+
+TEST(RangeAllocator, ReusesMergesAndShrinks) {
+	RangeAllocator ranges;
+	const uint32_t a = ranges.allocate(10);
+	const uint32_t b = ranges.allocate(20);
+	const uint32_t c = ranges.allocate(30);
+	EXPECT_EQ(ranges.capacity(), 60u);
+	ranges.release(a, 10);
+	ranges.release(b, 20);
+	EXPECT_EQ(ranges.freeRangeCount(), 1u);	 // merged
+	EXPECT_EQ(ranges.allocate(25), 0u);
+	EXPECT_THROW(ranges.release(26, 2), std::logic_error);	// already free
+	ranges.release(c, 30);
+	EXPECT_EQ(ranges.capacity(), 25u);	// the free tail is given back
+	EXPECT_EQ(ranges.freeRangeCount(), 0u);
 }
 
 TEST(FoliageSystem, DrawListsCoverEveryVisibleKeptInstance) {
@@ -364,7 +434,7 @@ TEST(FoliageSystem, DrawListsCoverEveryVisibleKeptInstance) {
 	EXPECT_EQ(stats.foliageChunksDrawn, draws.size());
 
 	// Reconstruct, per GPU instance, which draws would reach it.
-	const std::vector<FoliageInstanceGpu>& gpu = system.gpuInstances(id);
+	const std::vector<FoliageInstanceGpu> gpu = system.gpuInstances(id);
 	std::vector<std::vector<const FoliageDraw*>> reaching(gpu.size());
 	for (const FoliageDraw& draw : draws) {
 		for (uint32_t i = 0; i < draw.instanceCount; i++)
@@ -492,6 +562,8 @@ TEST(FoliagePackage, RoundTripsAndRejectsCorruption) {
 	grass.lods = {{"", 0.1f}, {"assets/models/grass_lod1.glb", 0.05f}};
 	grass.materialVertex = FoliageMaterial::kGrassVertexShader;
 	grass.materialFragment = FoliageMaterial::kDefaultFragmentShader;
+	grass.material.baseColor = Vector4(0.1f, 0.4f, 0.05f, 1.0f);
+	grass.material.roughness = 0.85f;
 	grass.densityFloor = 0.35f;
 	grass.impostorMode = 1;
 	grass.nextId = 3;
@@ -517,6 +589,8 @@ TEST(FoliagePackage, RoundTripsAndRejectsCorruption) {
 	EXPECT_EQ(back.lods[1].path, "assets/models/grass_lod1.glb");
 	EXPECT_EQ(back.materialVertex, FoliageMaterial::kGrassVertexShader);
 	EXPECT_EQ(back.densityFloor, 0.35f);
+	EXPECT_EQ(back.material.baseColor, grass.material.baseColor);
+	EXPECT_EQ(back.material.roughness, 0.85f);
 	ASSERT_EQ(back.instances.size(), 3u);
 	EXPECT_EQ(back.instances[2].scale, 3.0f);
 	EXPECT_EQ(back.instances[2].rank,

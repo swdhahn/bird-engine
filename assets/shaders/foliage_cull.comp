@@ -1,0 +1,101 @@
+#version 450
+
+// Per-instance foliage culling (bird::gl::GLFoliageCuller). Each workgroup
+// takes up to 64 instances of one chunk, keeps those that foliage_main.glsl
+// would draw and that may touch the frustum, appends them to the run's part
+// of the visible buffer and raises the instance count of the run's draws.
+
+layout(local_size_x = 64) in;
+
+struct Instance {
+    uint words[8];  // bird::FoliageInstanceGpu
+};
+
+struct Run {
+    vec4 planes[6];
+    vec4 cameraPosition;
+    vec4 systemOrigin;
+    vec4 lodBand;       // near, far, crossfade width, extra radius (world units)
+    vec4 density;       // falloff start, end, floor, fade width
+    vec4 sphere;        // center and radius, unscaled object space
+    uint firstSegment;
+    uint firstVisible;
+    uint firstCommand;
+    uint commandCount;
+};
+
+layout(std430, binding = 0) readonly buffer Instances { Instance instances[]; };
+layout(std430, binding = 1) readonly buffer Segments { uvec2 segments[]; };  // first, count
+layout(std430, binding = 2) readonly buffer Runs { Run runs[]; };
+layout(std430, binding = 3) buffer Commands { uint commands[]; };  // five words per draw
+layout(std430, binding = 4) writeonly buffer Visible { Instance visible[]; };
+
+layout(push_constant) uniform CullConstants {
+    uint runIndex;
+} cull;
+
+shared uint keptCount;
+shared uint firstSlot;
+
+vec3 rotate(vec4 q, vec3 v) {
+    return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
+}
+
+bool reachesScreen(Instance instance) {
+    vec3 origin = uintBitsToFloat(uvec3(instance.words[0], instance.words[1], instance.words[2])) +
+                  runs[cull.runIndex].systemOrigin.xyz;
+    vec2 scaleRank = unpackHalf2x16(instance.words[5]);
+    float dist = distance(origin, runs[cull.runIndex].cameraPosition.xyz);
+
+    // The fades of foliage_main.glsl: an instance they hide draws nothing.
+    vec4 density = runs[cull.runIndex].density;
+    float kept = 1.0;
+    if (density.z < 1.0 && density.y > density.x) {
+        kept = 1.0 - (1.0 - density.z) * smoothstep(density.x, density.y, dist);
+    }
+    if (1.0 - smoothstep(kept - density.w, kept, scaleRank.y) <= 0.0) return false;
+    vec4 band = runs[cull.runIndex].lodBand;
+    float crossfade = max(band.z, 1e-3);
+    if (band.x > 0.0 && dist <= band.x - crossfade) return false;
+    if (dist >= band.y) return false;
+
+    // Survivors of thinning widen, which moves and grows the sphere.
+    float widen = min(inversesqrt(max(kept, 1e-3)), 1.8);
+    vec4 sphere = runs[cull.runIndex].sphere;
+    vec4 rotation = normalize(vec4(unpackSnorm2x16(instance.words[3]),
+                                   unpackSnorm2x16(instance.words[4])));
+    vec3 center = origin + rotate(rotation, sphere.xyz * scaleRank.x);
+    float radius = scaleRank.x * (sphere.w * widen + length(sphere.xz) * (widen - 1.0)) + band.w;
+    for (int i = 0; i < 6; i++) {
+        vec4 plane = runs[cull.runIndex].planes[i];
+        if (dot(plane.xyz, center) + plane.w < -radius) return false;
+    }
+    return true;
+}
+
+void main() {
+    if (gl_LocalInvocationIndex == 0u) keptCount = 0u;
+    barrier();
+
+    uvec2 segment = segments[runs[cull.runIndex].firstSegment + gl_WorkGroupID.x];
+    Instance instance;
+    uint slot = 0u;
+    bool keep = false;
+    if (gl_LocalInvocationIndex < segment.y) {
+        instance = instances[segment.x + gl_LocalInvocationIndex];
+        keep = reachesScreen(instance);
+        if (keep) slot = atomicAdd(keptCount, 1u);
+    }
+    barrier();
+
+    // Every draw of the run (one per sub-mesh) shares the same instances.
+    if (gl_LocalInvocationIndex == 0u && keptCount > 0u) {
+        uint first = runs[cull.runIndex].firstCommand;
+        firstSlot = atomicAdd(commands[first * 5u + 1u], keptCount);
+        for (uint i = 1u; i < runs[cull.runIndex].commandCount; i++) {
+            atomicAdd(commands[(first + i) * 5u + 1u], keptCount);
+        }
+    }
+    barrier();
+    if (keep) visible[runs[cull.runIndex].firstVisible + firstSlot + slot] = instance;
+}

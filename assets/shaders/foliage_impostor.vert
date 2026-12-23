@@ -11,6 +11,7 @@ layout(location = 7) in vec3 instancePosition;
 layout(location = 8) in vec4 instanceRotation;
 layout(location = 9) in vec2 instanceScaleRank;
 layout(location = 10) in vec4 instanceVariation;
+layout(location = 11) in vec3 systemOrigin;
 
 layout(location = 1) out vec2 fragQuadUV;
 layout(location = 2) out vec4 fragFramesAB;      // frame A cell, frame B cell
@@ -32,8 +33,9 @@ void main() {
     float rank = instanceScaleRank.y;
     vec3 centerLocal = foliage.prototypeParams.yzw;
     float radius = foliage.cameraPosition.w;
-    vec3 centerWorld = instancePosition + foliageRotate(rotation, centerLocal * scale);
-    float dist = distance(instancePosition, foliage.cameraPosition.xyz);
+    vec3 origin = systemOrigin + instancePosition;
+    vec3 centerWorld = origin + foliageRotate(rotation, centerLocal * scale);
+    float dist = distance(origin, foliage.cameraPosition.xyz);
 
     float kept = foliageDensity(dist);
     float keep = 1.0 - smoothstep(kept - foliage.density.w, kept, rank);

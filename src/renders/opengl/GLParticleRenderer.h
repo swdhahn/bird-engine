@@ -47,8 +47,8 @@ class GLParticleRenderer {
 	 *        right, up, and forward axes).
 	 * @param state Cached GL render state.
 	 */
-	void draw(const std::vector<ParticleEmitter*>& emitters,
-			  const Matrix4& cameraView, GLRenderState& state);
+	void draw(const std::vector<ParticleEmitter*>& emitters, const Matrix4& cameraView,
+			const WorldVector3& renderOrigin, GLRenderState& state);
 
    private:
 	void ensureIndexCapacity(size_t quadCount);

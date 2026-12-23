@@ -87,7 +87,7 @@ class Application {
 	 * 4. Dispatches queued events on EVENT_BUS.
 	 * 5. Ticks UIManager layout, animations, and modals.
 	 * 6. Calls process(delta) on all registered ProcessScript instances.
-	 * 7. Recursively updates dirty scene transform matrices via processScene().
+	 * 7. Recomputes the matrix of every object whose transform changed.
 	 * 8. Renders the active scene and overlays UI via the graphics pipeline.
 	 * 9. Ticks input, presents the frame, and polls platform window events.
 	 */
@@ -98,6 +98,8 @@ class Application {
 	 *
 	 * Any WorldObject with a dirty transform (needsMatrixUpdate() == true)
 	 * has its world-space transformation matrix recalculated before rendering.
+	 * tick() does this for every live object already, at O(changed objects);
+	 * call this only to refresh a subtree outside the main loop.
 	 *
 	 * @param scene The root or sub-scene to process.
 	 * @param delta Elapsed time since the previous frame in seconds.

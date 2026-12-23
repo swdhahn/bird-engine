@@ -90,11 +90,17 @@ std::vector<ContactCallbackFn> collectContactReceivers(WorldObject* object,
 inline JPH::Vec3 toJolt(const Vector3& v) {
 	return JPH::Vec3(v.x, v.y, v.z);
 }
+inline JPH::RVec3 toJolt(const WorldVector3& v) {
+	return JPH::RVec3(JPH::Real(v.x), JPH::Real(v.y), JPH::Real(v.z));
+}
 inline JPH::Quat toJolt(const Quaternion& q) {
 	return JPH::Quat(q.x, q.y, q.z, q.w).Normalized();
 }
 inline Vector3 toBird(JPH::Vec3Arg v) {
 	return Vector3(v.GetX(), v.GetY(), v.GetZ());
+}
+inline WorldVector3 toBirdWorld(JPH::RVec3Arg v) {
+	return WorldVector3(v.GetX(), v.GetY(), v.GetZ());
 }
 inline Quaternion toBird(JPH::QuatArg q) {
 	return Quaternion(q.GetW(), q.GetX(), q.GetY(), q.GetZ());
@@ -195,8 +201,8 @@ class DebugLineSink final : public JPH::DebugRendererSimple {
 	DebugDrawList* target = nullptr;
 
 	void DrawLine(JPH::RVec3Arg from, JPH::RVec3Arg to, JPH::ColorArg color) override {
-		target->line(toBird(JPH::Vec3(from)), toBird(JPH::Vec3(to)),
-					 Vector4(color.r, color.g, color.b, color.a) / 255.0f);
+		target->line(toBirdWorld(from), toBirdWorld(to),
+				Vector4(color.r, color.g, color.b, color.a) / 255.0f);
 	}
 	void DrawText3D(JPH::RVec3Arg, const std::string_view&, JPH::ColorArg, float) override {}
 };
@@ -223,7 +229,7 @@ struct RawContact {
 	bool sensor;
 	JPH::BodyID body1;
 	JPH::BodyID body2;
-	Vector3 point;
+	WorldVector3 point;
 	Vector3 normal;	 // from body1 towards body2
 };
 
@@ -358,7 +364,7 @@ struct PhysicsWorldImpl {
 		uint32_t character;
 		uint32_t other;
 		CharacterPairState state;
-		Vector3 point;
+		WorldVector3 point;
 		Vector3 normal;	 // from the character towards the other side
 	};
 	std::vector<CharacterContactRecord> characterEvents;
@@ -385,7 +391,7 @@ struct CharacterControllerComponent::Native {
 	struct Touch {
 		bool sensor = false;
 		bool otherIsCharacter = false;
-		Vector3 point{0.0f};
+		WorldVector3 point{0.0};
 		Vector3 normal{0.0f};
 	};
 	// Everything touched during the current step (keyed by body ID or the

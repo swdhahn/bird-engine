@@ -1,10 +1,12 @@
 #include "LevelEditor.h"
 
-#include "../foliage/FoliageSystem.h"
-#include "../terrain/TerrainComponent.h"
-
 #include "../Application.h"
+#include "../diagnostics/Logger.h"
+#include "../foliage/FoliageSystem.h"
+#include "../hotreload/EntityHandleRegistry.h"
 #include "../physics/RigidBodyComponent.h"
+#include "../terrain/TerrainComponent.h"
+#include "../world/StreamedWorld.h"
 #include "ViewportPicker.h"
 
 namespace bird::editor {
@@ -222,6 +224,8 @@ void LevelEditor::setRootScene(Scene* rootScene) {
 	m_selected = nullptr;
 	if (m_hierarchy) m_hierarchy->setRootScene(rootScene);
 	if (m_inspector) m_inspector->setTarget(nullptr);
+	m_seenUnloads = 0;
+	if (const StreamedWorld* world = streamedWorld()) m_seenUnloads = world->getUnloadCount();
 }
 
 void LevelEditor::setCamera(Camera* camera) {
@@ -230,15 +234,60 @@ void LevelEditor::setCamera(Camera* camera) {
 
 void LevelEditor::selectEntity(WorldObject* entity) {
 	m_selected = entity;
+	// Edits act on the selection: keep its cell until they are saved.
+	if (StreamedWorld* world = streamedWorld()) world->markObjectEdited(entity);
 	m_gizmo.cancelDrag();
 	if (m_hierarchy) m_hierarchy->setSelectedEntity(entity, false);
 	if (m_inspector) m_inspector->setTarget(entity);
 }
 
+StreamedWorld* LevelEditor::streamedWorld() const {
+	if (m_rootScene == nullptr) return nullptr;
+	for (auto& component : m_rootScene->getComponents()) {
+		if (auto* world = dynamic_cast<StreamedWorld*>(component.get())) return world;
+	}
+	return nullptr;
+}
+
+void LevelEditor::forgetUnloadedObjects() {
+	const StreamedWorld* world = streamedWorld();
+	if (world == nullptr || world->getUnloadCount() == m_seenUnloads) return;
+	m_seenUnloads = world->getUnloadCount();
+	if (hotreload::EntityHandleRegistry::get().getID(m_selected) == hotreload::kInvalidEntityID) {
+		selectEntity(nullptr);
+	}
+	m_undoStack.clear();
+	refreshUI();
+}
+
+bool LevelEditor::applyFoliageBrush(const WorldVector3& point, TerrainComponent& terrain) {
+	const FoliageBrushSettings& brush = m_foliageBrush.settings();
+	if (StreamedWorld* world = streamedWorld()) {
+		const std::vector<FoliageTile> tiles =
+				world->foliageTilesNear(point, brush.radius, brush.prototypeId);
+		std::vector<FoliageBrush::Target> targets;
+		for (const FoliageTile& tile : tiles) {
+			world->markFoliageEdited(tile);
+			targets.push_back({tile.foliage, tile.terrain});
+			if (m_brushErasing) m_foliageBrush.erase(*tile.foliage, point);
+		}
+		if (!m_brushErasing) m_foliageBrush.paint(targets, point, m_lastDelta);
+		return !tiles.empty();
+	}
+	FoliageSystem* foliage = m_rootScene ? m_rootScene->getFoliageSystem() : nullptr;
+	if (foliage == nullptr) return false;
+	if (m_brushErasing) {
+		m_foliageBrush.erase(*foliage, point);
+	} else {
+		m_foliageBrush.paint(*foliage, terrain, point, m_lastDelta);
+	}
+	return true;
+}
+
 void LevelEditor::focusSelectedEntity() {
 	if (!m_selected) return;
-	const AABB bounds = ViewportPicker::computeEntityBounds(m_selected);
-	const float radius = glm::length(bounds.extents());
+	const WorldAABB bounds = ViewportPicker::computeEntityBounds(m_selected);
+	const float radius = glm::length(Vector3(bounds.max - bounds.min)) * 0.5f;
 	const float distance = std::max(3.0f, radius * 2.5f);
 	m_editorCamera.focusOn(bounds.center(), distance);
 }
@@ -262,6 +311,7 @@ void LevelEditor::update(float delta, Input* input, DebugDrawList* debugDraw) {
 	}
 
 	m_lastDelta = delta;
+	forgetUnloadedObjects();
 	if (input) {
 		handleShortcuts(*input);
 	}
@@ -411,20 +461,20 @@ void LevelEditor::handleViewportPointer(Input& input) {
 	if (m_foliageBrush.isActive()) {
 		m_gizmo.updateHover(Ray{}, nullptr, *cam);
 		m_brushPoint.reset();
-		TerrainComponent* terrain = FoliageBrush::findTerrain(m_rootScene);
-		if (terrain == nullptr) return;
-		const auto hit = terrain->raycast(ray.origin, ray.direction, 100000.0f);
+		constexpr float kReach = 100000.0f;
+		StreamedWorld* world = streamedWorld();
+		TerrainComponent* terrain = world ? nullptr : FoliageBrush::findTerrain(m_rootScene);
+		if (world == nullptr && terrain == nullptr) return;
+		const auto hit = world ? world->raycastTerrain(ray.origin, ray.direction, kReach)
+							   : terrain->raycast(ray.origin, ray.direction, kReach);
 		if (!hit) return;
+		if (world != nullptr) terrain = world->getTerrainAt(hit->position);
+		if (terrain == nullptr) return;
 		m_brushPoint = hit->position;
 		m_brushErasing = input.isKeyDown(KEY_LEFT_SHIFT) || input.isKeyDown(KEY_RIGHT_SHIFT);
-		FoliageSystem* foliage = m_rootScene ? m_rootScene->getFoliageSystem() : nullptr;
-		if (foliage == nullptr || !input.isMouseButtonDown(MOUSE_BUTTON_LEFT)) return;
+		if (!input.isMouseButtonDown(MOUSE_BUTTON_LEFT)) return;
 		try {
-			if (m_brushErasing) {
-				m_foliageBrush.erase(*foliage, hit->position);
-			} else {
-				m_foliageBrush.paint(*foliage, *terrain, hit->position, m_lastDelta);
-			}
+			applyFoliageBrush(hit->position, *terrain);
 		} catch (const std::exception& error) {
 			if (m_toolbar) m_toolbar->setStatusText(std::string("Foliage brush: ") + error.what());
 		}
@@ -447,12 +497,15 @@ void LevelEditor::drawViewportOverlays(DebugDrawList& debugDraw) const {
 		drawGroundGrid(debugDraw);
 	}
 	if (m_foliageBrush.isActive() && m_brushPoint) {
-		if (const TerrainComponent* terrain = FoliageBrush::findTerrain(m_rootScene)) {
+		const StreamedWorld* world = streamedWorld();
+		const TerrainComponent* terrain =
+				world ? world->getTerrainAt(*m_brushPoint) : FoliageBrush::findTerrain(m_rootScene);
+		if (terrain != nullptr) {
 			m_foliageBrush.drawOutline(debugDraw, *terrain, *m_brushPoint, m_brushErasing);
 		}
 	}
 	if (m_selected) {
-		const AABB bounds = ViewportPicker::computeEntityBounds(m_selected);
+		const WorldAABB bounds = ViewportPicker::computeEntityBounds(m_selected);
 		debugDraw.box(bounds.min, bounds.max, kSelectionBoxColor);
 		if (const Camera* cam = m_editorCamera.getCamera()) {
 			m_gizmo.draw(debugDraw, m_selected, *cam);
@@ -473,7 +526,13 @@ bool LevelEditor::saveScene(const std::string& path) {
 		}
 		return false;
 	}
-	const bool ok = m_serializationHooks.saveScene(m_rootScene, targetPath);
+	bool ok = m_serializationHooks.saveScene(m_rootScene, targetPath);
+	try {
+		if (StreamedWorld* world = streamedWorld()) world->save();
+	} catch (const std::exception& error) {
+		BIRD_LOG_ERROR("Editor", error.what());
+		ok = false;
+	}
 	if (m_toolbar) {
 		m_toolbar->setStatusText(ok ? ("Saved: " + targetPath)
 									: ("Save failed: " + targetPath));

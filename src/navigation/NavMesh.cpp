@@ -1,14 +1,15 @@
 #include "NavMesh.h"
 
 #include <algorithm>
-#include <thread>
-#include <mutex>
 #include <atomic>
 #include <cmath>
 #include <cstring>
 #include <fstream>
+#include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "../platform/Log.h"
@@ -140,16 +141,22 @@ bool resolveContribution(MeshComponent& component, int meshIndex,
 	return true;
 }
 
-void collectSceneGeometry(Scene* scene, std::vector<Vector3>& outVerts,
-						  std::vector<uint32_t>& outIndices,
-						  std::vector<uint8_t>& outRoles) {
+/** Snapped so that rebaking the same level yields the same origin. */
+WorldVector3 bakeOriginFor(const WorldVector3& position) {
+	constexpr double kGrid = 1024.0;
+	return glm::floor(position / kGrid + 0.5) * kGrid;
+}
+
+/** Appends geometry relative to `origin`, which the first object found decides. */
+void collectSceneGeometry(Scene* scene, std::optional<WorldVector3>& origin,
+		std::vector<Vector3>& outVerts, std::vector<uint32_t>& outIndices,
+		std::vector<uint8_t>& outRoles) {
 	for (auto& child : scene->getChildren()) {
 		WorldObject* obj = child.get();
 		if (obj == nullptr) continue;
 
 		if (obj->getType() == SCENE) {
-			collectSceneGeometry(static_cast<Scene*>(obj), outVerts, outIndices,
-								 outRoles);
+			collectSceneGeometry(static_cast<Scene*>(obj), origin, outVerts, outIndices, outRoles);
 			continue;
 		}
 
@@ -163,7 +170,8 @@ void collectSceneGeometry(Scene* scene, std::vector<Vector3>& outVerts,
 			if (obj->needsMatrixUpdate()) {
 				obj->updateTransformationMatrix();
 			}
-			const Matrix4& worldMat = obj->getTransformMatrix();
+			if (!origin) origin = bakeOriginFor(obj->getTransformPosition());
+			const Matrix4 worldMat = obj->getRenderMatrix(*origin);
 			const auto& meshes = meshComp->getMeshes();
 			for (size_t m = 0; m < meshes.size(); ++m) {
 				const auto& mesh = meshes[m];
@@ -442,9 +450,8 @@ int ceilLog2(unsigned int v) {
 }  // namespace
 
 _ref<NavMesh> NavMesh::buildTiled(const std::vector<Vector3>& vertices,
-						 const std::vector<uint32_t>& indices,
-						 const std::vector<uint8_t>& roles,
-						 const NavMeshBuildSettings& settings) {
+		const std::vector<uint32_t>& indices, const std::vector<uint8_t>& roles,
+		const NavMeshBuildSettings& settings, const WorldVector3& origin) {
 	const size_t triCount = indices.size() / 3;
 	std::vector<float> flatVerts(vertices.size() * 3);
 	for (size_t i = 0; i < vertices.size(); ++i) {
@@ -633,6 +640,7 @@ _ref<NavMesh> NavMesh::buildTiled(const std::vector<Vector3>& vertices,
 			"NavMesh::build: failed to initialize dtNavMeshQuery");
 	}
 	impl.buildSettings = settings;
+	impl.origin = origin;
 	impl.version = DebugDrawList::newVersion();
 	return result;
 }
@@ -655,13 +663,12 @@ void validateGeometry(const std::vector<Vector3>& vertices,
 }  // namespace
 
 _ref<NavMesh> NavMesh::build(const std::vector<Vector3>& vertices,
-							 const std::vector<uint32_t>& indices,
-							 const NavMeshBuildSettings& settings) {
+		const std::vector<uint32_t>& indices, const NavMeshBuildSettings& settings,
+		const WorldVector3& origin) {
 	validateBuildSettings(settings);
 	validateGeometry(vertices, indices, "build");
-	return buildTiled(vertices, indices,
-					  std::vector<uint8_t>(indices.size() / 3, kRoleWalkable),
-					  settings);
+	return buildTiled(vertices, indices, std::vector<uint8_t>(indices.size() / 3, kRoleWalkable),
+			settings, origin);
 }
 
 _ref<NavMesh> NavMesh::buildFromMeshes(const std::vector<_ref<Mesh>>& meshes,
@@ -687,12 +694,13 @@ _ref<NavMesh> NavMesh::buildFromScene(Scene* scene,
 	std::vector<Vector3> verts;
 	std::vector<uint32_t> indices;
 	std::vector<uint8_t> roles;
-	collectSceneGeometry(scene, verts, indices, roles);
+	std::optional<WorldVector3> origin;
+	collectSceneGeometry(scene, origin, verts, indices, roles);
 	if (verts.empty() || indices.empty()) {
 		throw std::invalid_argument(
 			"NavMesh::buildFromScene: scene contains no bakeable MeshComponent geometry");
 	}
-	return buildTiled(verts, indices, roles, settings);
+	return buildTiled(verts, indices, roles, settings, *origin);
 }
 
 std::vector<uint8_t> NavMesh::serialize() const {
@@ -724,6 +732,9 @@ std::vector<uint8_t> NavMesh::serialize() const {
 	writer.write(static_cast<uint8_t>(s.filterLedgeSpans ? 1 : 0));
 	writer.write(static_cast<uint8_t>(s.filterWalkableLowHeightSpans ? 1 : 0));
 	writer.write(static_cast<int32_t>(s.tileSize));
+	writer.write(m_impl->origin.x);
+	writer.write(m_impl->origin.y);
+	writer.write(m_impl->origin.z);
 
 	// Detour navmesh params
 	const dtNavMeshParams* params = mesh->getParams();
@@ -791,6 +802,15 @@ _ref<NavMesh> NavMesh::deserialize(const uint8_t* data, size_t size) {
 		s.tileSize = static_cast<int>(tileSize);
 	}
 
+	WorldVector3 origin(0.0);
+	if (version >= 3) {
+		if (!reader.read(origin.x) || !reader.read(origin.y) || !reader.read(origin.z))
+			return nullptr;
+		if (!std::isfinite(origin.x) || !std::isfinite(origin.y) || !std::isfinite(origin.z)) {
+			return nullptr;
+		}
+	}
+
 	dtNavMeshParams params{};
 	int32_t numTiles = 0;
 	if (!reader.read(params) || !reader.read(numTiles) || numTiles <= 0) {
@@ -836,6 +856,7 @@ _ref<NavMesh> NavMesh::deserialize(const uint8_t* data, size_t size) {
 	}
 
 	result->m_impl->buildSettings = s;
+	result->m_impl->origin = origin;
 	result->m_impl->version = DebugDrawList::newVersion();
 	return result;
 }
@@ -865,8 +886,8 @@ _ref<NavMesh> NavMesh::loadFromFile(const std::string& path) {
 	return deserialize(bytes.data(), bytes.size());
 }
 
-NavPath NavMesh::findPath(const Vector3& start, const Vector3& end,
-						  const Vector3& searchExtents) const {
+NavPath NavMesh::findPath(
+		const WorldVector3& start, const WorldVector3& end, const Vector3& searchExtents) const {
 	if (!isValid()) return NavPath();
 
 	dtQueryFilter filter;
@@ -874,8 +895,8 @@ NavPath NavMesh::findPath(const Vector3& start, const Vector3& end,
 	filter.setExcludeFlags(0);
 
 	float startPos[3], endPos[3], extents[3];
-	toRecast(start, startPos);
-	toRecast(end, endPos);
+	toRecast(start, m_impl->origin, startPos);
+	toRecast(end, m_impl->origin, endPos);
 	toRecast(searchExtents, extents);
 
 	dtPolyRef startRef = 0;
@@ -925,18 +946,17 @@ NavPath NavMesh::findPath(const Vector3& start, const Vector3& end,
 		return NavPath();
 	}
 
-	std::vector<Vector3> points;
+	std::vector<WorldVector3> points;
 	points.reserve(static_cast<size_t>(straightCount));
 	for (int i = 0; i < straightCount; ++i) {
-		points.emplace_back(straightPath[i * 3 + 0], straightPath[i * 3 + 1],
-							straightPath[i * 3 + 2]);
+		points.push_back(fromRecast(&straightPath[i * 3], m_impl->origin));
 	}
 
 	return NavPath(std::move(points), partial);
 }
 
-std::optional<NavPoint> NavMesh::findNearestPoint(const Vector3& position,
-												  const Vector3& searchExtents) const {
+std::optional<NavPoint> NavMesh::findNearestPoint(
+		const WorldVector3& position, const Vector3& searchExtents) const {
 	if (!isValid()) return std::nullopt;
 
 	dtQueryFilter filter;
@@ -944,7 +964,7 @@ std::optional<NavPoint> NavMesh::findNearestPoint(const Vector3& position,
 	filter.setExcludeFlags(0);
 
 	float pos[3], extents[3], nearest[3];
-	toRecast(position, pos);
+	toRecast(position, m_impl->origin, pos);
 	toRecast(searchExtents, extents);
 
 	dtPolyRef ref = 0;
@@ -955,7 +975,7 @@ std::optional<NavPoint> NavMesh::findNearestPoint(const Vector3& position,
 	}
 
 	NavPoint pt;
-	pt.position = fromRecast(nearest);
+	pt.position = fromRecast(nearest, m_impl->origin);
 	pt.polyRef = static_cast<uint32_t>(ref);
 	return pt;
 }
@@ -992,6 +1012,10 @@ const NavMeshBuildSettings& NavMesh::getBuildSettings() const {
 	return m_impl->buildSettings;
 }
 
+const WorldVector3& NavMesh::getOrigin() const {
+	return m_impl->origin;
+}
+
 uint64_t NavMesh::getVersion() const {
 	return m_impl->version;
 }
@@ -1004,6 +1028,7 @@ void NavMesh::debugDraw(DebugDrawList& out, const NavDebugSettings& settings) co
 	if (layer.version == targetVersion) return;
 
 	layer.vertices.clear();
+	layer.origin = m_impl->origin;
 	const dtNavMesh* mesh = m_impl->navMesh;
 	const float lift = settings.heightOffset;
 

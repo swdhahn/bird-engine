@@ -169,8 +169,7 @@ void Mesh::recomputeBounds() {
 		m_localBounds = AABB{};
 		m_localSphere = BoundingSphere{};
 	}
-	m_boundsRevision++;
-	s_boundsEpoch++;
+	if (m_boundsRevision++ > 0) s_boundsEpoch++;
 }
 
 void Mesh::setMaterial(const std::shared_ptr<Material>& material) {

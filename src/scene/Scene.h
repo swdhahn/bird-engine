@@ -32,13 +32,17 @@ class Scene : public WorldObject {
 	Scene();
 	~Scene() override;
 
+	/** Initializes this scene's components, then every child not yet initialized. */
+	void init(Scene* parent) override;
+
 	/** Deinitializes every child (recursively for sub-scenes), then itself. */
 	void deinit() override;
 
 	/**
 	 * Takes ownership of a child entity and associates it with this Scene.
 	 *
-	 * Initializes the child with this scene as parent. If the child is also
+	 * Initializes the child with this scene as parent, or leaves that to
+	 * init() while children are deferred (see _deferChildren). If the child is also
 	 * a Scene (getType() == SCENE), it is also tracked in getChildrenScenes().
 	 *
 	 * @param worldObject Unique pointer to the entity being added.
@@ -61,6 +65,15 @@ class Scene : public WorldObject {
 	 * @throws std::invalid_argument when worldObject is not a direct child.
 	 */
 	_own<WorldObject> detachChild(WorldObject* worldObject);
+
+	/**
+	 * Marks a scene still being assembled: children added now initialize when
+	 * the scene itself does, instead of creating physics and navigation worlds
+	 * for a scene that is about to join another.
+	 */
+	BIRD_NO_EXPORT void _deferChildren() {
+		m_childrenDeferred = true;
+	}
 
 	std::vector<_own<WorldObject>>& getChildren();
 	std::vector<Scene*>& getChildrenScenes();
@@ -157,6 +170,7 @@ class Scene : public WorldObject {
 	_own<NavWorld> m_navWorld;
 	std::unique_ptr<SpatialPartition> m_spatialPartition;
 	std::vector<_own<WorldObject>> m_children;
+	bool m_childrenDeferred = false;
 	std::vector<Scene*> m_childrenScenes;
 };
 

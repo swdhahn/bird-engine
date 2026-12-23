@@ -81,6 +81,8 @@ GLCapabilities GLCapabilities::derive(const GLContextInfo& info) {
 			caps.atLeast(4, 0) || has("GL_ARB_tessellation_shader");
 		caps.halfFloatRenderTargets = true;	 // core since 3.0
 		caps.linearDepthFiltering = true;
+		// The baked compute variant is GLSL 460.
+		caps.gpuCulling = caps.atLeast(4, 6);
 		return caps;
 	}
 
@@ -123,6 +125,8 @@ void GLCapabilities::disable(const std::string& commaSeparatedFlags) {
 			halfFloatRenderTargets = false;
 		} else if (flag == "linearDepthFiltering") {
 			linearDepthFiltering = false;
+		} else if (flag == "gpuCulling") {
+			gpuCulling = false;
 		} else {
 			throw std::invalid_argument("Unknown GL capability '" + flag +
 										"' in BIRD_GL_CAPS_DISABLE");

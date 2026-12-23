@@ -195,8 +195,15 @@ Matrix4 SkeletalAnimationComponent::getJointWorldMatrix(int32_t joint) const {
 	return createTransformMatrix(owner) * model;
 }
 
-Vector3 SkeletalAnimationComponent::getJointWorldPosition(int32_t joint) const {
-	return Vector3(getJointWorldMatrix(joint)[3]);
+WorldVector3 SkeletalAnimationComponent::getJointWorldPosition(int32_t joint) const {
+	const Matrix4 model = m_animator.getJointModelMatrix(joint);
+	WorldObject* owner = const_cast<SkeletalAnimationComponent*>(this)->world_object();
+	if (owner == nullptr) {
+		throw std::logic_error("getJointWorldPosition: component is not attached to an object");
+	}
+	// Relative to the owner, which keeps full precision anywhere in the world.
+	const WorldVector3 origin = owner->getWorldPosition();
+	return origin + Vector3((createTransformMatrix(owner, origin) * model)[3]);
 }
 
 Quaternion SkeletalAnimationComponent::getJointWorldRotation(int32_t joint) const {
@@ -224,10 +231,11 @@ void SkeletalAnimationComponent::updateAttachments() {
 	if (m_attachments.empty()) return;
 	WorldObject* owner = world_object();
 	if (owner == nullptr) return;
-	const Matrix4 ownerWorld = createTransformMatrix(owner);
+	const WorldVector3 origin = owner->getWorldPosition();
+	const Matrix4 ownerModel = createTransformMatrix(owner, origin);
 	for (BoneAttachmentComponent* attachment : m_attachments) {
-		attachment->applyJointWorldMatrix(
-				ownerWorld * m_animator.getJointModelMatrix(attachment->getJoint()));
+		attachment->applyJointMatrix(
+				ownerModel * m_animator.getJointModelMatrix(attachment->getJoint()), origin);
 	}
 }
 
@@ -387,8 +395,7 @@ void SkeletalAnimationComponent::clearIKConstraints() {
 
 void SkeletalAnimationComponent::debugDraw(DebugDrawList& draw) const {
 	const WorldObject* owner = m_object;
-	const Matrix4 worldTransform =
-		owner ? owner->getTransformMatrix() : Matrix4(1.0f);
+	const Matrix4 worldTransform = owner ? owner->getRenderMatrix(draw.getOrigin()) : Matrix4(1.0f);
 	m_animator.debugDraw(draw, worldTransform, m_debugSettings);
 }
 

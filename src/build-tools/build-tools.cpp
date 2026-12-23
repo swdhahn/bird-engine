@@ -2,21 +2,92 @@
 // Created by Seth Hahn on 2/18/24.
 //
 
+#include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <stdexcept>
 #include <string>
 
+#include "../world/TerrainSplitter.h"
 #include "AssetLoader.h"
 
 namespace {
 
 void printUsage(const char* argv0) {
-	std::cerr << "Usage: " << argv0
-			  << " [--file <asset-path> | --dir <assets-dir>] [--force]\n";
+	std::cerr << "Usage: " << argv0 << " [--file <asset-path> | --dir <assets-dir>] [--force]\n"
+			  << "       " << argv0
+			  << " --split-terrain <terrain.bird> <world-dir> [--tile-quads <n>] [--surround]\n"
+			  << "       " << argv0 << " --new-world <world-dir> [--seed <n>]\n";
+}
+
+/** Cuts a terrain package, centered on the origin, into a streamed world. */
+int splitTerrain(int argc, char* argv[]) {
+	bird::terrain_splitter::Settings settings;
+	try {
+		bool valid = argc >= 4;
+		for (int i = 4; valid && i < argc; i++) {
+			const std::string option = argv[i];
+			if (option == "--surround") {
+				settings.surround = true;
+			} else if (option == "--tile-quads" && i + 1 < argc) {
+				settings.tileQuads = static_cast<uint32_t>(std::stoul(argv[++i]));
+			} else {
+				valid = false;
+			}
+		}
+		if (!valid) {
+			printUsage(argv[0]);
+			return 1;
+		}
+		const bird::format::TerrainFileData terrain = bird::format::readTerrainFile(argv[2]);
+		const bird::WorldVector3 origin(-0.5 * (terrain.width - 1) * terrain.spacing, 0.0,
+				-0.5 * (terrain.depth - 1) * terrain.spacing);
+		const bird::WorldManifest world =
+				bird::terrain_splitter::splitToDirectory(terrain, origin, argv[3], settings);
+		std::cout << "Wrote " << world.terrain.cells.size() << " cells to " << argv[3] << std::endl;
+		return 0;
+	} catch (const std::exception& error) {
+		std::cerr << error.what() << std::endl;
+		return 1;
+	}
+}
+
+/** Writes the manifest of a world whose ground is generated in every direction. */
+int newWorld(int argc, char* argv[]) {
+	const bool seeded = argc == 5 && std::string(argv[3]) == "--seed";
+	if (argc != 3 && !seeded) {
+		printUsage(argv[0]);
+		return 1;
+	}
+	try {
+		const std::filesystem::path path =
+				std::filesystem::path(argv[2]) / bird::WorldManifest::kFileName;
+		if (std::filesystem::exists(path)) {
+			throw std::runtime_error(path.string() + " exists already");
+		}
+		bird::JsonValue parameters = bird::JsonValue::object();
+		if (seeded) parameters.set("seed", static_cast<uint32_t>(std::stoul(argv[4])));
+		bird::WorldManifest world;
+		world.makeInfinite("noise", std::move(parameters));
+		std::filesystem::create_directories(path.parent_path());
+		std::ofstream out(path, std::ios::binary);
+		out << world.toJson();
+		out.close();
+		if (!out) throw std::runtime_error("cannot write " + path.string());
+		std::cout << "Wrote " << path.string() << std::endl;
+		return 0;
+	} catch (const std::exception& error) {
+		std::cerr << error.what() << std::endl;
+		return 1;
+	}
 }
 
 }  // namespace
 
 int main(int argc, char* argv[]) {
+	if (argc > 1 && std::string(argv[1]) == "--split-terrain") return splitTerrain(argc, argv);
+	if (argc > 1 && std::string(argv[1]) == "--new-world") return newWorld(argc, argv);
+
 	std::string singleFile;
 	std::string directory = "assets";
 	bool force = false;

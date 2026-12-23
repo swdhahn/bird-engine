@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "../util/Math.h"
@@ -118,6 +119,33 @@ class CollisionShape {
 	 */
 	static CollisionShape compound(const std::vector<Part>& parts);
 
+	/**
+	 * Triangle mesh or convex hull of a model file, which scenes can save.
+	 * Main thread. @throws std::invalid_argument for another kind or a model
+	 * without meshes.
+	 */
+	static CollisionShape fromModel(Kind kind, const std::string& path);
+
+	/**
+	 * A box (half extents), sphere (radius in x), capsule or cylinder (half
+	 * height in x, radius in y) from getDimensions().
+	 * @throws std::invalid_argument for another kind or a non-positive size.
+	 */
+	static CollisionShape primitive(Kind kind, const Vector3& dimensions);
+
+	/** Dimensions as primitive() takes them; zero for other kinds. */
+	const Vector3& getDimensions() const {
+		return m_dimensions;
+	}
+	/** Model file of a fromModel() shape, else empty. */
+	const std::string& getModelPath() const {
+		return m_modelPath;
+	}
+	/** Whether a scene file can describe the shape. */
+	bool isSerializable() const {
+		return !m_modelPath.empty() || m_dimensions.x > 0.0f;
+	}
+
 	Kind getKind() const { return m_kind; }
 	bool isEmpty() const { return m_kind == Kind::Empty; }
 	/** True for triangle meshes and compounds containing one. */
@@ -134,6 +162,8 @@ class CollisionShape {
 	std::shared_ptr<const Native> m_native;
 	Kind m_kind = Kind::Empty;
 	bool m_containsMesh = false;
+	Vector3 m_dimensions{0.0f};
+	std::string m_modelPath;
 };
 
 struct CollisionShape::Part {

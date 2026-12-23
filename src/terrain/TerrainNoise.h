@@ -43,12 +43,22 @@ class TerrainNoise {
 	/** Fractal height at world position (x, z), in meters. */
 	float sample(float x, float z) const;
 
+	/**
+	 * As sample(), for unbounded worlds: precise far from the origin, and
+	 * never repeating (sample() repeats every 256 lattice cells). The two
+	 * functions produce different landscapes for the same seed.
+	 */
+	float sampleWorld(double x, double z) const;
+
 	/** Single-octave gradient noise at (x, z), roughly in [-1, 1]. */
 	float gradient(float x, float z) const;
 
 	const TerrainNoiseSettings& getSettings() const { return m_settings; }
 
    private:
+	template <typename Real, typename Gradient>
+	float sumOctaves(Real x, Real z, Gradient&& gradientAt) const;
+
 	TerrainNoiseSettings m_settings;
 	float m_normalization = 1.0f;
 	std::array<uint8_t, 512> m_permutation{};

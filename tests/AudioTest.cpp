@@ -89,8 +89,11 @@ float measureRms(bird::AudioSystem& audio, uint64_t frames,
 class AudioTest : public ::testing::Test {
    protected:
 	void SetUp() override {
-		tonePath_ = writeSineWav("bird_audio_test_tone.wav", 440.0f, 1.0f);
-		shortPath_ = writeSineWav("bird_audio_test_short.wav", 880.0f, 0.05f);
+		// A file per test: CTest runs them in parallel processes.
+		const std::string name = std::string("bird_audio_") +
+								 ::testing::UnitTest::GetInstance()->current_test_info()->name();
+		tonePath_ = writeSineWav(name + "_tone.wav", 440.0f, 1.0f);
+		shortPath_ = writeSineWav(name + "_short.wav", 880.0f, 0.05f);
 
 		bird::AudioSystemConfig cfg;
 		cfg.noDevice = true;

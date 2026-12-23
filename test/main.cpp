@@ -9,29 +9,21 @@
 #include <diagnostics/Profiler.h>
 #include <editor/LevelEditor.h>
 #include <events/EventBus.h>
-#include <navigation/NavAgent.h>
-#include <navigation/NavMesh.h>
-#include <navigation/NavWorld.h>
-#include <platform/Clock.h>
-#include <renders/GraphicsPipeline.h>
-#include <renders/generic/EnvironmentMap.h>
-#include <renders/generic/ShaderMaterial.h>
-#include <scene/components/ParticleEmitter.h>
-#include <serialization/Json.h>
-#include <serialization/SaveGame.h>
-#include <serialization/SceneSerializer.h>
-#include <terrain/HeightField.h>
-#include <cstdio>
 #include <foliage/FoliageInteractor.h>
 #include <foliage/FoliageMaterial.h>
 #include <foliage/FoliageSystem.h>
-#include <terrain/TerrainComponent.h>
-#include <terrain/TerrainMaterial.h>
-#include <terrain/TerrainNoise.h>
+#include <navigation/NavAgent.h>
+#include <navigation/NavMesh.h>
+#include <navigation/NavWorld.h>
 #include <physics/CharacterControllerComponent.h>
 #include <physics/CollisionShape.h>
 #include <physics/PhysicsWorld.h>
 #include <physics/RigidBodyComponent.h>
+#include <platform/Clock.h>
+#include <renders/GraphicsPipeline.h>
+#include <renders/generic/EnvironmentMap.h>
+#include <renders/generic/Material.h>
+#include <renders/generic/ShaderMaterial.h>
 #include <scene/2D/UIButton.h>
 #include <scene/2D/UICheckBox.h>
 #include <scene/2D/UIColorPicker.h>
@@ -40,6 +32,7 @@
 #include <scene/2D/UIExpander.h>
 #include <scene/2D/UILabel.h>
 #include <scene/2D/UIListView.h>
+#include <scene/2D/UIManager.h>
 #include <scene/2D/UIMenuBar.h>
 #include <scene/2D/UINumberField.h>
 #include <scene/2D/UIPanel.h>
@@ -55,28 +48,55 @@
 #include <scene/2D/UIToggle.h>
 #include <scene/2D/UITreeView.h>
 #include <scene/2D/UIWindow.h>
-#include <scene/2D/UIManager.h>
 #include <scene/Camera.h>
 #include <scene/Scene.h>
-#include <scene/components/ProcessScript.h>
-#include <renders/generic/Material.h>
 #include <scene/components/LightComponent.h>
 #include <scene/components/MeshComponent.h>
+#include <scene/components/ParticleEmitter.h>
+#include <scene/components/ProcessScript.h>
 #include <scene/components/Script.h>
+#include <serialization/Json.h>
+#include <serialization/JsonReader.h>
+#include <serialization/SaveGame.h>
+#include <serialization/SceneSerializer.h>
+#include <terrain/HeightField.h>
+#include <terrain/TerrainComponent.h>
+#include <terrain/TerrainGenerator.h>
+#include <terrain/TerrainMaterial.h>
+#include <terrain/TerrainNoise.h>
+#include <terrain/TerrainPackage.h>
 #include <util/Assets.h>
 #include <util/Math.h>
 #include <util/ResourceManager.h>
+#include <world/StreamedWorld.h>
+#include <world/StreamingSource.h>
+#include <world/TerrainSplitter.h>
 
 #include <algorithm>
 #include <array>
+#include <cstdio>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <glm/gtx/quaternion.hpp>
 #include <glm/gtx/rotate_vector.hpp>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
+
+// Ground the benchmark camera follows; null before the landscape is built.
+bird::TerrainComponent* g_benchTerrain = nullptr;
+// Streamed world the benchmark camera crosses instead (BIRD_WORLD).
+bird::StreamedWorld* g_benchWorld = nullptr;
+
+/** Moves the landscape and the benchmark's path this far east: BIRD_WORLD_OFFSET=<meters>. */
+bird::WorldVector3 worldOffset() {
+	const char* meters = std::getenv("BIRD_WORLD_OFFSET");
+	return bird::WorldVector3(meters != nullptr ? std::atof(meters) : 0.0, 0.0, 0.0);
+}
 
 // True while the camera rides the walking character (toggle with C).
 bool g_walkMode = false;
@@ -85,6 +105,134 @@ bool g_walkMode = false;
 struct HudInsets {
 	float left = 16.0f;
 	float right = 16.0f;
+};
+
+/**
+ * Flies a fixed path and records timings: BIRD_BENCH=<file.csv> replaces the
+ * player camera with this script, BIRD_BENCH_FRAMES sets the measured frame
+ * count (default 1200). Motion depends on the frame index alone, so every run
+ * renders identical views. The process exits once the file is written.
+ */
+class BenchCamera : public bird::ProcessScript<bird::Camera> {
+   public:
+	explicit BenchCamera(std::string path) : m_path(std::move(path)) {
+		if (const char* frames = std::getenv("BIRD_BENCH_FRAMES")) {
+			m_frames = std::max(1, std::atoi(frames));
+		}
+	}
+
+	void init() override {
+		bird::diag::Profiler::get().setHistoryCapacity(static_cast<size_t>(m_frames));
+	}
+	void deinit() override {}
+
+	void process(float /*delta*/) override {
+		if (m_frame >= kWarmup + m_frames) writeAndExit();
+		if (m_frame > kWarmup) {
+			const bird::FrameStats stats = bird::APPLICATION->getFrameStats();
+			m_drawCalls += stats.drawCalls;
+			m_shadowDrawCalls += stats.shadowDrawCalls;
+			m_foliageDraws += stats.foliageChunkDraws;
+			m_foliageInstances += stats.foliageInstances + stats.foliageImpostors;
+			m_triangles += stats.triangles;
+			m_uploadBytes += stats.uploadBytes;
+			m_samples++;
+		}
+		if (g_benchWorld != nullptr) {
+			crossWorld();
+			return;
+		}
+		// One loop over the meadow and through the forest per 1200 frames.
+		const float t = static_cast<float>(m_frame) / 1200.0f * 6.2831853f;
+		bird::WorldVector3 eye = worldOffset() + bird::Vector3(210.0f * std::cos(t), 0.0f,
+														 30.0f + 210.0f * std::sin(t));
+		eye.y = (g_benchTerrain ? g_benchTerrain->getHeightAt(eye.x, eye.z) : 0.0f) + 5.0f;
+		object()->setWorldPosition(eye);
+		object()->setWorldRotation(glm::angleAxis(3.1415927f - t, bird::Vector3(0, 1, 0)) *
+								   glm::angleAxis(-0.12f, bird::Vector3(1, 0, 0)));
+		m_frame++;
+	}
+
+   private:
+	static constexpr int kWarmup = 240;	 // impostor bakes, shader compilation
+
+	/** Flies east 0.15 m per frame, some 150 m/s, so cells come and go. */
+	void crossWorld() {
+		bird::WorldVector3 eye =
+				worldOffset() + bird::Vector3(-1100.0f + 0.15f * m_frame, 0.0f, 40.0f);
+		if (m_frame == 0) g_benchWorld->finishLoading({eye});
+		const bird::TerrainComponent* ground = g_benchWorld->getTerrainAt(eye);
+		m_ground = ground ? ground->getHeightAt(eye.x, eye.z) : m_ground;
+		const char* height = std::getenv("BIRD_BENCH_HEIGHT");
+		eye.y = m_ground + (height != nullptr ? std::atof(height) : 12.0);
+		object()->setWorldPosition(eye);
+		object()->setWorldRotation(glm::angleAxis(-1.5707963f, bird::Vector3(0, 1, 0)) *
+								   glm::angleAxis(-0.1f, bird::Vector3(1, 0, 0)));
+		const bird::StreamingStats stats = g_benchWorld->getStats();
+		m_failedCells = stats.failed;
+		m_mostWaiting = std::max(m_mostWaiting, stats.queued + stats.loading + stats.activating);
+		m_frame++;
+	}
+	float m_ground = 0.0f;
+	uint32_t m_failedCells = 0;
+	uint32_t m_mostWaiting = 0;
+
+	[[noreturn]] void writeAndExit() {
+		const auto history = bird::diag::Profiler::get().history();
+		std::ofstream out(m_path);
+		std::map<std::string, double> sections;
+		double longestStreaming = 0.0;
+		std::vector<double> times;
+		for (const auto& frame : history) {
+			times.push_back(frame.frameTimeMs);
+			for (const auto& section : frame.sections) {
+				sections[section.name] += section.durationMs;
+				if (std::string(section.name) == "WorldStreaming") {
+					longestStreaming = std::max<double>(longestStreaming, section.durationMs);
+				}
+			}
+		}
+		const auto slowest = std::max_element(history.begin(), history.end(),
+				[](const auto& a, const auto& b) { return a.frameTimeMs < b.frameTimeMs; });
+		out << "metric,value\n";
+		for (const auto& section : slowest->sections) {
+			out << "slowest_frame_" << section.name << "," << section.durationMs << "\n";
+		}
+		std::sort(times.begin(), times.end());
+		double total = 0.0;
+		for (double time : times) total += time;
+		const double count = static_cast<double>(std::max<size_t>(times.size(), 1));
+		const double samples = static_cast<double>(std::max<uint64_t>(m_samples, 1));
+		out << "frames," << times.size() << "\nframe_ms_mean," << total / count << "\nframe_ms_p50,"
+			<< times[times.size() / 2] << "\nframe_ms_p99," << times[times.size() * 99 / 100]
+			<< "\nframes_over_8ms,"
+			<< std::count_if(times.begin(), times.end(), [](double time) { return time > 8.0; })
+			<< "\nframe_ms_max," << times.back() << "\n";
+		for (const auto& [name, sum] : sections)
+			out << "cpu_ms_" << name << "," << sum / count << "\n";
+		out << "draw_calls," << m_drawCalls / samples << "\nshadow_draw_calls,"
+			<< m_shadowDrawCalls / samples << "\nfoliage_draws," << m_foliageDraws / samples
+			<< "\nfoliage_instances," << m_foliageInstances / samples << "\ntriangles,"
+			<< m_triangles / samples << "\nupload_bytes," << m_uploadBytes / samples << "\n";
+		if (g_benchWorld != nullptr) {
+			out << "streaming_ms_max," << longestStreaming << "\ncells_unloaded,"
+				<< g_benchWorld->getUnloadCount() << "\ncells_waiting_max," << m_mostWaiting
+				<< "\ncells_failed," << m_failedCells << "\n";
+		}
+		out.close();
+		std::_Exit(out ? EXIT_SUCCESS : EXIT_FAILURE);
+	}
+
+	std::string m_path;
+	int m_frames = 1200;
+	int m_frame = 0;
+	uint64_t m_samples = 0;
+	uint64_t m_drawCalls = 0;
+	uint64_t m_shadowDrawCalls = 0;
+	uint64_t m_foliageDraws = 0;
+	uint64_t m_foliageInstances = 0;
+	uint64_t m_triangles = 0;
+	uint64_t m_uploadBytes = 0;
 };
 
 class POVCamera : public bird::ProcessScript<bird::Camera> {
@@ -1603,7 +1751,7 @@ bird::TerrainComponent* build(bird::Scene* scene) {
 	TerrainComponent* terrain = terrainComponent.get();
 	auto terrainObject = _own_mk<Scene>();
 	terrainObject->setName("Valley Terrain");
-	terrainObject->setWorldPosition(kOrigin);
+	terrainObject->setWorldPosition(worldOffset() + kOrigin);
 	terrainObject->addComponent(std::move(terrainComponent));
 	scene->addChild(std::move(terrainObject));
 
@@ -1628,20 +1776,8 @@ namespace foliage_demo {
 constexpr const char* kGrassModel = "assets/models/grass_clump.obj";
 constexpr const char* kTreeModel = "assets/models/Lowpoly_tree_sample.obj";
 
-/**
- * Foliage on the valley: a meadow of swaying grass around the village
- * (density falloff, generated levels of detail, translucency, trampling)
- * and a forest over the whole terrain (tree sway, generated levels,
- * billboard impostors, collision). The camera pushes grass aside.
- * BIRD_NO_FOLIAGE=1 leaves it out.
- */
-void build(bird::Scene* scene, bird::Camera* camera, bird::TerrainComponent* terrain) {
+std::shared_ptr<bird::FoliagePrototype> makeGrass() {
 	using namespace bird;
-	if (std::getenv("BIRD_NO_FOLIAGE") != nullptr || terrain == nullptr) return;
-	auto owned = _own_mk<FoliageSystem>();
-	FoliageSystem* foliage = owned.get();
-	scene->addComponent(std::move(owned));
-
 	auto grass = FoliagePrototype::create(kGrassModel);
 	auto grassMaterial = FoliageMaterial::create(FoliageMaterial::kGrassVertexShader,
 												 FoliageMaterial::kDefaultFragmentShader);
@@ -1654,18 +1790,11 @@ void build(bird::Scene* scene, bird::Camera* camera, bird::TerrainComponent* ter
 	grass->setSwayAmplitude(0.22f);
 	grass->setTranslucency(0.35f);
 	grass->generateLods(2);
-	const uint32_t grassId = foliage->addPrototype(grass);
-	FoliageScatterSettings meadow;
-	meadow.density = 3.0f;
-	meadow.splatLayer = 0;	// the terrain's grass layer
-	meadow.maxSlopeDegrees = 28.0f;
-	meadow.groundAlignment = 0.7f;
-	meadow.seed = 2026;
-	// East of the village, whose own ground covers the terrain beneath it.
-	meadow.areaMin = Vector2(170.0f, -110.0f);
-	meadow.areaMax = Vector2(330.0f, 170.0f);
-	foliage->scatterOnTerrain(terrain, grassId, meadow);
+	return grass;
+}
 
+std::shared_ptr<bird::FoliagePrototype> makeTree() {
+	using namespace bird;
 	auto tree = FoliagePrototype::create(kTreeModel);
 	tree->setVertexShader(FoliageMaterial::kTreeVertexShader);
 	tree->generateLods(3);
@@ -1677,9 +1806,45 @@ void build(bird::Scene* scene, bird::Camera* camera, bird::TerrainComponent* ter
 	const float height = tree->getHeight();
 	tree->setCollision(FoliageCollisionKind::Capsule, std::max(0.05f * height, 0.15f),
 					   std::max(0.45f * height, 0.5f));
-	const uint32_t treeId = foliage->addPrototype(tree);
+	return tree;
+}
+
+/**
+ * Foliage on the valley: a meadow of swaying grass around the village
+ * (density falloff, generated levels of detail, translucency, trampling)
+ * and a forest over the whole terrain (tree sway, generated levels,
+ * billboard impostors, collision). The camera pushes grass aside.
+ * BIRD_NO_FOLIAGE=1 leaves it out.
+ */
+void build(bird::Scene* scene, bird::Camera* camera, bird::TerrainComponent* terrain) {
+	using namespace bird;
+	if (std::getenv("BIRD_NO_FOLIAGE") != nullptr || terrain == nullptr) return;
+	auto owned = _own_mk<FoliageSystem>();
+	FoliageSystem* foliage = owned.get();
+	foliage->setOrigin(worldOffset());
+	scene->addComponent(std::move(owned));
+
+	const uint32_t grassId = foliage->addPrototype(makeGrass());
+	FoliageScatterSettings meadow;
+	meadow.density = 3.0f;
+	meadow.splatLayer = 0;	// the terrain's grass layer
+	meadow.maxSlopeDegrees = 28.0f;
+	meadow.groundAlignment = 0.7f;
+	meadow.seed = 2026;
+	// East of the village, whose own ground covers the terrain beneath it.
+	meadow.areaMin = Vector2(170.0f, -110.0f);
+	meadow.areaMax = Vector2(330.0f, 170.0f);
+	if (std::getenv("BIRD_BENCH") != nullptr) {
+		// Benchmarks cover the whole terrain: millions of instances.
+		meadow.areaMin = Vector2(-1.0e9f, -1.0e9f);
+		meadow.areaMax = Vector2(1.0e9f, 1.0e9f);
+		meadow.maxInstances = 8000000;
+	}
+	foliage->scatterOnTerrain(terrain, grassId, meadow);
+
+	const uint32_t treeId = foliage->addPrototype(makeTree());
 	FoliageScatterSettings forest;
-	forest.density = 0.0015f;
+	forest.density = std::getenv("BIRD_BENCH") != nullptr ? 0.01f : 0.0015f;
 	forest.splatLayer = 0;
 	forest.maxSlopeDegrees = 22.0f;
 	forest.groundAlignment = 0.1f;
@@ -1689,14 +1854,232 @@ void build(bird::Scene* scene, bird::Camera* camera, bird::TerrainComponent* ter
 	foliage->scatterOnTerrain(terrain, treeId, forest);
 	// Keep the village and its approaches clear (an edit, as a game would
 	// fell trees): removal rebuilds only the touched chunks.
-	foliage->removeInstancesInRadius(Vector3(0.0f, 0.0f, 30.0f), 160.0f,
-									 static_cast<int32_t>(treeId));
+	foliage->removeInstancesInRadius(
+			worldOffset() + Vector3(0.0f, 0.0f, 30.0f), 160.0f, static_cast<int32_t>(treeId));
 
 	camera->addComponent(_own_mk<FoliageInteractor>(1.5f, 1.0f));
 	foliage->setTrampleEnabled(true);
 }
 
 }  // namespace foliage_demo
+
+/**
+ * BIRD_WORLD=<directory> opens a streamed world instead of the showcase,
+ * generating it first when the directory holds none: BIRD_WORLD_TILES (default
+ * 16) tiles of 256 m per side, grass and forest everywhere, blocks and towers.
+ * BIRD_WORLD_MODE=generated makes an endless world from BiomeGenerator instead,
+ * and BIRD_WORLD_MODE=blended surrounds the tiles with such ground.
+ */
+namespace open_world {
+
+constexpr uint32_t kTileQuads = 256;
+
+constexpr const char* kBiomes = "showcase_biomes";
+
+float smoothRange(float low, float high, float value) {
+	const float t = std::clamp((value - low) / (high - low), 0.0f, 1.0f);
+	return t * t * (3.0f - 2.0f * t);
+}
+
+/**
+ * An example of a game's own generator: slowly varying noise chooses between
+ * plains, hills and mountains, and a second one leaves clearings in the forest.
+ */
+class BiomeGenerator : public bird::TerrainGenerator {
+   public:
+	explicit BiomeGenerator(uint32_t seed)
+		: m_region(noise(seed, 3, 0.00016f, 1.0f)),
+		  m_plains(noise(seed + 1, 3, 0.002f, 10.0f)),
+		  m_hills(noise(seed + 2, 6, 0.0012f, 90.0f)),
+		  m_mountains(noise(seed + 3, 8, 0.0005f, 420.0f, true)),
+		  m_clearings(noise(seed + 4, 3, 0.006f, 1.0f)) {
+		GroundRules rules = getGroundRules();
+		rules[0].maxHeight = 220.0f;
+		rules[0].blend = 14.0f;
+		rules[3].minHeight = 330.0f;
+		rules[3].blend = 60.0f;
+		setGroundRules(rules);
+	}
+
+	void heights(const bird::WorldVector2* positions, size_t count, float* out) const override {
+		for (size_t i = 0; i < count; i++) {
+			const double x = positions[i].x, z = positions[i].y;
+			const float region = m_region.sampleWorld(x, z);
+			const float hills = smoothRange(-0.25f, 0.1f, region);
+			const float mountains = smoothRange(0.05f, 0.4f, region);
+			out[i] = m_plains.sampleWorld(x, z);
+			// Skips the noise that would not count.
+			if (hills > 0.0f) out[i] += hills * m_hills.sampleWorld(x, z);
+			if (mountains > 0.0f) {
+				out[i] += mountains * (300.0f + m_mountains.sampleWorld(x, z));
+			}
+		}
+	}
+
+	float foliageDensity(
+			uint32_t prototype, const bird::TerrainSurfacePoint& point) const override {
+		if (prototype != kForest) return 1.0f;
+		return smoothRange(
+				-0.15f, 0.1f, m_clearings.sampleWorld(point.position.x, point.position.y));
+	}
+
+	/** Palette index of the trees (see generate()). */
+	static constexpr uint32_t kForest = 1;
+
+   private:
+	static bird::TerrainNoise noise(uint32_t seed, uint32_t octaves, float frequency,
+			float amplitude, bool ridged = false) {
+		bird::TerrainNoiseSettings settings;
+		settings.seed = seed;
+		settings.octaves = octaves;
+		settings.frequency = frequency;
+		settings.amplitude = amplitude;
+		settings.ridged = ridged;
+		return bird::TerrainNoise(settings);
+	}
+
+	bird::TerrainNoise m_region;
+	bird::TerrainNoise m_plains;
+	bird::TerrainNoise m_hills;
+	bird::TerrainNoise m_mountains;
+	bird::TerrainNoise m_clearings;
+};
+
+/** One large terrain cut into tiles. */
+bird::WorldManifest splitHandmadeTerrain(const std::string& directory) {
+	using namespace bird;
+	const char* requested = std::getenv("BIRD_WORLD_TILES");
+	const uint32_t tiles = static_cast<uint32_t>(
+			std::clamp(requested != nullptr ? std::atoi(requested) : 16, 1, 32));
+	const uint32_t samples = tiles * kTileQuads + 1;
+	TerrainNoiseSettings hills;
+	hills.seed = 11;
+	hills.amplitude = 70.0f;
+	hills.frequency = 0.0012f;
+	hills.octaves = 6;
+	const TerrainNoise noise(hills);
+	auto heights = std::make_shared<HeightField>(samples, samples, 1.0f);
+	for (uint32_t z = 0; z < samples; z++) {
+		for (uint32_t x = 0; x < samples; x++) {
+			heights->setSample(x, z, noise.sample(static_cast<float>(x), static_cast<float>(z)));
+		}
+	}
+	TerrainSettings settings;
+	settings.chunkQuads = 32;
+	settings.lodLevels = 4;
+	settings.lodDistance = 120.0f;
+	const TerrainComponent terrain(heights, landscape::buildMaterial(*heights), settings);
+	const double half = 0.5 * (samples - 1);
+	terrain_splitter::Settings cut;
+	cut.surround = true;  // copies the terrain's look; generate() picks the mode
+	return terrain_splitter::splitToDirectory(terrain_package::capture(terrain),
+			worldOffset() + WorldVector3(-half, 0.0, -half), directory, cut);
+}
+
+void generate(const std::string& directory) {
+	using namespace bird;
+	const char* requested = std::getenv("BIRD_WORLD_MODE");
+	const std::string mode = requested != nullptr ? requested : "handmade";
+	WorldManifest world;
+	world.grid.origin = worldOffset();
+	if (mode == "handmade" || mode == "blended") {
+		world = splitHandmadeTerrain(directory);
+	} else if (mode != "generated") {
+		throw std::invalid_argument("BIRD_WORLD_MODE: handmade, generated or blended");
+	}
+	if (mode == "handmade") {
+		world.mode = WorldMode::Handmade;
+		world.horizon.loadRadius = WorldManifest().horizon.loadRadius;
+	} else {
+		JsonValue parameters = JsonValue::object();
+		parameters.set("seed", 21);
+		world.makeInfinite(kBiomes, std::move(parameters));
+	}
+
+	std::filesystem::create_directories(directory);
+	FoliageSystem palette;
+	WorldFoliageRule grass;
+	const auto meadow = foliage_demo::makeGrass();
+	meadow->setLodScreenSize(1, 0.012f);  // visible up to its draw distance
+	grass.prototype = palette.addPrototype(meadow);
+	grass.loadRadius = 160.0f;
+	grass.scatter.density = 3.0f;
+	grass.scatter.splatLayer = 0;
+	grass.scatter.maxSlopeDegrees = 28.0f;
+	grass.scatter.groundAlignment = 0.7f;
+	WorldFoliageRule forest;
+	forest.prototype = palette.addPrototype(foliage_demo::makeTree());
+	forest.loadRadius = 720.0f;
+	forest.scatter.density = 0.01f;
+	forest.scatter.splatLayer = 0;
+	forest.scatter.maxSlopeDegrees = 22.0f;
+	forest.scatter.groundAlignment = 0.1f;
+	forest.scatter.maxScale = 1.4f;
+	world.foliage = {grass, forest};
+	palette.saveToFile(directory + "/" + WorldManifest::kPaletteName);
+	std::ofstream(directory + "/" + WorldManifest::kFileName, std::ios::binary) << world.toJson();
+}
+
+/** Four crates per cell and a tower every fourth cell, moved into the world. */
+void addObjects(bird::Scene* scene, bird::StreamedWorld* world) {
+	using namespace bird;
+	const auto place = [&](const char* name, const CellCoord& cell, double x, double z,
+							   const Vector3& halfSize) {
+		WorldVector3 position =
+				world->getManifest().grid.cellOrigin(cell) + WorldVector3(x, 0.0, z);
+		position.y = world->getGroundHeight(position.x, position.z);
+		auto block = _own_mk<WorldObject>();
+		block->setName(name);
+		block->setStatic(true);
+		block->addComponent(_own_mk<MeshComponent>(std::string("assets/models/cube.obj")));
+		RigidBodySettings body;
+		body.motionType = MotionType::Static;
+		block->addComponent(_own_mk<RigidBodyComponent>(CollisionShape::box(Vector3(1.0f)), body));
+		block->setScale(halfSize);
+		block->setWorldPosition(position);
+		WorldObject* raw = block.get();
+		scene->addChild(std::move(block));
+		return raw;
+	};
+	std::vector<WorldObject*> objects;
+	auto cells = world->getManifest().terrain.cells;
+	if (cells.empty()) {  // generated: a settlement around the start
+		for (int32_t z = -4; z < 4; z++) {
+			for (int32_t x = -4; x < 4; x++) cells.insert({x, z});
+		}
+	}
+	for (const CellCoord& cell : cells) {
+		for (int i = 0; i < 4; i++) {
+			objects.push_back(place("Crate", cell, 40.0 + 50.0 * i, 128.0, Vector3(1.5f)));
+		}
+		if (cell.x % 4 == 0 && cell.z % 4 == 0) {
+			objects.push_back(place("Tower", cell, 200.0, 40.0, Vector3(35.0f, 90.0f, 12.0f)));
+		}
+	}
+	world->streamObjects(objects);
+}
+
+void build(bird::Scene* scene, bird::Camera* camera, const std::string& directory) {
+	using namespace bird;
+	TerrainGeneratorRegistry::add(kBiomes, [](const JsonValue& parameters) {
+		return std::make_unique<BiomeGenerator>(
+				JsonReader(parameters, kBiomes).integer<uint32_t>("seed", 0, 1u << 30));
+	});
+	const bool isNew = !std::ifstream(directory + "/" + WorldManifest::kFileName).is_open();
+	if (isNew) generate(directory);
+	auto component = _own_mk<StreamedWorld>(directory);
+	g_benchWorld = component.get();
+	scene->addComponent(std::move(component));
+	if (isNew) addObjects(scene, g_benchWorld);
+	if (g_benchWorld->getManifest().mode != WorldMode::Handmade) {
+		camera->setClipPlanes(0.5f, 20000.0f);	// the rings reach 16 km
+	}
+	camera->addComponent(_own_mk<StreamingSource>());
+	camera->addComponent(_own_mk<FoliageInteractor>(1.5f, 1.0f));
+	camera->setWorldPosition(worldOffset() + WorldVector3(0.0, 80.0, 0.0));
+}
+
+}  // namespace open_world
 
 namespace showcase {
 
@@ -2115,6 +2498,11 @@ class MainScript : public bird::Script<bird::Scene> {
 		bird::INPUT->addAction(bird::Action("physics_walk").addKey(KEY_C));
 		bird::INPUT->addAction(bird::Action("debug_view").addKey(KEY_V));
 
+		if (const char* world = std::getenv("BIRD_WORLD")) {
+			buildOpenWorld(world);
+			return;
+		}
+
 		// The village map: rendered as one object, collided as a few static
 		// triangle-mesh chunks (3 x 3 grid) sharing its transform.
 		auto mapMeshes = resource_manager()->loadMesh("assets/models/maps/Map1.glb");
@@ -2137,7 +2525,11 @@ class MainScript : public bird::Script<bird::Scene> {
 
 		auto cam = bird::_own_mk<bird::Camera>(1280, 720);
 		cam->setName("Main Camera");
-		cam->addComponent(bird::_own_mk<POVCamera>());
+		if (const char* bench = std::getenv("BIRD_BENCH")) {
+			cam->addComponent(bird::_own_mk<BenchCamera>(bench));
+		} else {
+			cam->addComponent(bird::_own_mk<POVCamera>());
+		}
 		cam->addComponent(bird::_own_mk<bird::AudioListenerComponent>(true));
 		cam->enable();
 		bird::Camera* camera = cam.get();
@@ -2158,6 +2550,7 @@ class MainScript : public bird::Script<bird::Scene> {
 		bird::ParticleEmitter* sparks = effects::build(object());
 		patrol::build(object());
 		bird::TerrainComponent* terrain = landscape::build(object());
+		g_benchTerrain = terrain;
 		foliage_demo::build(object(), camera, terrain);
 		showcase::build(object(), camera, sparks, terrain, ui, insets);
 		fixes::build(object(), camera, ui, insets);
@@ -2176,6 +2569,24 @@ class MainScript : public bird::Script<bird::Scene> {
 	}
 
    private:
+	/** Camera, sky and sun around a streamed world. */
+	void buildOpenWorld(const char* directory) {
+		auto owned = bird::_own_mk<bird::Camera>(1280, 720);
+		owned->setName("Main Camera");
+		if (const char* bench = std::getenv("BIRD_BENCH")) {
+			owned->addComponent(bird::_own_mk<BenchCamera>(bench));
+		} else {
+			owned->addComponent(bird::_own_mk<POVCamera>());
+		}
+		owned->enable();
+		bird::Camera* camera = owned.get();
+		object()->addChild(std::move(owned));
+		environment::build(camera);
+		lighting::build(object());
+		open_world::build(object(), camera, directory);
+		if (std::getenv("BIRD_EDITOR") != nullptr) startEditor(camera);
+	}
+
 	/**
 	 * Opens the level editor in Edit mode (simulation paused). F1 or the
 	 * toolbar's Play button runs the game; Ctrl+S saves the scene as JSON.

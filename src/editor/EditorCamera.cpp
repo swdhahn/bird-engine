@@ -137,7 +137,7 @@ bool EditorCamera::updateFromInput(Input& input, const UIManager* ui,
 	return m_flying;
 }
 
-void EditorCamera::focusOn(const Vector3& target, float distance) {
+void EditorCamera::focusOn(const WorldVector3& target, float distance) {
 	if (!m_camera) return;
 	const float clampedDist = std::max(distance, 0.5f);
 	const Vector3 forward =

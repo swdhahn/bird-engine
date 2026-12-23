@@ -29,6 +29,8 @@ class GLMesh : public Mesh {
 	static constexpr uint32_t ATTRIBUTE_COLOR = 6;
 	/** First of the per-instance streams instanced draws add (foliage: 7 to 10). */
 	static constexpr uint32_t ATTRIBUTE_FIRST_INSTANCE = 7;
+	/** Constant (never enabled) attribute: offset added to every foliage instance. */
+	static constexpr uint32_t ATTRIBUTE_INSTANCE_ORIGIN = 11;
 
 	GLMesh(std::unique_ptr<Buffer<uint32_t>> indexBuffer,
 		   std::unique_ptr<Buffer<float>> vertexBuffer,

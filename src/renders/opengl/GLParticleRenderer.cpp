@@ -105,7 +105,7 @@ uint32_t GLParticleRenderer::ensureFallbackWhiteTexture() {
 }
 
 void GLParticleRenderer::draw(const std::vector<ParticleEmitter*>& emitters,
-							  const Matrix4& cameraView, GLRenderState& state) {
+		const Matrix4& cameraView, const WorldVector3& renderOrigin, GLRenderState& state) {
 	if (emitters.empty()) return;
 
 	// Extract world-space camera basis vectors from the rows of the view matrix.
@@ -132,7 +132,7 @@ void GLParticleRenderer::draw(const std::vector<ParticleEmitter*>& emitters,
 		ensureIndexCapacity(quadCount);
 
 		const size_t vertexCount =
-			emitter->buildBillboardQuads(cameraRight, cameraUp, cameraForward);
+				emitter->buildBillboardQuads(cameraRight, cameraUp, cameraForward, renderOrigin);
 		if (vertexCount == 0) continue;
 
 		state.setBlend(emitter->getBlendMode() == ParticleBlendMode::Additive

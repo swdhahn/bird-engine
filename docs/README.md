@@ -44,6 +44,7 @@ flowchart TD
     Arch --> A16["Frustum Culling"]
     Arch --> A17["CPU Billboard Particle System"]
     Arch --> A18["Level Editor & Gizmos"]
+    Arch --> A19["Large Worlds & Streaming"]
 ```
 
 ---
@@ -76,6 +77,7 @@ Under-the-hood technical references detailing internal mechanics and design deci
 - **[Rendering Pipeline](architecture/rendering_pipeline.md)**: Multi-backend rendering (`GLPipeline`, `VKPipeline`), offscreen FBOs, post-processing (FXAA), and UI blending passes.
 - **[2D UI Framework](architecture/ui_framework.md)**: The two-pass layout system (measure & arrange), event bubbling, popups and focus, `UIDrawList` batching, and the widget library including virtualized lists and trees, the colour picker, and rich inputs.
 - **[Resource Management](architecture/resource_management.md)**: Asset caching in `ResourceManager`, binary `.bird` formats, and `BuildTools` compilation.
+- **[Large Worlds & Streaming](architecture/large_worlds.md)**: World directories, streaming layers and budgets, tiled terrain, grown foliage, streamed objects, and double-precision positions.
 - **[Physics](architecture/physics.md)**: Jolt integration: per-scene worlds, the fixed-step loop, transform synchronization, character controllers, main-thread contact and trigger events (characters included), collision layers, queries, joints, render interpolation, chunked level collision, and cached debug wireframes.
 - **[Navigation & AI Pathfinding](architecture/navigation.md)**: Recast & Detour integration: voxelized NavMesh baking, `.bnav` binary serialization, point-to-point funnel pathfinding, nearest-point queries, per-scene `NavWorld` Detour Crowd simulation, `NavAgent` steering, and cached 3D debug wireframes.
 - **[Foliage](architecture/foliage.md)**: Instanced grass and trees in chunks with rank-sorted density falloff, chunk-level frustum and shadow culling, dithered level-of-detail cross-fades, baked billboard and octahedral impostors, vertex hooks with wind and interactors, trample maps, collision streaming, the editor brush and the `BFOL` package.

@@ -250,10 +250,10 @@ BIRD_DART_EVENT_API void bird_events_payload_field_vec3(const void* payloadPtr,
 														float* outZ) {
 	const auto* p = asConstPayload(payloadPtr);
 	if (!p || index >= p->fields().size()) return;
-	if (const auto* v = std::get_if<bird::Vector3>(&p->fields()[index].value)) {
-		if (outX) *outX = v->x;
-		if (outY) *outY = v->y;
-		if (outZ) *outZ = v->z;
+	if (const auto* v = std::get_if<bird::WorldVector3>(&p->fields()[index].value)) {
+		if (outX) *outX = static_cast<float>(v->x);
+		if (outY) *outY = static_cast<float>(v->y);
+		if (outZ) *outZ = static_cast<float>(v->z);
 	}
 }
 

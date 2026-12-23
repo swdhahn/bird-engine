@@ -14,6 +14,9 @@ add_library(
   FoliageInteractor.cpp
   FoliagePackage.h
   FoliagePackage.cpp
+  RangeAllocator.h
+  FoliageScatter.h
+  FoliageScatter.cpp
   FoliageSystem.h
   FoliageSystem.cpp
   ImpostorAtlas.h

@@ -149,6 +149,7 @@ void GLPipeline::captureFrameIfRequested() {
 
 void GLPipeline::renderWorld() {
 	m_skinning->beginFrame();  // palettes were rewritten since last frame
+	updateRenderOrigin();
 	GlobalUBOData global = buildGlobalData();
 	m_globalUBO->update(&global, 1, 0);
 	m_globalUBO->bindToBindingPoint();
@@ -178,6 +179,7 @@ void GLPipeline::renderWorld() {
 	FoliageFrameInfo foliageFrame;
 	foliageFrame.viewProjection = global.perspective * global.view;
 	foliageFrame.cameraPosition = cameraInfo.position;
+	foliageFrame.renderOrigin = m_renderOrigin;
 	foliageFrame.projectionScale = global.perspective[1][1];
 	foliageFrame.frustum = frustum;
 	foliageFrame.deltaSeconds = m_shaderDelta;
@@ -214,8 +216,8 @@ void GLPipeline::renderWorld() {
 	if (env.renderSkybox && env.environmentMap) {
 		m_skyboxPass->execute(env.environmentMap.get(), *m_targets, m_state);
 	}
-	m_forwardPass->execute(m_renderQueue, m_visibleParticleEmitters,
-						   global.view, *m_targets, m_state);
+	m_forwardPass->execute(m_renderQueue, m_visibleParticleEmitters, global.view, m_renderOrigin,
+			*m_targets, m_state);
 
 	m_targets->hdr().bindForDrawing();
 	renderDebugLines();

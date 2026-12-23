@@ -90,6 +90,51 @@ struct AABB {
 };
 
 /**
+ * Axis-aligned box in world space, in double precision. An AABB converts to it
+ * implicitly; relativeTo() narrows it back without losing precision.
+ */
+struct BIRD_NO_EXPORT WorldAABB {
+	WorldVector3 min{std::numeric_limits<double>::max()};
+	WorldVector3 max{-std::numeric_limits<double>::max()};
+
+	WorldAABB() = default;
+	WorldAABB(const WorldVector3& low, const WorldVector3& high) : min(low), max(high) {}
+	/** @param box Box relative to `origin`. */
+	WorldAABB(const AABB& box, const WorldVector3& origin = WorldVector3(0.0)) {
+		if (box.isEmpty()) return;
+		min = origin + box.min;
+		max = origin + box.max;
+	}
+
+	/** @return True when no point has been added to the box. */
+	bool isEmpty() const {
+		return min.x > max.x;
+	}
+
+	void expand(const WorldAABB& other) {
+		if (other.isEmpty()) return;
+		min = glm::min(min, other.min);
+		max = glm::max(max, other.max);
+	}
+
+	/** @return Center of the box (undefined when empty). */
+	WorldVector3 center() const {
+		return (min + max) * 0.5;
+	}
+
+	/** @return Full size along each axis (zero when empty). */
+	Vector3 size() const {
+		return isEmpty() ? Vector3(0.0f) : Vector3(max - min);
+	}
+
+	/** @return The box in coordinates relative to `origin`; empty stays empty. */
+	AABB relativeTo(const WorldVector3& origin) const {
+		if (isEmpty()) return AABB{};
+		return AABB{Vector3(min - origin), Vector3(max - origin)};
+	}
+};
+
+/**
  * Bounding sphere in 3D space.
  *
  * A negative radius marks an empty sphere. Useful as a fast rotation-invariant

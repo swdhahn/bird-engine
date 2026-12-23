@@ -121,6 +121,14 @@ class TerrainSplatMap {
 	 */
 	void generateFromRules(const HeightField& field);
 
+	/** Normalized layer weights the rules give a height and slope; layer 0 when none applies. */
+	BIRD_NO_EXPORT static Vector4 weightsFromRules(
+			const std::array<TerrainSplatRule, kLayerCount>& rules, float height,
+			float slopeDegrees);
+
+	/** Writes normalized weights as four bytes that sum to exactly 255. */
+	BIRD_NO_EXPORT static void quantize(const Vector4& weights, uint8_t* texel);
+
 	/** Normalized weights of texel (x, y), clamped to the map. */
 	Vector4 getWeights(uint32_t x, uint32_t y) const;
 

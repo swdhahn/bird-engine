@@ -9,4 +9,8 @@ layout(std140, binding = 0) uniform Global {
     vec4 ambientAndExposure;  // rgb ambient * intensity, w exposure
     vec4 cameraParams;        // near, far, debug view, IBL intensity (0 = off)
     vec4 timeParams;          // seconds (wraps hourly), delta, frame, unused
+    // Positions in shaders are relative to the render origin, a grid point near
+    // the camera. Add renderOrigin.xyz to anchor a pattern to the world (it
+    // wraps every 65536 m).
+    vec4 renderOrigin;
 };

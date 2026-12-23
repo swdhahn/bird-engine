@@ -14,6 +14,8 @@ class FoliagePrototype;
 
 /** One view foliage is culled for: the camera, or one shadow view. */
 struct BIRD_NO_EXPORT FoliageView {
+	/** World position every coordinate of the view is relative to. */
+	WorldVector3 origin{0.0};
 	/** Culling volume of the view. */
 	Frustum frustum;
 	/**
@@ -42,6 +44,8 @@ struct BIRD_NO_EXPORT FoliageDraw {
 	float bandNear = 0.0f;
 	/** Camera distance where the band ends (its fade-out ends). */
 	float bandFar = 0.0f;
+	/** Distance from the camera to the chunk; draws of one state run near to far. */
+	float distance = 0.0f;
 };
 
 /** A camera-distance range drawn with one level of detail (or the impostor). */
@@ -53,6 +57,9 @@ struct BIRD_NO_EXPORT FoliageLodBand {
 };
 
 namespace foliage {
+
+/** The same view with its coordinates relative to another world position. */
+BIRD_NO_EXPORT FoliageView relativeView(const FoliageView& view, const WorldVector3& origin);
 
 /**
  * Fraction of instances kept at a camera distance:

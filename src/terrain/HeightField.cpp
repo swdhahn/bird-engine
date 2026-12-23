@@ -51,6 +51,16 @@ _ref<HeightField> HeightField::fromNormalized(const std::vector<uint16_t>& sampl
 	return field;
 }
 
+_ref<HeightField> HeightField::fromSamples(
+		std::vector<float> samples, uint32_t width, uint32_t depth, float spacing) {
+	if (samples.size() != static_cast<size_t>(width) * depth) {
+		throw std::invalid_argument("HeightField::fromSamples: needs width * depth samples");
+	}
+	auto field = std::make_shared<HeightField>(width, depth, spacing);
+	field->m_heights = std::move(samples);
+	return field;
+}
+
 _ref<HeightField> HeightField::loadHeightmap(const std::string& path, float spacing,
 											 float heightScale, float baseHeight) {
 	const std::string bakedPath = ResourceManager::RESOURCE_PATH + path + ".bird";
@@ -65,7 +75,26 @@ _ref<HeightField> HeightField::loadHeightmap(const std::string& path, float spac
 						  baseHeight);
 }
 
+void HeightField::setApron(std::vector<float> samples) {
+	if (samples.size() !=
+			2 * (static_cast<size_t>(m_width) + 2) + 2 * static_cast<size_t>(m_depth)) {
+		throw std::invalid_argument("HeightField::setApron: samples must surround the grid");
+	}
+	m_apron = std::move(samples);
+}
+
 float HeightField::getSample(int32_t x, int32_t z) const {
+	if (!m_apron.empty()) {
+		const int32_t width = static_cast<int32_t>(m_width);
+		const int32_t depth = static_cast<int32_t>(m_depth);
+		x = std::clamp(x, -1, width);
+		z = std::clamp(z, -1, depth);
+		const size_t row = static_cast<size_t>(width) + 2;
+		if (z == -1) return m_apron[static_cast<size_t>(x + 1)];
+		if (z == depth) return m_apron[row + static_cast<size_t>(x + 1)];
+		if (x == -1) return m_apron[2 * row + static_cast<size_t>(z)];
+		if (x == width) return m_apron[2 * row + static_cast<size_t>(depth + z)];
+	}
 	x = std::clamp(x, 0, static_cast<int32_t>(m_width) - 1);
 	z = std::clamp(z, 0, static_cast<int32_t>(m_depth) - 1);
 	return m_heights[static_cast<size_t>(z) * m_width + x];
@@ -120,6 +149,9 @@ float HeightField::getHeightAt(float x, float z) const {
 Vector3 HeightField::getSampleNormal(int32_t x, int32_t z) const {
 	const float dx = getSample(x + 1, z) - getSample(x - 1, z);
 	const float dz = getSample(x, z + 1) - getSample(x, z - 1);
+	if (!m_apron.empty()) {
+		return glm::normalize(Vector3(-dx / (2.0f * m_spacing), 1.0f, -dz / (2.0f * m_spacing)));
+	}
 	// The step between the two samples, which is one spacing at the edges.
 	const float stepX = (std::min<int32_t>(x + 1, m_width - 1) - std::max(x - 1, 0)) * m_spacing;
 	const float stepZ = (std::min<int32_t>(z + 1, m_depth - 1) - std::max(z - 1, 0)) * m_spacing;

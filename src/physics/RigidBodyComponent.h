@@ -87,17 +87,17 @@ class RigidBodyComponent : public Component {
 	/** Continuous force at the centre of mass, for this step (N). */
 	void applyForce(const Vector3& force);
 	/** Continuous force at a world-space point, for this step. */
-	void applyForceAt(const Vector3& force, const Vector3& point);
+	void applyForceAt(const Vector3& force, const WorldVector3& point);
 	void applyTorque(const Vector3& torque);
 	/** Instant velocity change at the centre of mass (N*s). */
 	void applyImpulse(const Vector3& impulse);
-	void applyImpulseAt(const Vector3& impulse, const Vector3& point);
+	void applyImpulseAt(const Vector3& impulse, const WorldVector3& point);
 
 	/**
 	 * Moves the object and its body immediately (no sweeping, velocities
 	 * kept), so queries in the same frame already see the new pose.
 	 */
-	void teleport(const Vector3& position, const Quaternion& rotation);
+	void teleport(const WorldVector3& position, const Quaternion& rotation);
 
 	void wake();
 	bool isSleeping() const;
@@ -122,7 +122,7 @@ class RigidBodyComponent : public Component {
 	/** Pushes game-side transform edits to the body before a step. */
 	void _preStep(float fixedDelta);
 	/** Writes the simulated pose back after a step. */
-	void _writeBack(const Vector3& position, const Quaternion& rotation);
+	void _writeBack(const WorldVector3& position, const Quaternion& rotation);
 	/**
 	 * Everything that should hear an event of this kind: the matching
 	 * callback and each ScriptComponent on the object (copied, so delivery

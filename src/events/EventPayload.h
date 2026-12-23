@@ -34,9 +34,8 @@ enum class EventValueType : uint8_t {
 /**
  * Variant value type carried by a single key in an EventPayload.
  */
-using EventValue =
-	std::variant<std::monostate, bool, int64_t, double, std::string, Vector2,
-				 Vector3, Vector4>;
+using EventValue = std::variant<std::monostate, bool, int64_t, double, std::string, Vector2,
+		WorldVector3, Vector4>;
 
 /**
  * Single key-value entry stored inside an EventPayload.
@@ -153,6 +152,8 @@ class EventPayload {
 	 * @return Reference to *this for fluent chaining.
 	 */
 	EventPayload& set(const std::string& key, const Vector3& value);
+	/** World position, kept in double precision; reads back as a Vector3 too. */
+	BIRD_NO_EXPORT EventPayload& set(const std::string& key, const WorldVector3& value);
 
 	/**
 	 * Sets a 4D vector field.
@@ -234,6 +235,9 @@ class EventPayload {
 	 */
 	Vector3 getVector3(const std::string& key,
 					   const Vector3& defaultValue = Vector3(0.0f)) const;
+	/** As getVector3(), without rounding a world position. */
+	BIRD_NO_EXPORT WorldVector3 getWorldVector3(
+			const std::string& key, const WorldVector3& defaultValue = WorldVector3(0.0)) const;
 
 	/**
 	 * Retrieves a Vector4 field, or defaultValue if missing or of another type.

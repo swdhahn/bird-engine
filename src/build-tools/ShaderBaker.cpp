@@ -302,14 +302,17 @@ Reflection reflect(const std::string& path, const Words& words,
 	const auto resources = compiler.get_shader_resources();
 	Reflection reflection;
 
-	if (!resources.storage_buffers.empty() ||
-		!resources.storage_images.empty() ||
-		!resources.separate_images.empty() ||
-		!resources.separate_samplers.empty() ||
-		!resources.subpass_inputs.empty()) {
+	// Compute runs only where OpenGL 4.6 is, so it may use storage buffers.
+	const bool compute = stage == format::SHADER_STAGE_COMPUTE;
+	if ((!compute && !resources.storage_buffers.empty()) || !resources.storage_images.empty() ||
+			!resources.separate_images.empty() || !resources.separate_samplers.empty() ||
+			!resources.subpass_inputs.empty()) {
 		fail(path,
-			 "only uniform blocks, combined samplers and push constants are "
-			 "supported");
+				"only uniform blocks, combined samplers and push constants are "
+				"supported (and storage buffers in compute shaders)");
+	}
+	for (const auto& buffer : resources.storage_buffers) {
+		requireBinding(path, compiler, buffer);
 	}
 	for (const auto& ubo : resources.uniform_buffers) {
 		reflection.bound.push_back({ubo.id, ubo.base_type_id,
@@ -449,13 +452,18 @@ ShaderBinary bakeShader(const std::string& path, const std::string& source) {
 	binary.dependencies = std::move(dependencies);
 	binary.variants[format::SHADER_TARGET_SPIRV] = toBytes(spirv);
 
-	// The 410 compiler also names resources for the runtime; every dialect
+	// One compiler also names resources for the runtime; every dialect
 	// shares those names because each compiles the same SPIR-V module.
-	spirv_cross::CompilerGLSL glsl410(spirv);
+	// The older dialects have no compute stage.
+	const bool compute = info.stage == format::SHADER_STAGE_COMPUTE;
+	const format::ShaderTarget namingTarget =
+			compute ? format::SHADER_TARGET_GLSL_460 : format::SHADER_TARGET_GLSL_410;
+	spirv_cross::CompilerGLSL named(spirv);
 	for (const GlslDialect& dialect : kGlslDialects) {
+		if (compute && dialect.target != namingTarget) continue;
 		std::string text;
-		if (dialect.target == format::SHADER_TARGET_GLSL_410) {
-			text = emitGlsl(glsl410, dialect, reflection, info.stage);
+		if (dialect.target == namingTarget) {
+			text = emitGlsl(named, dialect, reflection, info.stage);
 		} else {
 			spirv_cross::CompilerGLSL compiler(spirv);
 			text = emitGlsl(compiler, dialect, reflection, info.stage);
@@ -466,20 +474,18 @@ ShaderBinary bakeShader(const std::string& path, const std::string& source) {
 
 	// Names are read back after compile(), so they match the emitted text.
 	for (const auto& bound : reflection.bound) {
-		const std::string name =
-			bound.kind == format::SHADER_RESOURCE_UNIFORM_BUFFER
-				? glsl410.get_remapped_declared_block_name(bound.id)
-				: glsl410.get_name(bound.id);
+		const std::string name = bound.kind == format::SHADER_RESOURCE_UNIFORM_BUFFER
+										 ? named.get_remapped_declared_block_name(bound.id)
+										 : named.get_name(bound.id);
 		binary.resources.push_back({bound.kind, bound.binding, name});
 	}
 	if (reflection.hasPushConstants) {
 		binary.pushConstantSize = reflection.pushConstantSize;
-		const std::string instance = glsl410.get_name(reflection.pushConstantId);
+		const std::string instance = named.get_name(reflection.pushConstantId);
 		for (uint32_t i = 0; i < reflection.members.size(); i++) {
 			binary.pushConstants.push_back(
-				{instance + "." +
-					 glsl410.get_member_name(reflection.pushConstantTypeId, i),
-				 reflection.members[i].first, reflection.members[i].second});
+					{instance + "." + named.get_member_name(reflection.pushConstantTypeId, i),
+							reflection.members[i].first, reflection.members[i].second});
 		}
 	}
 	return binary;

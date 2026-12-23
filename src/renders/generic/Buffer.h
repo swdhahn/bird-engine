@@ -170,7 +170,7 @@ class BufferBuilder {
 	 */
 	std::unique_ptr<Buffer<T, t_attributeSize>> build() {
 		std::unique_ptr<RawBuffer> raw;
-		switch (CURRENT_GRAPHICS_PIPELINE) {
+		switch (currentGraphicsPipeline()) {
 			case GRAPHICS_PIPELINE_OPENGL:
 				raw = m_pData ? std::make_unique<gl::GLBuffer>(
 									m_mode, m_pData.get(), m_count, sizeof(T))

@@ -52,10 +52,10 @@ void FoliageInteractor::setStrength(float strength) {
 	m_strength = strength;
 }
 
-Vector3 FoliageInteractor::getWorldCenter() {
+WorldVector3 FoliageInteractor::getWorldCenter() {
 	WorldObject* object = world_object();
-	if (object == nullptr) return m_offset;
-	return Vector3(object->getTransformMatrix() * Vector4(m_offset, 1.0f));
+	if (object == nullptr) return WorldVector3(m_offset);
+	return object->getTransformPosition() + Matrix3(object->getTransformMatrix()) * m_offset;
 }
 
 const std::vector<FoliageInteractor*>& FoliageInteractor::all() {

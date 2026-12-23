@@ -252,7 +252,7 @@ TEST(NavMeshQueryTest, FindNearestPointAndFindPathAroundWall) {
 
 	float maxAbsZ = 0.0f;
 	for (size_t i = 0; i < path.getPointCount(); ++i) {
-		maxAbsZ = std::max(maxAbsZ, std::abs(path.getPoint(i).z));
+		maxAbsZ = std::max(maxAbsZ, static_cast<float>(std::abs(path.getPoint(i).z)));
 	}
 	EXPECT_GT(maxAbsZ, 11.0f);
 }

@@ -23,6 +23,8 @@
 
 namespace bird {
 class Application;
+class StreamedWorld;
+class TerrainComponent;
 }
 
 namespace bird::editor {
@@ -174,6 +176,12 @@ class LevelEditor {
 	void capturePlaySnapshot(Scene* scene);
 	void restorePlaySnapshot(Scene* scene);
 	void syncToolbarUndoState();
+	/** The root scene's streamed world, or null. */
+	StreamedWorld* streamedWorld() const;
+	/** Drops the selection and undo history when streamed cells unloaded. */
+	void forgetUnloadedObjects();
+	/** Paints or erases at the brush point. @return False when nothing can be edited there. */
+	bool applyFoliageBrush(const WorldVector3& point, TerrainComponent& terrain);
 
 	UIManager* m_uiManager = nullptr;
 	Scene* m_rootScene = nullptr;
@@ -183,13 +191,15 @@ class LevelEditor {
 	bool m_panelsVisible = true;
 	bool m_showGrid = true;
 	WorldObject* m_selected = nullptr;
+	/** StreamedWorld::getUnloadCount() when pointers into cells were last valid. */
+	uint64_t m_seenUnloads = 0;
 
 	UndoStack m_undoStack;
 	EditorCamera m_editorCamera;
 	TransformGizmo m_gizmo;
 	FoliageBrush m_foliageBrush;
 	/** Ground point under the cursor while the foliage brush is active. */
-	std::optional<Vector3> m_brushPoint;
+	std::optional<WorldVector3> m_brushPoint;
 	bool m_brushErasing = false;
 	float m_lastDelta = 0.0f;
 

@@ -21,10 +21,10 @@ float gpuTypeCode(LightType type) {
 
 }  // namespace
 
-LightSnapshot snapshotLight(LightComponent& light) {
+LightSnapshot snapshotLight(LightComponent& light, const WorldVector3& origin) {
 	LightSnapshot s;
 	s.type = light.getType();
-	s.position = light.getWorldPosition();
+	s.position = Vector3(light.getWorldPosition() - origin);
 	s.direction = light.getWorldDirection();
 	s.color = light.getColor();
 	s.intensity = light.getIntensity();

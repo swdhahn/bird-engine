@@ -19,6 +19,10 @@
  *   uint32   width, depth
  *   float    spacing, minHeight, maxHeight
  *   uint16   heights[width * depth]   0 = minHeight, 65535 = maxHeight
+ *   uint8    hasApron                 since version 2
+ *   uint16   apron[2 * (width + 2) + 2 * depth]   when hasApron; the samples
+ *            just outside the grid: row z = -1 and row z = depth (x from -1
+ *            to width), then column x = -1 and column x = width (z from 0)
  *   uint32   splatWidth, splatHeight
  *   uint8    splat[splatWidth * splatHeight * 4]   RGBA layer weights
  *   uint32   chunkQuads, lodLevels
@@ -33,7 +37,7 @@
 namespace bird::format {
 
 constexpr char TERRAIN_MAGIC[4] = {'B', 'T', 'R', 'N'};
-constexpr uint16_t TERRAIN_FORMAT_VERSION = 1;
+constexpr uint16_t TERRAIN_FORMAT_VERSION = 2;
 constexpr uint32_t TERRAIN_LAYER_COUNT = 4;
 
 /** One splat layer as stored in the package. */
@@ -53,6 +57,8 @@ struct TerrainFileData {
 	float minHeight = 0.0f;
 	float maxHeight = 0.0f;
 	std::vector<uint16_t> heights;
+	/** Neighboring samples of a world tile (see the layout above), or empty. */
+	std::vector<uint16_t> apron;
 	uint32_t splatWidth = 0;
 	uint32_t splatHeight = 0;
 	std::vector<uint8_t> splat;
@@ -67,6 +73,11 @@ struct TerrainFileData {
 	float macroStrength = 1.0f;
 	TerrainFileLayer layers[TERRAIN_LAYER_COUNT];
 };
+
+/** Samples in the ring around a width x depth grid. */
+inline size_t terrainApronSize(uint32_t width, uint32_t depth) {
+	return 2 * (static_cast<size_t>(width) + 2) + 2 * static_cast<size_t>(depth);
+}
 
 namespace detail {
 
@@ -97,6 +108,9 @@ inline std::vector<uint8_t> writeTerrain(const TerrainFileData& data) {
 		data.heights.size() != static_cast<size_t>(data.width) * data.depth) {
 		throw std::invalid_argument("writeTerrain: needs width * depth heights, at least 2x2");
 	}
+	if (!data.apron.empty() && data.apron.size() != terrainApronSize(data.width, data.depth)) {
+		throw std::invalid_argument("writeTerrain: the apron must surround the height grid");
+	}
 	if (data.splatWidth == 0 || data.splatHeight == 0 ||
 		data.splat.size() != static_cast<size_t>(data.splatWidth) * data.splatHeight * 4) {
 		throw std::invalid_argument("writeTerrain: splat must be width * height * 4 bytes");
@@ -112,6 +126,9 @@ inline std::vector<uint8_t> writeTerrain(const TerrainFileData& data) {
 	detail::append(bytes, &data.minHeight, 4);
 	detail::append(bytes, &data.maxHeight, 4);
 	detail::append(bytes, data.heights.data(), data.heights.size() * 2);
+	const uint8_t hasApron = data.apron.empty() ? 0 : 1;
+	detail::append(bytes, &hasApron, 1);
+	detail::append(bytes, data.apron.data(), data.apron.size() * 2);
 	detail::append(bytes, &data.splatWidth, 4);
 	detail::append(bytes, &data.splatHeight, 4);
 	detail::append(bytes, data.splat.data(), data.splat.size());
@@ -153,7 +170,7 @@ inline TerrainFileData readTerrain(const uint8_t* bytes, size_t size, const std:
 	detail::readExact(cursor, end, magic, 4, source);
 	uint16_t version = 0;
 	detail::readExact(cursor, end, &version, 2, source);
-	if (version != TERRAIN_FORMAT_VERSION) {
+	if (version < 1 || version > TERRAIN_FORMAT_VERSION) {
 		throw std::runtime_error("readTerrain: unsupported version " + std::to_string(version) +
 								 ": " + source);
 	}
@@ -171,6 +188,12 @@ inline TerrainFileData readTerrain(const uint8_t* bytes, size_t size, const std:
 	const size_t heightCount = static_cast<size_t>(data.width) * data.depth;
 	data.heights.resize(heightCount);
 	detail::readExact(cursor, end, data.heights.data(), heightCount * 2, source);
+	uint8_t hasApron = 0;
+	if (version >= 2) detail::readExact(cursor, end, &hasApron, 1, source);
+	if (hasApron != 0) {
+		data.apron.resize(terrainApronSize(data.width, data.depth));
+		detail::readExact(cursor, end, data.apron.data(), data.apron.size() * 2, source);
+	}
 	detail::readExact(cursor, end, &data.splatWidth, 4, source);
 	detail::readExact(cursor, end, &data.splatHeight, 4, source);
 	if (data.splatWidth == 0 || data.splatHeight == 0 || data.splatWidth > 8192 ||

@@ -186,7 +186,7 @@ class SkeletalAnimationComponent : public ProcessScriptComponent {
 	 * @throws std::out_of_range for an invalid joint index.
 	 * @throws std::logic_error when the component has no owner.
 	 */
-	Vector3 getJointWorldPosition(int32_t joint) const;
+	WorldVector3 getJointWorldPosition(int32_t joint) const;
 	/**
 	 * World rotation with scale removed from the basis.
 	 * @throws std::out_of_range for an invalid joint index.

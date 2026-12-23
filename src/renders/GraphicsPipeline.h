@@ -96,6 +96,9 @@ class GraphicsPipeline {
 	/** Schedules a registered mesh for (re)insertion into its scene's partition. */
 	void _requeueSpatialProxy(MeshComponent* mesh);
 
+	/** Recomputes a registered mesh's bounds before the next frame draws. */
+	void _refreshMesh(MeshComponent* mesh);
+
 	/** Registers an active light to illuminate the scene. */
 	void addLight(LightComponent* light);
 
@@ -122,6 +125,10 @@ class GraphicsPipeline {
 	 * Application clears the list at the start of each frame.
 	 */
 	DebugDrawList& getDebugDraw() { return m_debugDraw; }
+	/** World position the coordinates sent to the GPU are relative to. */
+	BIRD_NO_EXPORT const WorldVector3& getRenderOrigin() const {
+		return m_renderOrigin;
+	}
 
 	/**
 	 * Returns the per-frame frustum culling statistics (culled vs. rendered
@@ -173,6 +180,8 @@ class GraphicsPipeline {
 
 	/** Packs camera, screen, and environment constants for this frame. */
 	GlobalUBOData buildGlobalData() const;
+	/** Follows the camera with the render origin. Call once, before a frame draws. */
+	void updateRenderOrigin();
 
 	/**
 	 * Rebuilds m_renderQueue from the meshes the spatial partitions return
@@ -190,11 +199,14 @@ class GraphicsPipeline {
 	void gatherShadowCasters(const ShadowPlan& plan);
 
 	/**
-	 * Brings partition proxies up to date: newly registered meshes, every
-	 * dynamic mesh whose transform or geometry changed, and every static
-	 * mesh on frames where some static object moved.
+	 * Brings partition proxies up to date: new meshes, static meshes that
+	 * moved, and every dynamic mesh whose transform or geometry changed.
+	 * O(new + moved static + dynamic); a frame on which some existing mesh's
+	 * geometry was edited checks every registered mesh.
 	 */
 	void refreshSpatialProxies();
+	/** Updates one mesh's proxy, inserting it when it has none. */
+	void refreshSpatialProxy(MeshComponent* component, bool force);
 
 	/** Appends the registered meshes whose proxies may intersect a frustum. */
 	SpatialQueryStats queryMeshes(const Frustum& frustum, std::vector<MeshComponent*>& out);
@@ -204,6 +216,7 @@ class GraphicsPipeline {
 
 	std::unique_ptr<Window> m_pWindow = nullptr;
 	Camera* m_camera;
+	WorldVector3 m_renderOrigin{0.0};
 	Matrix4 m_orthoMatrix;
 	DefaultCamera* m_defaultCamera;
 	std::unique_ptr<Buffer<GlobalUBOData>> m_globalUBO;
@@ -225,8 +238,8 @@ class GraphicsPipeline {
 	std::vector<MeshComponent*> m_unpartitionedMeshes;
 	/** Partitions holding at least one registered mesh, with their mesh counts. */
 	std::vector<std::pair<SpatialPartition*, uint32_t>> m_partitionUse;
-	uint64_t m_seenStaticEpoch = ~0ull;
 	uint64_t m_seenBoundsEpoch = ~0ull;
+	std::vector<MeshComponent*> m_refreshScratch;
 	std::vector<void*> m_queryScratch;
 	std::vector<MeshComponent*> m_visibleScratch;
 	std::vector<std::unique_ptr<FrameBuffer>> m_framebuffers;

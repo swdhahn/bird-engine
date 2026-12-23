@@ -47,6 +47,8 @@ struct GLCapabilities {
 	bool halfFloatRenderTargets = false;
 	/** Depth textures accept LINEAR filtering without compare mode. */
 	bool linearDepthFiltering = false;
+	/** Compute shaders cull foliage per instance and write its draws (GL 4.6). */
+	bool gpuCulling = false;
 
 	/** @return true for OpenGL ES and WebGL contexts. */
 	bool isEmbedded() const { return family != GLApiFamily::Desktop; }

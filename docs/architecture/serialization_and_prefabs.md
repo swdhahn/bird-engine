@@ -169,7 +169,7 @@ A serialized scene document has the following structure:
 
 ## 3. Registering Components for Serialization
 
-All component reflection lives in `bird::ComponentRegistry` ([`src/serialization/ComponentRegistry.h`](../../src/serialization/ComponentRegistry.h)). Built-in components (`LightComponent`, `MeshComponent`, and `DartScript`) are registered automatically by `registerBuiltinComponents()`.
+All component reflection lives in `bird::ComponentRegistry` ([`src/serialization/ComponentRegistry.h`](../../src/serialization/ComponentRegistry.h)). Built-in components (lights, meshes, scripts, rigid bodies, character controllers, particle emitters, audio sources, foliage, terrain, `StreamedWorld` and `StreamingSource`) are registered automatically by `registerBuiltinComponents()`.
 
 ### Registering a Custom C++ Component
 
@@ -318,7 +318,7 @@ When a scene contains an entity instantiated from a prefab, `SceneSerializer` do
 | **macOS** | `~/Library/Application Support/<appName>` | `~/Library/Application Support/<appName>/config` |
 
 ### Safety & Atomic Writes
-- **Path Traversal Protection**: `SaveGame` rejects empty application names, absolute relative file paths, and any path containing `..` segments or null bytes with `std::invalid_argument`.
+- **Path Traversal Protection**: `SaveGame` rejects, with `std::invalid_argument`, every application or file name that is empty, rooted (`/x`, `\x`), or contains a colon, a null byte, or an empty or dot-only segment (`.`, `..`). The rules are identical on every platform. The resolved path must also lie inside the application directory after symbolic links and junctions are followed.
 - **Atomic Save Commits**: `SaveGame::writeTextFile()` and `SaveGame::writeBinaryFile()` automatically create parent directories, write to a `<file>.tmp` staging file, flush the stream, and atomically rename the temporary file over the target file so interrupted writes never corrupt an existing save slot.
 
 ### Usage Example (C++ & Dart)

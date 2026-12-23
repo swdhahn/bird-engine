@@ -11,13 +11,20 @@ namespace {
 
 enum class Containment : uint8_t { Outside, Intersecting, Inside };
 
+/** A frustum whose coordinates are relative to a world position. */
+struct WorldFrustum {
+	const Frustum& frustum;
+	const WorldVector3& origin;
+};
+
 /** Classifies a box against a frustum (conservative). */
-Containment classify(const Frustum& frustum, const AABB& box) {
+Containment classify(const WorldFrustum& view, const WorldAABB& box) {
 	if (box.isEmpty()) return Containment::Outside;
-	const Vector3 c = box.center();
-	const Vector3 e = box.extents();
+	const AABB local = box.relativeTo(view.origin);
+	const Vector3 c = local.center();
+	const Vector3 e = local.extents();
 	bool inside = true;
-	for (const Vector4& p : frustum.planes) {
+	for (const Vector4& p : view.frustum.planes) {
 		const float radius = e.x * std::abs(p.x) + e.y * std::abs(p.y) + e.z * std::abs(p.z);
 		const float distance = p.x * c.x + p.y * c.y + p.z * c.z + p.w;
 		if (distance < -radius) return Containment::Outside;
@@ -27,7 +34,7 @@ Containment classify(const Frustum& frustum, const AABB& box) {
 }
 
 /** Classifies a box against a query box. */
-Containment classify(const AABB& query, const AABB& box) {
+Containment classify(const WorldAABB& query, const WorldAABB& box) {
 	if (box.isEmpty() || query.isEmpty()) return Containment::Outside;
 	if (box.max.x < query.min.x || box.min.x > query.max.x || box.max.y < query.min.y ||
 			box.min.y > query.max.y || box.max.z < query.min.z || box.min.z > query.max.z) {
@@ -46,7 +53,7 @@ int32_t floorDiv(int32_t value, int32_t divisor) {
 	return q;
 }
 
-constexpr float kMaxCellCoordinate = static_cast<float>(1 << 26);
+constexpr double kMaxCellCoordinate = static_cast<double>(1 << 26);
 
 void validate(const SpatialPartitionSettings& settings) {
 	if (!(settings.baseCellSize > 0.0f) || !std::isfinite(settings.baseCellSize)) {
@@ -86,7 +93,8 @@ FlatSpatialPartition::Proxy& FlatSpatialPartition::proxy(SpatialProxyId id) {
 	return m_proxies[id];
 }
 
-SpatialProxyId FlatSpatialPartition::insert(const AABB& bounds, void* payload, uint32_t weight) {
+SpatialProxyId FlatSpatialPartition::insert(
+		const WorldAABB& bounds, void* payload, uint32_t weight) {
 	if (payload == nullptr) {
 		throw std::invalid_argument("SpatialPartition::insert: payload must not be null");
 	}
@@ -103,7 +111,7 @@ SpatialProxyId FlatSpatialPartition::insert(const AABB& bounds, void* payload, u
 	return id;
 }
 
-void FlatSpatialPartition::update(SpatialProxyId id, const AABB& bounds) {
+void FlatSpatialPartition::update(SpatialProxyId id, const WorldAABB& bounds) {
 	proxy(id).bounds = bounds;
 }
 
@@ -114,12 +122,12 @@ void FlatSpatialPartition::remove(SpatialProxyId id) {
 }
 
 SpatialQueryStats FlatSpatialPartition::queryFrustum(
-		const Frustum& frustum, std::vector<void*>& out) const {
+		const Frustum& frustum, const WorldVector3& origin, std::vector<void*>& out) const {
 	SpatialQueryStats stats;
 	for (const Proxy& p : m_proxies) {
 		if (p.payload == nullptr) continue;
 		stats.proxiesTested++;
-		if (frustum.intersects(p.bounds)) {
+		if (frustum.intersects(p.bounds.relativeTo(origin))) {
 			out.push_back(p.payload);
 			stats.proxiesReturned++;
 		} else {
@@ -129,7 +137,8 @@ SpatialQueryStats FlatSpatialPartition::queryFrustum(
 	return stats;
 }
 
-SpatialQueryStats FlatSpatialPartition::queryBox(const AABB& box, std::vector<void*>& out) const {
+SpatialQueryStats FlatSpatialPartition::queryBox(
+		const WorldAABB& box, std::vector<void*>& out) const {
 	SpatialQueryStats stats;
 	for (const Proxy& p : m_proxies) {
 		if (p.payload == nullptr) continue;
@@ -197,7 +206,7 @@ HashedGridSpatialPartition::Cell& HashedGridSpatialPartition::acquireCell(
 }
 
 void HashedGridSpatialPartition::expandUpward(
-		uint64_t key, const AABB& bounds, int32_t weightDelta) {
+		uint64_t key, const WorldAABB& bounds, int32_t weightDelta) {
 	for (;;) {
 		Cell& cell = m_cells.at(key);
 		cell.bounds.expand(bounds);
@@ -242,7 +251,7 @@ void HashedGridSpatialPartition::releaseCellIfEmpty(uint64_t key) {
 
 void HashedGridSpatialPartition::place(SpatialProxyId id) {
 	Proxy& p = m_proxies[id];
-	const AABB& b = p.bounds;
+	const WorldAABB& b = p.bounds;
 	uint32_t level = kOverflowLevel;
 	int32_t x = 0;
 	int32_t z = 0;
@@ -250,10 +259,10 @@ void HashedGridSpatialPartition::place(SpatialProxyId id) {
 		const Vector3 size = b.size();
 		level = levelForExtent(std::max(size.x, size.z));
 		if (level < m_settings.levels) {
-			const Vector3 c = b.center();
+			const WorldVector3 c = b.center();
 			const float s = cellSize(level);
-			const float fx = std::floor(c.x / s);
-			const float fz = std::floor(c.z / s);
+			const double fx = std::floor(c.x / s);
+			const double fz = std::floor(c.z / s);
 			if (!std::isfinite(fx) || !std::isfinite(fz) || std::abs(fx) > kMaxCellCoordinate ||
 					std::abs(fz) > kMaxCellCoordinate) {
 				level = kOverflowLevel;
@@ -291,13 +300,13 @@ void HashedGridSpatialPartition::unplace(SpatialProxyId id) {
 	m_proxies[moved].slot = p.slot;
 	list->pop_back();
 	if (p.level == kOverflowLevel) return;
-	expandUpward(p.cell, AABB{}, -static_cast<int32_t>(p.weight));
+	expandUpward(p.cell, WorldAABB{}, -static_cast<int32_t>(p.weight));
 	markDirtyUpward(p.cell);
 	releaseCellIfEmpty(p.cell);
 }
 
 SpatialProxyId HashedGridSpatialPartition::insert(
-		const AABB& bounds, void* payload, uint32_t weight) {
+		const WorldAABB& bounds, void* payload, uint32_t weight) {
 	if (payload == nullptr) {
 		throw std::invalid_argument("SpatialPartition::insert: payload must not be null");
 	}
@@ -320,7 +329,7 @@ SpatialProxyId HashedGridSpatialPartition::insert(
 	return id;
 }
 
-void HashedGridSpatialPartition::update(SpatialProxyId id, const AABB& bounds) {
+void HashedGridSpatialPartition::update(SpatialProxyId id, const WorldAABB& bounds) {
 	Proxy& p = proxy(id);
 	// Same cell and level: grow the chain, and let a later refresh shrink it.
 	if (!bounds.isEmpty() && p.level != kOverflowLevel) {
@@ -328,9 +337,9 @@ void HashedGridSpatialPartition::update(SpatialProxyId id, const AABB& bounds) {
 		const uint32_t level = levelForExtent(std::max(size.x, size.z));
 		if (level == p.level) {
 			const float s = cellSize(level);
-			const Vector3 c = bounds.center();
-			const float fx = std::floor(c.x / s);
-			const float fz = std::floor(c.z / s);
+			const WorldVector3 c = bounds.center();
+			const double fx = std::floor(c.x / s);
+			const double fz = std::floor(c.z / s);
 			if (std::abs(fx) <= kMaxCellCoordinate && std::abs(fz) <= kMaxCellCoordinate &&
 					cellKey(level, static_cast<int32_t>(fx), static_cast<int32_t>(fz)) == p.cell) {
 				// Staying in the cell: grow the chain. The stale part of the
@@ -356,7 +365,7 @@ void HashedGridSpatialPartition::remove(SpatialProxyId id) {
 }
 
 void HashedGridSpatialPartition::recomputeBounds(Cell& cell) const {
-	AABB bounds;
+	WorldAABB bounds;
 	for (SpatialProxyId id : cell.items) bounds.expand(m_proxies[id].bounds);
 	for (uint64_t child : cell.children) bounds.expand(m_cells.at(child).bounds);
 	cell.bounds = bounds;
@@ -426,12 +435,12 @@ SpatialQueryStats HashedGridSpatialPartition::query(
 }
 
 SpatialQueryStats HashedGridSpatialPartition::queryFrustum(
-		const Frustum& frustum, std::vector<void*>& out) const {
-	return query(frustum, out);
+		const Frustum& frustum, const WorldVector3& origin, std::vector<void*>& out) const {
+	return query(WorldFrustum{frustum, origin}, out);
 }
 
 SpatialQueryStats HashedGridSpatialPartition::queryBox(
-		const AABB& box, std::vector<void*>& out) const {
+		const WorldAABB& box, std::vector<void*>& out) const {
 	return query(box, out);
 }
 

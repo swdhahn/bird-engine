@@ -361,14 +361,14 @@ AudioHandle AudioSystem::playOneShot(const std::string& path,
 	opts.pitch = pitch;
 	opts.looping = false;
 	opts.stream = false;
-	return playInternal(path, false, Vector3(0.0f), Audio3DSettings{}, opts,
-						/*oneShot=*/true);
+	return playInternal(path, false, WorldVector3(0.0), Audio3DSettings{}, opts,
+			/*oneShot=*/true);
 }
 
 AudioHandle AudioSystem::play2D(const std::string& path,
 								const AudioPlayOptions& options) {
-	return playInternal(path, false, Vector3(0.0f), Audio3DSettings{}, options,
-						/*oneShot=*/false);
+	return playInternal(path, false, WorldVector3(0.0), Audio3DSettings{}, options,
+			/*oneShot=*/false);
 }
 
 AudioHandle AudioSystem::playMusic(const std::string& path, bool loop,
@@ -379,14 +379,12 @@ AudioHandle AudioSystem::playMusic(const std::string& path, bool loop,
 	opts.looping = loop;
 	opts.stream = true;
 	opts.fadeInSeconds = fadeInSeconds;
-	return playInternal(path, false, Vector3(0.0f), Audio3DSettings{}, opts,
-						/*oneShot=*/false);
+	return playInternal(path, false, WorldVector3(0.0), Audio3DSettings{}, opts,
+			/*oneShot=*/false);
 }
 
-AudioHandle AudioSystem::playOneShot3D(const std::string& path,
-									   const Vector3& position,
-									   const std::string& bus, float volume,
-									   float pitch) {
+AudioHandle AudioSystem::playOneShot3D(const std::string& path, const WorldVector3& position,
+		const std::string& bus, float volume, float pitch) {
 	AudioPlayOptions opts;
 	opts.bus = bus;
 	opts.volume = volume;
@@ -397,19 +395,15 @@ AudioHandle AudioSystem::playOneShot3D(const std::string& path,
 						/*oneShot=*/true);
 }
 
-AudioHandle AudioSystem::play3D(const std::string& path,
-								const Vector3& position,
-								const Audio3DSettings& spatial,
-								const AudioPlayOptions& options) {
+AudioHandle AudioSystem::play3D(const std::string& path, const WorldVector3& position,
+		const Audio3DSettings& spatial, const AudioPlayOptions& options) {
 	return playInternal(path, true, position, spatial, options,
 						/*oneShot=*/false);
 }
 
 AudioHandle AudioSystem::playInternal(const std::string& path, bool spatialized,
-									  const Vector3& position,
-									  const Audio3DSettings& spatial,
-									  const AudioPlayOptions& options,
-									  bool oneShot) {
+		const WorldVector3& position, const Audio3DSettings& spatial,
+		const AudioPlayOptions& options, bool oneShot) {
 	if (!isInitialized() || path.empty()) return AudioHandle{};
 
 	const std::string resolvedPath = resolveAudioPath(path);
@@ -453,7 +447,8 @@ AudioHandle AudioSystem::playInternal(const std::string& path, bool spatialized,
 
 	if (spatialized) {
 		ma_sound_set_spatialization_enabled(sound.get(), MA_TRUE);
-		ma_sound_set_position(sound.get(), position.x, position.y, position.z);
+		const Vector3 relative(position - m_impl->origin);
+		ma_sound_set_position(sound.get(), relative.x, relative.y, relative.z);
 		applySpatialSettings(sound.get(), spatial);
 	} else {
 		ma_sound_set_pan(sound.get(), std::clamp(options.pan, -1.0f, 1.0f));
@@ -490,6 +485,7 @@ AudioHandle AudioSystem::playInternal(const std::string& path, bool spatialized,
 	slot.oneShot = oneShot;
 	slot.stoppingWithFade = false;
 	slot.active = true;
+	slot.position = position;
 	m_impl->activeCount++;
 
 	return AudioHandle{index, slot.generation};
@@ -626,11 +622,11 @@ bool AudioSystem::isLooping(AudioHandle handle) const {
 	return slot ? slot->looping : false;
 }
 
-void AudioSystem::setPosition(AudioHandle handle, const Vector3& position) {
+void AudioSystem::setPosition(AudioHandle handle, const WorldVector3& position) {
 	SoundSlot* slot = m_impl->resolveSlot(handle);
 	if (!slot || !slot->sound) return;
-	ma_sound_set_position(slot->sound.get(), position.x, position.y,
-						  position.z);
+	slot->position = position;
+	m_impl->placeSound(*slot);
 }
 
 void AudioSystem::setVelocity(AudioHandle handle, const Vector3& velocity) {
@@ -669,18 +665,24 @@ size_t AudioSystem::getActiveSoundCount() const {
 
 // ----------------------------------------------------------- Listener Control
 
-void AudioSystem::setListenerTransform(const Vector3& position,
-									   const Vector3& forward,
-									   const Vector3& up,
-									   const Vector3& velocity) {
+void AudioSystem::setListenerTransform(const WorldVector3& position, const Vector3& forward,
+		const Vector3& up, const Vector3& velocity) {
 	if (!isInitialized()) return;
 	m_impl->listenerPos = position;
 	m_impl->listenerForward = forward;
 	m_impl->listenerUp = up;
 	m_impl->listenerVelocity = velocity;
 
-	ma_engine_listener_set_position(&m_impl->engine, 0, position.x, position.y,
-									position.z);
+	constexpr double kMaxListenerOffset = 2048.0;
+	const WorldVector3 offset = glm::abs(position - m_impl->origin);
+	if (std::max({offset.x, offset.y, offset.z}) > kMaxListenerOffset) {
+		m_impl->origin = position;
+		for (SoundSlot& slot : m_impl->slots) {
+			if (slot.active && slot.spatialized) m_impl->placeSound(slot);
+		}
+	}
+	const Vector3 relative(position - m_impl->origin);
+	ma_engine_listener_set_position(&m_impl->engine, 0, relative.x, relative.y, relative.z);
 	ma_engine_listener_set_direction(&m_impl->engine, 0, forward.x, forward.y,
 									 forward.z);
 	ma_engine_listener_set_world_up(&m_impl->engine, 0, up.x, up.y, up.z);
@@ -688,8 +690,8 @@ void AudioSystem::setListenerTransform(const Vector3& position,
 									velocity.z);
 }
 
-Vector3 AudioSystem::getListenerPosition() const {
-	return m_impl ? m_impl->listenerPos : Vector3(0.0f);
+WorldVector3 AudioSystem::getListenerPosition() const {
+	return m_impl ? m_impl->listenerPos : WorldVector3(0.0);
 }
 
 Vector3 AudioSystem::getListenerForward() const {

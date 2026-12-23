@@ -123,6 +123,8 @@ class Camera : public WorldObject {
 	 * local -Z axis.
 	 */
 	Matrix4 getViewMatrix() const;
+	/** View matrix for geometry expressed relative to a world position. */
+	BIRD_NO_EXPORT Matrix4 getViewMatrix(const WorldVector3& origin) const;
 
 	/**
 	 * Rebuilds the projection matrix for a new viewport aspect ratio.
@@ -163,7 +165,7 @@ class Camera : public WorldObject {
 	/**
 	 * Eye position used by getViewMatrix (rays start here).
 	 */
-	Vector3 getEyePosition() const;
+	WorldVector3 getEyePosition() const;
 
 	/**
 	 * Projects a world point into normalized viewport coordinates.
@@ -173,16 +175,16 @@ class Camera : public WorldObject {
 	 *         front of the camera in metres (negative when behind it).
 	 *         Multiply x, y by the UI viewport size to place HUD elements.
 	 */
-	Vector3 worldToViewport(const Vector3& world) const;
+	Vector3 worldToViewport(const WorldVector3& world) const;
 	/**
 	 * worldToViewport scaled to this camera's render target pixels.
 	 */
-	Vector3 worldToScreen(const Vector3& world) const;
+	Vector3 worldToScreen(const WorldVector3& world) const;
 	/**
 	 * True when the point lies in front of the camera, between the clip
 	 * planes, and inside the viewport.
 	 */
-	bool isOnScreen(const Vector3& world) const;
+	bool isOnScreen(const WorldVector3& world) const;
 	/**
 	 * Unit world-space direction of the ray through a normalized viewport
 	 * point (top-left origin), starting at getEyePosition(). Use it for

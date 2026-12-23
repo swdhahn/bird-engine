@@ -2,9 +2,9 @@
 
 #include <cstring>
 #include <fstream>
-#include <iterator>
 #include <stdexcept>
 
+#include "../platform/VFS.h"
 #include "FoliageMaterial.h"
 
 namespace bird::format {
@@ -12,7 +12,7 @@ namespace bird::format {
 namespace {
 
 constexpr char kMagic[4] = {'B', 'F', 'O', 'L'};
-constexpr uint32_t kVersion = 1;
+constexpr uint32_t kVersion = 2;
 constexpr uint32_t kMaxPrototypes = 4096;
 constexpr uint32_t kMaxString = 4096;
 constexpr uint32_t kMaxInstances = 100000000;
@@ -102,6 +102,18 @@ FoliageFilePrototype describePrototype(const FoliagePrototype& prototype) {
 		}
 		stored.materialVertex = foliageMaterial->getVertexShaderPath();
 		stored.materialFragment = foliageMaterial->getFragmentShaderPath();
+		FoliageFileMaterial& m = stored.material;
+		m.baseColor = foliageMaterial->getBaseColor();
+		m.metallic = foliageMaterial->getMetallic();
+		m.roughness = foliageMaterial->getRoughness();
+		m.emissive = foliageMaterial->getEmissive();
+		m.emissiveStrength = foliageMaterial->getEmissiveStrength();
+		m.alphaCutoff = foliageMaterial->getAlphaCutoff();
+		for (uint32_t i = 0; i < m.parameters.size(); i++) {
+			m.parameters[i] = foliageMaterial->getParameter(i);
+		}
+		m.blendMode = static_cast<uint8_t>(foliageMaterial->getBlendMode());
+		m.doubleSided = foliageMaterial->isDoubleSided() ? 1 : 0;
 	}
 	stored.densityStart = prototype.getDensityStart();
 	stored.densityEnd = prototype.getDensityEnd();
@@ -140,8 +152,15 @@ std::shared_ptr<FoliagePrototype> buildPrototype(const FoliageFilePrototype& sto
 	}
 	if (!stored.vertexShader.empty()) prototype->setVertexShader(stored.vertexShader);
 	if (!stored.materialVertex.empty() && !stored.materialFragment.empty()) {
-		prototype->setMaterial(
-				FoliageMaterial::create(stored.materialVertex, stored.materialFragment));
+		auto material = FoliageMaterial::create(stored.materialVertex, stored.materialFragment);
+		const FoliageFileMaterial& m = stored.material;
+		material->setBaseColor(m.baseColor).setMetallic(m.metallic).setRoughness(m.roughness);
+		material->setEmissive(m.emissive).setEmissiveStrength(m.emissiveStrength);
+		material->setAlphaCutoff(m.alphaCutoff).setDoubleSided(m.doubleSided != 0);
+		material->setBlendMode(static_cast<BlendMode>(m.blendMode));
+		for (uint32_t i = 0; i < m.parameters.size(); i++)
+			material->setParameter(i, m.parameters[i]);
+		prototype->setMaterial(std::move(material));
 	}
 	prototype->setDensityFalloff(stored.densityStart, stored.densityEnd, stored.densityFloor);
 	prototype->setDensityFadeWidth(stored.densityFadeWidth);
@@ -185,6 +204,13 @@ void writeFoliageFile(const std::string& path, const FoliageFileData& data) {
 		w.putString(p.vertexShader);
 		w.putString(p.materialVertex);
 		w.putString(p.materialFragment);
+		FoliageFileMaterial material = p.material;
+		for (const float* value : material.values()) w.put(*value);
+		for (const Vector4& parameter : material.parameters) {
+			for (int i = 0; i < 4; i++) w.put(parameter[i]);
+		}
+		w.put(material.blendMode);
+		w.put(material.doubleSided);
 		w.put(p.densityStart);
 		w.put(p.densityEnd);
 		w.put(p.densityFloor);
@@ -226,13 +252,14 @@ void writeFoliageFile(const std::string& path, const FoliageFileData& data) {
 }
 
 FoliageFileData readFoliageFile(const std::string& path) {
-	std::ifstream in(path, std::ios::binary);
-	if (!in) throw std::runtime_error("BFOL: cannot open " + path);
-	Reader r(std::vector<uint8_t>(std::istreambuf_iterator<char>(in), {}));
+	auto bytes = platform::VFS::get().readFile(path);
+	if (!bytes) throw std::runtime_error("BFOL: cannot open " + path);
+	Reader r(std::move(*bytes));
 	char magic[4];
 	for (char& c : magic) c = r.get<char>();
 	if (std::memcmp(magic, kMagic, 4) != 0) Reader::fail("bad magic");
-	if (r.get<uint32_t>() != kVersion) Reader::fail("unknown version");
+	const uint32_t version = r.get<uint32_t>();
+	if (version < 1 || version > kVersion) Reader::fail("unknown version");
 	FoliageFileData data;
 	data.collisionRadius = r.get<float>();
 	data.trampleEnabled = r.get<uint8_t>() != 0;
@@ -261,6 +288,18 @@ FoliageFileData readFoliageFile(const std::string& path) {
 		p.vertexShader = r.getString();
 		p.materialVertex = r.getString();
 		p.materialFragment = r.getString();
+		if (version >= 2) {
+			FoliageFileMaterial& m = p.material;
+			for (float* value : m.values()) *value = r.get<float>();
+			for (Vector4& parameter : m.parameters) {
+				for (int i = 0; i < 4; i++) parameter[i] = r.get<float>();
+			}
+			m.blendMode = r.get<uint8_t>();
+			m.doubleSided = r.get<uint8_t>();
+			if (m.blendMode > static_cast<uint8_t>(BlendMode::Additive)) {
+				Reader::fail("unknown blend mode");
+			}
+		}
 		p.densityStart = r.get<float>();
 		p.densityEnd = r.get<float>();
 		p.densityFloor = r.get<float>();

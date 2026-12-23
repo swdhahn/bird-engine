@@ -64,6 +64,17 @@ TerrainChunkGeometry buildChunkGeometry(const HeightField& field, uint32_t chunk
  */
 std::vector<uint32_t> buildChunkIndices(uint32_t quads, uint32_t lod, uint8_t stitchMask);
 
+/**
+ * Appends vertices for walls hanging from a chunk's four edges. The walls hide
+ * the gaps toward neighbors drawn at another resolution.
+ *
+ * @param depth Height of the walls in meters.
+ */
+void addChunkSkirt(TerrainChunkGeometry& geometry, uint32_t quads, float depth);
+
+/** Triangles of the walls addChunkSkirt() prepares, visible from both sides. */
+std::vector<uint32_t> buildSkirtIndices(uint32_t quads);
+
 }  // namespace TerrainMesher
 
 }  // namespace bird

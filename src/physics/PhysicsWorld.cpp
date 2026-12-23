@@ -19,19 +19,16 @@ namespace bird {
 void ContactQueue::OnContactAdded(const JPH::Body& body1, const JPH::Body& body2,
 								  const JPH::ContactManifold& manifold,
 								  JPH::ContactSettings& settings) {
-	RawContact contact{true,
-					   body1.IsSensor() || body2.IsSensor(),
-					   body1.GetID(),
-					   body2.GetID(),
-					   toBird(JPH::Vec3(manifold.GetWorldSpaceContactPointOn1(0))),
-					   toBird(manifold.mWorldSpaceNormal)};
+	RawContact contact{true, body1.IsSensor() || body2.IsSensor(), body1.GetID(), body2.GetID(),
+			toBirdWorld(manifold.GetWorldSpaceContactPointOn1(0)),
+			toBird(manifold.mWorldSpaceNormal)};
 	std::lock_guard<std::mutex> lock(m_mutex);
 	m_events.push_back(contact);
 }
 
 void ContactQueue::OnContactRemoved(const JPH::SubShapeIDPair& pair) {
-	RawContact contact{false, false, pair.GetBody1ID(), pair.GetBody2ID(), Vector3(0.0f),
-					   Vector3(0.0f)};
+	RawContact contact{
+			false, false, pair.GetBody1ID(), pair.GetBody2ID(), WorldVector3(0.0), Vector3(0.0f)};
 	std::lock_guard<std::mutex> lock(m_mutex);
 	m_events.push_back(contact);
 }
@@ -88,8 +85,8 @@ Endpoint resolve(const PhysicsWorldImpl& impl, uint32_t id) {
  * Delivers one event to every receiver of `selfId`, stopping as soon as a
  * receiver destroys either side (the pointers would dangle).
  */
-void deliver(const PhysicsWorldImpl& impl, uint32_t selfId, uint32_t otherId,
-			 EventKind kind, const Vector3& point, const Vector3& normal) {
+void deliver(const PhysicsWorldImpl& impl, uint32_t selfId, uint32_t otherId, EventKind kind,
+		const WorldVector3& point, const Vector3& normal) {
 	const Endpoint self = resolve(impl, selfId);
 	const Endpoint other = resolve(impl, otherId);
 	if (!self || !other) return;
@@ -108,9 +105,8 @@ void deliver(const PhysicsWorldImpl& impl, uint32_t selfId, uint32_t otherId,
 	}
 }
 
-void emitPhysicsBusEvent(WorldObject* selfObj, WorldObject* otherObj,
-						 EventKind kind, const Vector3& point,
-						 const Vector3& normal) {
+void emitPhysicsBusEvent(WorldObject* selfObj, WorldObject* otherObj, EventKind kind,
+		const WorldVector3& point, const Vector3& normal) {
 	if (!EVENT_BUS || !selfObj || !otherObj) return;
 	EventTypeID eventId = kInvalidEventTypeID;
 	bool includeGeometry = false;
@@ -141,7 +137,7 @@ void emitPhysicsBusEvent(WorldObject* selfObj, WorldObject* otherObj,
 }
 
 void deliverPair(const PhysicsWorldImpl& impl, uint32_t a, uint32_t b, EventKind kind,
-				 const Vector3& point, const Vector3& normalAtoB) {
+		const WorldVector3& point, const Vector3& normalAtoB) {
 	const Endpoint endA = resolve(impl, a);
 	const Endpoint endB = resolve(impl, b);
 	if (endA && endB) {
@@ -191,8 +187,8 @@ void requireShape(const CollisionShape& shape, const char* what) {
 }
 
 /** Centre-of-mass transform for a shape placed at position/rotation. */
-JPH::RMat44 comTransform(const JPH::Shape* shape, const Vector3& position,
-						 const Quaternion& rotation) {
+JPH::RMat44 comTransform(
+		const JPH::Shape* shape, const WorldVector3& position, const Quaternion& rotation) {
 	return JPH::RMat44::sRotationTranslation(toJolt(rotation), toJolt(position))
 		.PreTranslated(shape->GetCenterOfMass());
 }
@@ -243,7 +239,7 @@ void PhysicsWorld::step(float fixedDelta) {
 	impl.interpolants.clear();
 	for (CharacterControllerComponent* character : impl.characters) {
 		WorldObject* object = character->world_object();
-		const Vector3 before = object->getWorldPosition();
+		const WorldVector3 before = object->getWorldPosition();
 		const Quaternion rotation = object->getWorldRotation();
 		character->_step(fixedDelta);
 		impl.interpolants.push_back({character->_innerBodyId(), before,
@@ -269,9 +265,9 @@ void PhysicsWorld::step(float fixedDelta) {
 		JPH::Quat rotation;
 		bodies.GetPositionAndRotation(id, position, rotation);
 		WorldObject* object = body->world_object();
-		const Vector3 before = object->getWorldPosition();
+		const WorldVector3 before = object->getWorldPosition();
 		const Quaternion beforeRotation = object->getWorldRotation();
-		body->_writeBack(toBird(JPH::Vec3(position)), toBird(rotation));
+		body->_writeBack(toBirdWorld(position), toBird(rotation));
 		impl.interpolants.push_back({id.GetIndexAndSequenceNumber(), before,
 									 object->getWorldPosition(), beforeRotation,
 									 object->getWorldRotation(), object->getTransformRevision()});
@@ -479,9 +475,9 @@ size_t PhysicsWorld::getActiveBodyCount() const {
 
 // ------------------------------------------------------------------ queries
 
-std::optional<RaycastHit> PhysicsWorld::raycast(const Vector3& origin, const Vector3& direction,
-												float maxDistance, PhysicsLayerMask mask,
-												const Component* ignore) const {
+std::optional<RaycastHit> PhysicsWorld::raycast(const WorldVector3& origin,
+		const Vector3& direction, float maxDistance, PhysicsLayerMask mask,
+		const Component* ignore) const {
 	const Vector3 dir = normalizedDirection(direction, "raycast");
 	if (!(maxDistance > 0.0f)) {
 		throw std::invalid_argument("PhysicsWorld::raycast: maxDistance must be positive");
@@ -510,10 +506,9 @@ std::optional<RaycastHit> PhysicsWorld::raycast(const Vector3& origin, const Vec
 	return hit;
 }
 
-std::vector<RaycastHit> PhysicsWorld::raycastAll(const Vector3& origin,
-												 const Vector3& direction, float maxDistance,
-												 PhysicsLayerMask mask,
-												 const Component* ignore) const {
+std::vector<RaycastHit> PhysicsWorld::raycastAll(const WorldVector3& origin,
+		const Vector3& direction, float maxDistance, PhysicsLayerMask mask,
+		const Component* ignore) const {
 	const Vector3 dir = normalizedDirection(direction, "raycastAll");
 	if (!(maxDistance > 0.0f)) {
 		throw std::invalid_argument("PhysicsWorld::raycastAll: maxDistance must be positive");
@@ -549,49 +544,45 @@ std::vector<RaycastHit> PhysicsWorld::raycastAll(const Vector3& origin,
 }
 
 std::optional<ShapeCastHit> PhysicsWorld::shapeCast(const CollisionShape& shape,
-													const Vector3& from,
-													const Quaternion& rotation,
-													const Vector3& to, PhysicsLayerMask mask,
-													const Component* ignore) const {
+		const WorldVector3& from, const Quaternion& rotation, const WorldVector3& to,
+		PhysicsLayerMask mask, const Component* ignore) const {
 	requireShape(shape, "shapeCast");
 	const JPH::Shape* native = nativeShape(shape);
-	const JPH::RShapeCast cast = JPH::RShapeCast::sFromWorldTransform(
-		native, JPH::Vec3::sReplicate(1.0f),
-		JPH::RMat44::sRotationTranslation(toJolt(rotation), toJolt(from)), toJolt(to - from));
+	const JPH::RShapeCast cast =
+			JPH::RShapeCast::sFromWorldTransform(native, JPH::Vec3::sReplicate(1.0f),
+					JPH::RMat44::sRotationTranslation(toJolt(rotation), toJolt(from)),
+					toJolt(Vector3(to - from)));
 	JPH::ShapeCastSettings settings;
 	JPH::ClosestHitCollisionCollector<JPH::CastShapeCollector> collector;
 	const JPH::IgnoreSingleBodyFilter ignoreFilter(ignoredBody(ignore));
 	const QueryLayerFilter layerFilter(mask);
-	m_impl->system.GetNarrowPhaseQuery().CastShape(
-		cast, settings, JPH::RVec3::sZero(), collector, JPH::BroadPhaseLayerFilter(),
-		layerFilter, ignoreFilter);
+	m_impl->system.GetNarrowPhaseQuery().CastShape(cast, settings, toJolt(from), collector,
+			JPH::BroadPhaseLayerFilter(), layerFilter, ignoreFilter);
 	if (!collector.HadHit()) return std::nullopt;
 
 	const JPH::ShapeCastResult& result = collector.mHit;
 	ShapeCastHit hit;
 	identify(*m_impl, result.mBodyID2.GetIndexAndSequenceNumber(), hit);
 	hit.fraction = result.mFraction;
-	hit.point = toBird(JPH::Vec3(result.mContactPointOn2));
+	// Reported relative to the base offset passed above, for precision.
+	hit.point = from + toBird(result.mContactPointOn2);
 	const JPH::Vec3 axis = result.mPenetrationAxis;
 	hit.normal = axis.IsNearZero() ? Vector3(0.0f) : toBird(-axis.Normalized());
 	return hit;
 }
 
 std::vector<RigidBodyComponent*> PhysicsWorld::overlap(const CollisionShape& shape,
-													   const Vector3& position,
-													   const Quaternion& rotation,
-													   PhysicsLayerMask mask,
-													   const Component* ignore) const {
+		const WorldVector3& position, const Quaternion& rotation, PhysicsLayerMask mask,
+		const Component* ignore) const {
 	requireShape(shape, "overlap");
 	const JPH::Shape* native = nativeShape(shape);
 	JPH::CollideShapeSettings settings;
 	JPH::AllHitCollisionCollector<JPH::CollideShapeCollector> collector;
 	const JPH::IgnoreSingleBodyFilter ignoreFilter(ignoredBody(ignore));
 	const QueryLayerFilter layerFilter(mask);
-	m_impl->system.GetNarrowPhaseQuery().CollideShape(
-		native, JPH::Vec3::sReplicate(1.0f), comTransform(native, position, rotation),
-		settings, JPH::RVec3::sZero(), collector, JPH::BroadPhaseLayerFilter(), layerFilter,
-		ignoreFilter);
+	m_impl->system.GetNarrowPhaseQuery().CollideShape(native, JPH::Vec3::sReplicate(1.0f),
+			comTransform(native, position, rotation), settings, toJolt(position), collector,
+			JPH::BroadPhaseLayerFilter(), layerFilter, ignoreFilter);
 
 	std::vector<RigidBodyComponent*> bodies;
 	std::unordered_set<uint32_t> seen;
@@ -606,7 +597,7 @@ std::vector<RigidBodyComponent*> PhysicsWorld::overlap(const CollisionShape& sha
 // --------------------------------------------------------------- debug draw
 
 void PhysicsWorld::debugDraw(DebugDrawList& out, const PhysicsDebugSettings& settings,
-							 const Vector3& cameraPosition) const {
+		const WorldVector3& cameraPosition) const {
 #ifdef JPH_DEBUG_RENDERER
 	PhysicsServerImpl& server = *m_impl->server;
 	if (!server.debugSink) server.debugSink = std::make_unique<DebugLineSink>();
@@ -637,10 +628,12 @@ void PhysicsWorld::debugDraw(DebugDrawList& out, const PhysicsDebugSettings& set
 	if (layer.version != m_impl->staticDebugVersion ||
 		m_impl->drawnStaticSettings != fingerprint) {
 		DebugDrawList staticLines;
+		staticLines.setOrigin(out.getOrigin());
 		sink.target = &staticLines;
 		const MotionFilter onlyStatic(true);
 		m_impl->system.DrawBodies(draw, &sink, &onlyStatic);
 		layer.vertices = staticLines.vertices();
+		layer.origin = staticLines.getOrigin();
 		layer.version = m_impl->staticDebugVersion;
 		m_impl->drawnStaticSettings = fingerprint;
 	}
@@ -656,7 +649,7 @@ void PhysicsWorld::debugDraw(DebugDrawList& out, const PhysicsDebugSettings& set
 		const Vector4 yellow(1.0f, 0.9f, 0.1f, 1.0f);
 		for (CharacterControllerComponent* character : m_impl->characters) {
 			if (character->getGroundState() == GroundState::InAir) continue;
-			const Vector3 feet = character->world_object()->getWorldPosition();
+			const WorldVector3 feet = character->world_object()->getWorldPosition();
 			out.line(feet, feet + character->getGroundNormal() * 0.75f, yellow);
 		}
 	}
@@ -677,13 +670,11 @@ void PhysicsWorld::interpolate(float alpha) {
 		if (!endpoint) continue;
 		WorldObject* object = endpoint.object();
 		if (object->getTransformRevision() != pose.revision) continue;	// moved by the game
-		const Vector3 position =
-			glm::mix(pose.previousPosition, pose.position, impl.alpha) + object->getLocalPosition();
+		const WorldVector3 position = glm::mix(pose.previousPosition, pose.position, impl.alpha) +
+									  object->getLocalPosition();
 		const Quaternion rotation =
 			glm::slerp(pose.previousRotation, pose.rotation, impl.alpha) * object->getLocalRotation();
-		object->setTransformMatrix(glm::scale(glm::translate(Matrix4(1.0f), position) *
-												  glm::toMat4(rotation),
-											  object->getScale()));
+		object->_setRenderPose(position, rotation);
 	}
 }
 

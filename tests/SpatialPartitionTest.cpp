@@ -81,7 +81,8 @@ void expectMatchesBruteForce(SpatialPartitionKind kind) {
 		for (int q = 0; q < 20; q++) {
 			const Frustum frustum = randomFrustum(rng);
 			std::vector<void*> out;
-			const SpatialQueryStats stats = partition->queryFrustum(frustum, out);
+			const SpatialQueryStats stats =
+					partition->queryFrustum(frustum, WorldVector3(0.0), out);
 			const std::set<void*> got(out.begin(), out.end());
 			EXPECT_EQ(got.size(), out.size()) << "a proxy was returned twice";
 			EXPECT_EQ(got, bruteForce(fixture, live, frustum));
@@ -195,7 +196,7 @@ TEST(SpatialPartition, HashedGridRejectsDistantCellsWholesale) {
 	const Frustum frustum = Frustum::fromViewProjection(
 			glm::perspective(glm::radians(60.0f), 1.0f, 0.1f, 300.0f) * view);
 	std::vector<void*> out;
-	const SpatialQueryStats stats = grid.queryFrustum(frustum, out);
+	const SpatialQueryStats stats = grid.queryFrustum(frustum, WorldVector3(0.0), out);
 	EXPECT_TRUE(out.empty());
 	EXPECT_EQ(stats.proxiesTested, 0u);
 	EXPECT_EQ(stats.weightRejected, 2000u * 3u);

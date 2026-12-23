@@ -10,19 +10,21 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <mutex>
+#include <sstream>
 #include <string>
 #include <unordered_map>
 
+#include "../animation/skeletal/SkeletalAsset.h"
+#include "../build-tools/MaterialFormat.h"
 #include "../renders/GraphicsConstants.h"
 #include "../renders/generic/Buffer.h"
 #include "../renders/generic/Font.h"
+#include "../renders/generic/Material.h"
 #include "../renders/generic/Mesh.h"
 #include "../renders/generic/Shader.h"
 #include "../renders/generic/Texture.h"
-#include "../renders/generic/Material.h"
-#include "../build-tools/MaterialFormat.h"
 #include "Resource.h"
-#include "../animation/skeletal/SkeletalAsset.h"
 #ifdef BIRD_ENABLE_HOT_RELOAD
 #include "../hotreload/HotReloadTypes.h"
 #endif
@@ -147,6 +149,21 @@ class ResourceManager {
 	void addMesh(std::string path, std::vector<std::shared_ptr<Mesh>> meshes);
 
 	/**
+	 * Reads a model's files (meshes, materials, textures, skeleton) into
+	 * memory, so that a later loadMesh() on the main thread does not wait for
+	 * the disk. Any thread. Missing files are left for loadMesh() to report.
+	 * O(bytes read).
+	 */
+	BIRD_NO_EXPORT void prefetchModel(const std::string& path);
+
+	/**
+	 * Drops cached meshes, materials and textures nothing else refers to, and
+	 * prefetched bytes nobody claimed. Shaders and fonts stay. O(cached assets).
+	 * @return Assets dropped.
+	 */
+	size_t unloadUnused();
+
+	/**
 	 * Returns the default fallback standard surface shader.
 	 */
 	std::shared_ptr<Shader> getDefaultShader();
@@ -265,6 +282,11 @@ class ResourceManager {
 	static inline std::string RESOURCE_PATH = "";
 
    private:
+	/** File bytes: prefetched ones when present, else read now. */
+	std::unique_ptr<std::istringstream> openBaked(const std::string& path);
+	/** Reads one file ahead of openBaked(). @return Its bytes, or null when missing. */
+	std::shared_ptr<const std::string> prefetchFile(const std::string& path);
+
 	std::shared_ptr<Texture> loadTextureWithColorSpace(const std::string& path,
 													   bool srgb);
 	std::shared_ptr<Texture> buildTextureFromBaked(const std::string& path,
@@ -278,6 +300,8 @@ class ResourceManager {
 	std::shared_ptr<Material> m_fallbackMaterial;
 	std::shared_ptr<Mesh> m_fallbackMesh;
 	bool m_useFallbackAssets = true;
+	std::mutex m_prefetchMutex;
+	std::unordered_map<std::string, std::shared_ptr<const std::string>> m_prefetched;
 	std::unordered_map<std::string, std::shared_ptr<Resource>>* m_resources;
 	std::unordered_map<std::string, ShaderBuilder> m_shaderBuilders;
 	std::unordered_map<std::string, std::vector<std::shared_ptr<Mesh>>>

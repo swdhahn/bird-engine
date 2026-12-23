@@ -16,7 +16,7 @@ namespace bird {
 
 /** Closest intersection of a ray with the full-resolution heightfield. */
 struct HeightFieldHit {
-	Vector3 position{0.0f};
+	WorldVector3 position{0.0};
 	/** Triangle normal from the mesh winding, which faces upward. */
 	Vector3 normal{0.0f, 1.0f, 0.0f};
 	/** Distance along the normalized ray, in meters. */
@@ -81,6 +81,22 @@ class HeightField {
 		const std::vector<uint16_t>& samples, uint32_t width, uint32_t depth,
 		float spacing, float heightScale, float baseHeight);
 
+	/**
+	 * Builds a field from heights in meters, row-major (z * width + x).
+	 * @throws std::invalid_argument unless there are width * depth samples.
+	 */
+	BIRD_NO_EXPORT static _ref<HeightField> fromSamples(
+			std::vector<float> samples, uint32_t width, uint32_t depth, float spacing);
+
+	/**
+	 * Gives a world tile the samples just outside its grid, so normals along
+	 * its edges match the neighboring tile's. Layout: row z = -1 and row
+	 * z = depth (x from -1 to width), then column x = -1 and column x = width.
+	 *
+	 * @throws std::invalid_argument when the count does not surround the grid.
+	 */
+	BIRD_NO_EXPORT void setApron(std::vector<float> samples);
+
 	uint32_t getWidth() const { return m_width; }
 	uint32_t getDepth() const { return m_depth; }
 	float getSpacing() const { return m_spacing; }
@@ -88,7 +104,7 @@ class HeightField {
 	float getSizeX() const { return (m_width - 1) * m_spacing; }
 	float getSizeZ() const { return (m_depth - 1) * m_spacing; }
 
-	/** Height of sample (x, z), clamped to the grid. */
+	/** Height of sample (x, z), clamped to the grid (and its apron, when set). */
 	float getSample(int32_t x, int32_t z) const;
 
 	/**
@@ -147,6 +163,7 @@ class HeightField {
 	uint32_t m_depth;
 	float m_spacing;
 	std::vector<float> m_heights;
+	std::vector<float> m_apron;
 	uint64_t m_revision = 0;
 	bool m_dirty = false;
 	uint32_t m_dirtyX0 = 0;

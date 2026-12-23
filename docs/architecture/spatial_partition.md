@@ -34,7 +34,7 @@ The hashed grid places a proxy in the finest level whose cell is at least the la
 
 ## 3. Static and Dynamic Objects
 
-`WorldObject::setStatic(true)` marks objects that rarely move. The renderer checks dynamic meshes' transform revisions every frame and static meshes only on frames where some static object moved or some mesh's geometry changed (`WorldObject::staticEpoch`, `Mesh::boundsEpoch`). Skinned meshes are always dynamic. Terrain chunks are static.
+`WorldObject::setStatic(true)` marks objects that rarely move. The renderer checks dynamic meshes' transform revisions every frame; a static mesh is checked only after its own object moved, so adding or moving m static objects costs O(m). Editing the geometry of an existing mesh rechecks every mesh once, since meshes are shared. Skinned meshes are always dynamic. Terrain chunks are static.
 
 ---
 

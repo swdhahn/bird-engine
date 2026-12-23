@@ -31,12 +31,30 @@ float gradientDot(uint8_t hash, float x, float z) {
 	}
 }
 
-/** splitmix64 step: a portable, well-mixed seeded sequence. */
-uint64_t nextRandom(uint64_t& state) {
-	uint64_t z = (state += 0x9E3779B97F4A7C15ull);
+uint64_t mixBits(uint64_t z) {
 	z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
 	z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
 	return z ^ (z >> 31);
+}
+
+/** splitmix64 step: a portable, well-mixed seeded sequence. */
+uint64_t nextRandom(uint64_t& state) {
+	return mixBits(state += 0x9E3779B97F4A7C15ull);
+}
+
+/** Gradient noise whose lattice is hashed instead of tabulated, so it never repeats. */
+float hashedGradient(double x, double z, uint64_t seed) {
+	const double fx = std::floor(x), fz = std::floor(z);
+	const uint64_t xi = static_cast<uint64_t>(static_cast<int64_t>(fx));
+	const uint64_t zi = static_cast<uint64_t>(static_cast<int64_t>(fz));
+	const float dx = static_cast<float>(x - fx), dz = static_cast<float>(z - fz);
+	const auto corner = [&](uint64_t cx, uint64_t cz) {
+		const uint64_t hash = mixBits(mixBits((xi + cx) * 0x9E3779B97F4A7C15ull ^ seed) + zi + cz);
+		return gradientDot(static_cast<uint8_t>(hash >> 56), dx - static_cast<float>(cx),
+				dz - static_cast<float>(cz));
+	};
+	const float u = fade(dx), v = fade(dz);
+	return lerp(lerp(corner(0, 0), corner(1, 0), u), lerp(corner(0, 1), corner(1, 1), u), v);
 }
 
 void require(bool condition, const char* message) {
@@ -90,14 +108,15 @@ float TerrainNoise::gradient(float x, float z) const {
 				v);
 }
 
-float TerrainNoise::sample(float x, float z) const {
+template <typename Real, typename Gradient>
+float TerrainNoise::sumOctaves(Real x, Real z, Gradient&& gradientAt) const {
 	float sum = 0.0f;
-	float frequency = m_settings.frequency;
+	Real frequency = m_settings.frequency;
 	float octaveAmplitude = 1.0f;
 	for (uint32_t i = 0; i < m_settings.octaves; i++) {
 		// A per-octave offset decorrelates octaves sharing the lattice origin.
 		const float offset = 17.31f * static_cast<float>(i);
-		float n = gradient(x * frequency + offset, z * frequency - offset);
+		float n = gradientAt(x * frequency + offset, z * frequency - offset, i);
 		if (m_settings.ridged) {
 			n = 1.0f - std::abs(n);
 			n = n * n * 2.0f - 1.0f;
@@ -107,6 +126,17 @@ float TerrainNoise::sample(float x, float z) const {
 		octaveAmplitude *= m_settings.gain;
 	}
 	return m_settings.baseHeight + sum * m_normalization * m_settings.amplitude;
+}
+
+float TerrainNoise::sample(float x, float z) const {
+	return sumOctaves(x, z, [this](float u, float v, uint32_t) { return gradient(u, v); });
+}
+
+float TerrainNoise::sampleWorld(double x, double z) const {
+	const uint64_t seed = static_cast<uint64_t>(m_settings.seed) << 32;
+	return sumOctaves(x, z, [seed](double u, double v, uint32_t octave) {
+		return hashedGradient(u, v, mixBits(seed | octave));
+	});
 }
 
 }  // namespace bird

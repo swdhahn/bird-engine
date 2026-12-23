@@ -41,6 +41,8 @@ struct SoundSlot {
 	bool oneShot = false;
 	bool stoppingWithFade = false;
 	bool active = false;
+	/** World position of a spatialized sound. */
+	WorldVector3 position{0.0};
 };
 
 struct AudioSystem::Impl {
@@ -60,7 +62,9 @@ struct AudioSystem::Impl {
 	size_t activeCount = 0;
 
 	// Cached listener state for getters.
-	Vector3 listenerPos{0.0f, 0.0f, 0.0f};
+	WorldVector3 listenerPos{0.0};
+	/** miniaudio is float: it receives positions relative to this one. */
+	WorldVector3 origin{0.0};
 	Vector3 listenerForward{0.0f, 0.0f, -1.0f};
 	Vector3 listenerUp{0.0f, 1.0f, 0.0f};
 	Vector3 listenerVelocity{0.0f, 0.0f, 0.0f};
@@ -69,6 +73,12 @@ struct AudioSystem::Impl {
 	std::vector<AudioSourceComponent*> sources;
 	std::vector<AudioListenerComponent*> listeners;
 	AudioListenerComponent* activeListener = nullptr;
+
+	/** Hands miniaudio a sound's position, relative to the origin. */
+	void placeSound(SoundSlot& slot) const {
+		const Vector3 p(slot.position - origin);
+		ma_sound_set_position(slot.sound.get(), p.x, p.y, p.z);
+	}
 
 	SoundSlot* resolveSlot(AudioHandle handle) {
 		if (!initialized || handle.isNull()) return nullptr;

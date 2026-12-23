@@ -32,6 +32,12 @@ void MeshComponent::deinit() {
 	}
 }
 
+void MeshComponent::_onStaticHostChanged() {
+	if (APPLICATION && APPLICATION->getGraphicsPipeline()) {
+		APPLICATION->getGraphicsPipeline()->_refreshMesh(this);
+	}
+}
+
 void MeshComponent::process(float delta) {}
 
 std::vector<_ref<Mesh>>& MeshComponent::getMeshes() {

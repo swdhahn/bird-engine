@@ -18,7 +18,7 @@ void pickRecursive(const Ray& ray, Scene* scene,
 		WorldObject* child = childPtr.get();
 		if (!child || child == ignoreEntity) continue;
 
-		const AABB bounds = ViewportPicker::computeEntityBounds(child);
+		const WorldAABB bounds = ViewportPicker::computeEntityBounds(child);
 		float dist = 0.0f;
 		if (ViewportPicker::intersectRayAABB(ray, bounds, dist)) {
 			if (!bestHit.entity || dist < bestHit.distance) {
@@ -50,8 +50,8 @@ Ray ViewportPicker::screenToRay(Vector2 screenPos, Vector2 viewportSize,
 	const float ndcX = (2.0f * screenPos.x) / viewportSize.x - 1.0f;
 	const float ndcY = 1.0f - (2.0f * screenPos.y) / viewportSize.y;
 
-	const Matrix4 invVP =
-		glm::inverse(camera.getPerspectiveMatrix() * camera.getViewMatrix());
+	const WorldVector3 eye = camera.getEyePosition();
+	const Matrix4 invVP = glm::inverse(camera.getPerspectiveMatrix() * camera.getViewMatrix(eye));
 
 	Vector4 nearH = invVP * Vector4(ndcX, ndcY, -1.0f, 1.0f);
 	Vector4 farH = invVP * Vector4(ndcX, ndcY, 1.0f, 1.0f);
@@ -59,25 +59,24 @@ Ray ViewportPicker::screenToRay(Vector2 screenPos, Vector2 viewportSize,
 	if (std::abs(nearH.w) > 1e-6f) nearH /= nearH.w;
 	if (std::abs(farH.w) > 1e-6f) farH /= farH.w;
 
-	ray.origin = Vector3(nearH);
+	ray.origin = eye + Vector3(nearH);
 	const Vector3 dir = Vector3(farH) - Vector3(nearH);
 	const float len = glm::length(dir);
 	ray.direction = (len > 1e-6f) ? (dir / len) : Vector3(0.0f, 0.0f, -1.0f);
 	return ray;
 }
 
-bool ViewportPicker::intersectRayAABB(const Ray& ray, const AABB& box,
-									  float& outDistance) {
+bool ViewportPicker::intersectRayAABB(const Ray& ray, const WorldAABB& box, float& outDistance) {
 	if (box.isEmpty()) return false;
 
 	float tmin = 0.0f;
 	float tmax = std::numeric_limits<float>::max();
 
 	for (int axis = 0; axis < 3; ++axis) {
-		const float orig = ray.origin[axis];
+		const float orig = 0.0f;
 		const float dir = ray.direction[axis];
-		const float bmin = box.min[axis];
-		const float bmax = box.max[axis];
+		const float bmin = static_cast<float>(box.min[axis] - ray.origin[axis]);
+		const float bmax = static_cast<float>(box.max[axis] - ray.origin[axis]);
 
 		if (std::abs(dir) < 1e-8f) {
 			if (orig < bmin || orig > bmax) return false;
@@ -96,14 +95,13 @@ bool ViewportPicker::intersectRayAABB(const Ray& ray, const AABB& box,
 	return true;
 }
 
-AABB ViewportPicker::computeEntityBounds(WorldObject* entity,
-										 float defaultHalfExtent) {
-	AABB worldBox;
+WorldAABB ViewportPicker::computeEntityBounds(WorldObject* entity, float defaultHalfExtent) {
+	WorldAABB worldBox;
 	if (!entity) return worldBox;
 
-	const Matrix4 model = entity->needsMatrixUpdate()
-							  ? createTransformMatrix(entity)
-							  : entity->getTransformMatrix();
+	const WorldVector3 center = entity->getWorldPosition() + entity->getLocalPosition();
+	const Matrix4 model = entity->needsMatrixUpdate() ? createTransformMatrix(entity, center)
+													  : entity->getRenderMatrix(center);
 
 	for (auto& comp : entity->getComponents()) {
 		if (auto* meshComp = dynamic_cast<MeshComponent*>(comp.get())) {
@@ -111,16 +109,12 @@ AABB ViewportPicker::computeEntityBounds(WorldObject* entity,
 				if (!mesh) continue;
 				const AABB& local = mesh->getLocalBounds();
 				if (local.isEmpty()) continue;
-				const AABB transformed = local.transformed(model);
-				worldBox.expand(transformed.min);
-				worldBox.expand(transformed.max);
+				worldBox.expand(WorldAABB(local.transformed(model), center));
 			}
 		}
 	}
 
 	if (worldBox.isEmpty()) {
-		const Vector3 center =
-			entity->getWorldPosition() + entity->getLocalPosition();
 		const Vector3 ext(defaultHalfExtent);
 		worldBox.min = center - ext;
 		worldBox.max = center + ext;

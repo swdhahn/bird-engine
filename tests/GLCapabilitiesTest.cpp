@@ -35,8 +35,12 @@ TEST(GLCapabilities, Desktop41HasCoreFeaturesButNoDebugOutput) {
 	EXPECT_TRUE(caps.geometryShaders);
 	EXPECT_TRUE(caps.tessellationShaders);
 	EXPECT_FALSE(caps.debugOutput);
-	EXPECT_TRUE(GLCapabilities::derive(context(GLApiFamily::Desktop, 4, 6))
-					.debugOutput);
+	EXPECT_FALSE(caps.gpuCulling);
+	auto newest = GLCapabilities::derive(context(GLApiFamily::Desktop, 4, 6));
+	EXPECT_TRUE(newest.debugOutput);
+	EXPECT_TRUE(newest.gpuCulling);
+	newest.disable("gpuCulling");
+	EXPECT_FALSE(newest.gpuCulling);
 }
 
 TEST(GLCapabilities, Es30BaselineNeedsExtensionsForOptionalFeatures) {

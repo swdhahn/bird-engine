@@ -51,6 +51,22 @@ namespace TerrainLod {
 TerrainLodSelection select(const TerrainLodLayout& layout, const Vector3& viewer,
 						   float minHeight, float maxHeight);
 
+/** Level of a grid slot that holds no chunk; it constrains nothing. */
+constexpr uint8_t kAbsentChunk = 0xFF;
+
+/**
+ * Writes each chunk's distance-only level into a larger grid.
+ * @param out Level of chunk (0, 0); row z starts at out + z * stride.
+ */
+void levelsByDistance(const TerrainLodLayout& layout, const Vector3& viewer, float minHeight,
+		float maxHeight, uint8_t* out, size_t stride);
+
+/** Refines a w x h grid until edge neighbors differ by at most one level. */
+void constrainNeighbors(uint8_t* lods, uint32_t w, uint32_t h);
+
+/** TerrainEdge bits of the neighbors of (x, z) that are coarser than it. */
+uint8_t stitchMask(const uint8_t* lods, uint32_t w, uint32_t h, uint32_t x, uint32_t z);
+
 /** Distance-only level for a viewer at `distance` meters (no neighbor rule). */
 uint8_t levelForDistance(const TerrainLodLayout& layout, float distance);
 

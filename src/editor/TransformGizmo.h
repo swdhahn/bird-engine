@@ -74,7 +74,7 @@ class TransformGizmo {
 	 * Computes the world-space scale of the gizmo at @p origin so it maintains
 	 * a consistent apparent size on screen.
 	 */
-	float computeScale(const Vector3& origin, const Camera& camera) const;
+	float computeScale(const WorldVector3& origin, const Camera& camera) const;
 
 	/**
 	 * Computes the three orthonormal gizmo axes for @p target according to the
@@ -137,17 +137,16 @@ class TransformGizmo {
 			  const Camera& camera) const;
 
    private:
-	Vector3 entityOrigin(const WorldObject& target) const;
+	WorldVector3 entityOrigin(const WorldObject& target) const;
 	Vector3 axisDirection(GizmoAxis axis) const;
 	Vector3 planeNormal(GizmoAxis planeAxis) const;
 
-	static bool intersectRayPlane(const Ray& ray, const Vector3& planeOrigin,
-								  const Vector3& planeNormal,
-								  Vector3& outHit);
-	static float closestParamOnAxis(const Ray& ray, const Vector3& axisOrigin,
-									const Vector3& axisDir);
-	static float distanceRayToSegment(const Ray& ray, const Vector3& a,
-									  const Vector3& b, float& outRayT);
+	static bool intersectRayPlane(const Ray& ray, const WorldVector3& planeOrigin,
+			const Vector3& planeNormal, WorldVector3& outHit);
+	static float closestParamOnAxis(
+			const Ray& ray, const WorldVector3& axisOrigin, const Vector3& axisDir);
+	static float distanceRayToSegment(
+			const Ray& ray, const WorldVector3& a, const WorldVector3& b, float& outRayT);
 
 	GizmoMode m_mode = GizmoMode::Translate;
 	GizmoSpace m_space = GizmoSpace::World;
@@ -156,13 +155,13 @@ class TransformGizmo {
 
 	WorldObject* m_dragTarget = nullptr;
 	TransformSnapshot m_beforeSnapshot;
-	Vector3 m_dragOrigin{0.0f};
+	WorldVector3 m_dragOrigin{0.0};
 	Vector3 m_dragAxisX{1.0f, 0.0f, 0.0f};
 	Vector3 m_dragAxisY{0.0f, 1.0f, 0.0f};
 	Vector3 m_dragAxisZ{0.0f, 0.0f, 1.0f};
 	float m_dragScale = 1.0f;
 	float m_dragStartParam = 0.0f;
-	Vector3 m_dragStartPlaneHit{0.0f};
+	WorldVector3 m_dragStartPlaneHit{0.0};
 	Vector3 m_dragStartRotVec{1.0f, 0.0f, 0.0f};
 };
 

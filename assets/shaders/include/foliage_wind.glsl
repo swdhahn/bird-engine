@@ -3,12 +3,20 @@
 
 layout(binding = 13) uniform sampler2D trampleMap;
 
+// Beyond this camera distance interactors, trampling, flutter and the fine
+// gust octave move a plant by less than a pixel, so they are skipped.
+const float FOLIAGE_DETAIL_DISTANCE = 90.0;
+
 // Gust intensity in [0, 1] at a world position: noise scrolling downwind.
-float foliageGust(vec2 worldXZ) {
+float foliageGust(vec2 worldXZ, float distanceToCamera) {
     vec2 dir = windDirection.xz;
     float scale = max(windGust.y, 1.0);
-    vec2 p = (worldXZ - dir * windGust.z * foliageTime()) / scale;
-    float n = foliageNoise(p) * 0.65 + foliageNoise(p * 2.7 + 17.0) * 0.35;
+    vec2 p = (worldXZ + renderOrigin.xz - dir * windGust.z * foliageTime()) / scale;
+    // Fades to the octave's mean first, so crossing the limit never pops.
+    float fine = 1.0 - smoothstep(0.6 * FOLIAGE_DETAIL_DISTANCE, FOLIAGE_DETAIL_DISTANCE,
+                                  distanceToCamera);
+    float n = foliageNoise(p) * 0.65 + 0.175;
+    if (fine > 0.0) n += (foliageNoise(p * 2.7 + 17.0) - 0.5) * 0.35 * fine;
     return clamp(n * (1.0 + windGust.w) - windGust.w * 0.5, 0.0, 1.0);
 }
 
@@ -55,15 +63,18 @@ FoliageVertex grassSway(FoliageVertex v, FoliageInstance inst) {
     float height = foliage.prototypeParams.x * inst.scale;
     float amplitude = foliage.prototypeParams.y;
     vec3 dir = vec3(windDirection.x, 0.0, windDirection.z);
-    float gust = foliageGust(inst.position.xz);
+    float gust = foliageGust(inst.position.xz, inst.distance);
     float t = foliageTime() * (1.6 + inst.stiffness) + inst.phase * 6.2831853;
-    float sway = windDirection.w * (0.55 + 0.45 * sin(t + dot(inst.position.xz, dir.xz) * 0.35))
+    float sway = windDirection.w * (0.55 + 0.45 * sin(t + dot(inst.position.xz + renderOrigin.xz, dir.xz) * 0.35))
                + windGust.x * gust;
     vec3 offset = dir * sway * amplitude * h / (0.6 + inst.stiffness);
-    offset += vec3(sin(t * 2.3), 0.0, cos(t * 1.9)) * windGust.w * 0.08 * amplitude * h;
-    offset += foliageInteraction(inst.position + v.position, foliage.prototypeParams.w) * height * h;
-    vec3 trample = foliageTrample(inst.position);
-    offset += vec3(trample.x, 0.0, trample.y) * trample.z * height * 0.9 * v.height01;
+    if (inst.distance < FOLIAGE_DETAIL_DISTANCE) {
+        offset += vec3(sin(t * 2.3), 0.0, cos(t * 1.9)) * windGust.w * 0.08 * amplitude * h;
+        offset += foliageInteraction(inst.position + v.position, foliage.prototypeParams.w) *
+                  height * h;
+        vec3 trample = foliageTrample(inst.position);
+        offset += vec3(trample.x, 0.0, trample.y) * trample.z * height * 0.9 * v.height01;
+    }
     return foliageBend(v, offset);
 }
 
@@ -74,7 +85,7 @@ FoliageVertex treeSway(FoliageVertex v, FoliageInstance inst) {
     float canopy = max(foliage.prototypeParams.z * inst.scale, 1e-3);
     float amplitude = foliage.prototypeParams.y;
     vec3 dir = vec3(windDirection.x, 0.0, windDirection.z);
-    float gust = foliageGust(inst.position.xz);
+    float gust = foliageGust(inst.position.xz, inst.distance);
     float strength = windDirection.w + windGust.x * gust;
     float t = foliageTime() + inst.phase * 6.2831853;
 
@@ -90,11 +101,13 @@ FoliageVertex treeSway(FoliageVertex v, FoliageInstance inst) {
     offset += (dir * sin(branchPhase) + side * cos(branchPhase * 0.8)) *
               radial * strength * amplitude * 0.35;
 
-    // Leaves: small fast flutter along the normal at the canopy's edge.
-    float flutter = sin(t * 9.0 + foliageHash12(v.position.xz * 13.0) * 6.2831853);
-    offset += v.normal * flutter * radial * radial * strength * amplitude * 0.08;
+    if (inst.distance < FOLIAGE_DETAIL_DISTANCE) {
+        // Leaves: small fast flutter along the normal at the canopy's edge.
+        float flutter = sin(t * 9.0 + foliageHash12(v.position.xz * 13.0) * 6.2831853);
+        offset += v.normal * flutter * radial * radial * strength * amplitude * 0.08;
 
-    offset += foliageInteraction(inst.position + v.position, foliage.prototypeParams.w) *
-              height * 0.05 * trunkWeight;
+        offset += foliageInteraction(inst.position + v.position, foliage.prototypeParams.w) *
+                  height * 0.05 * trunkWeight;
+    }
     return foliageBend(v, offset);
 }
