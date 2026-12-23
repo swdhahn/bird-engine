@@ -58,6 +58,14 @@ class WorldEnvironment {
 	 */
 	float shadowDistance;
 	/**
+	 * Size of the 3D image relative to the window, per axis: the world is
+	 * drawn larger and averaged down, which smooths thin and distant
+	 * geometry. 1 takes one sample per pixel, 2 takes four. Clamped to
+	 * [1, 2] when rendering; the UI is always drawn at window size.
+	 * Default 1.
+	 */
+	float renderScale;
+	/**
 	 * Direction the wind blows toward (horizontal; normalized when used).
 	 * Drives every foliage vertex hook (grassSway, treeSway). Default +X.
 	 */
@@ -83,6 +91,7 @@ class WorldEnvironment {
 		  iblIntensity(1.0f),
 		  renderSkybox(true),
 		  shadowDistance(120.0f),
+		  renderScale(1.0f),
 		  windDirection(1.0f, 0.0f, 0.0f),
 		  windStrength(0.5f),
 		  windGustStrength(0.5f),

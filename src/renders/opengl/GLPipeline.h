@@ -38,7 +38,8 @@ namespace bird::gl {
  *  4. Lighting: ambient + directional fullscreen, point/spot volumes.
  *  5. Forward:  unlit/force-forward opaque, then sorted transparency.
  *  6. Debug lines into HDR.
- *  7. Post:     exposure + ACES tone mapping, then FXAA to the screen.
+ *  7. Post:     exposure + ACES tone mapping, then FXAA to the screen,
+ *               averaging down when WorldEnvironment::renderScale > 1.
  *  8. UI.
  */
 class GLPipeline : public GraphicsPipeline {
@@ -55,10 +56,6 @@ class GLPipeline : public GraphicsPipeline {
 	/** Executes scene rendering, post-processing, and UI passes for active scene. */
 	void renderRootScene(Scene* scene) override;
 
-	/** Re-sizes internal scene framebuffers and UI orthographic projection. */
-	void resize(uint32_t framebufferWidth, uint32_t framebufferHeight,
-				uint32_t uiWidth, uint32_t uiHeight) override;
-
 	std::string getName() const override;
 
    protected:
@@ -74,8 +71,11 @@ class GLPipeline : public GraphicsPipeline {
 	/** Draws the batched UI mesh with an orthographic projection. */
 	void renderUI();
 
-	/** (Re)creates the screen-sized targets at the current size. */
-	void createRenderTargets();
+	/**
+	 * Recreates the world's targets when the window size or the active
+	 * camera's WorldEnvironment::renderScale asks for another size.
+	 */
+	void updateRenderTargets();
 
 	/**
 	 * Development aid: when BIRD_CAPTURE names a file, writes the finished
@@ -87,6 +87,8 @@ class GLPipeline : public GraphicsPipeline {
 	std::shared_ptr<Shader> m_postProcessShader;
 	GLRenderState m_state;
 	uint64_t m_frameIndex = 0;
+	/** GL_MAX_TEXTURE_SIZE of the context. */
+	uint32_t m_maxTextureSize = 0;
 	std::unique_ptr<GLRenderTargets> m_targets;
 	std::unique_ptr<Buffer<LightsUBOData>> m_lightsBlock;
 	/** Declared before the passes that reference it (destroyed after). */
