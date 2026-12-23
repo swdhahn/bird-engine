@@ -21,9 +21,9 @@ namespace foliage {
  * Smooth meshes keep their vertex streams (copied by value) and get an index
  * order optimized for the post-transform vertex cache.
  *
- * Faceted meshes, where nearly every triangle's corner normals equal its face
- * normal (flat-shaded low-poly models, which store one copy of each corner
- * per face), are welded by position before simplifying and rebuilt flat
+ * Faceted meshes, where nearly every triangle has a single normal for all
+ * three corners (flat-shaded low-poly models, which store one copy of each
+ * corner per face, including quads that are not planar), are welded by position before simplifying and rebuilt flat
  * shaded afterwards: three vertices per triangle with its face normal, so the
  * level keeps hard facets instead of borrowing normals from faces that no
  * longer exist. Texture coordinates are carried over; tangents are not.

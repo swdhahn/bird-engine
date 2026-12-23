@@ -25,8 +25,15 @@ std::unique_ptr<Buffer<T, N>> copyStream(Buffer<T, N>* source, uint32_t mode) {
 	return BufferBuilder<T, N>(mode).data(std::move(data), count).build();
 }
 
-/** Triangles whose corner normals all lie within this cosine of the face normal count as flat. */
-constexpr float kFlatCornerCosine = 0.999f;
+/** Corner normals within this cosine of each other count as one normal. */
+constexpr float kSameNormalCosine = 0.99999f;
+
+/**
+ * Least cosine between a flat triangle's shared normal and its face normal.
+ * Loose, because the two halves of a quad that is not planar share the quad's
+ * normal; it only rules out authored normals such as upward-lit leaf cards.
+ */
+constexpr float kFacingCosine = 0.5f;
 
 /** Share of flat triangles from which a mesh is treated as faceted. */
 constexpr double kFacetedShare = 0.9;
@@ -36,9 +43,10 @@ Vector3 positionAt(const float* positions, uint32_t vertex) {
 }
 
 /**
- * Whether the mesh is flat shaded: nearly every triangle's corner normals
- * equal its face normal, as in low-poly models that store one copy of each
- * corner per face. Degenerate triangles count as flat. O(triangles).
+ * Whether the mesh is flat shaded: nearly every triangle has one normal for
+ * all three corners, roughly its face normal, as in low-poly models that
+ * store one copy of each corner per face. Degenerate triangles count as flat.
+ * O(triangles).
  */
 bool isFaceted(const uint32_t* indices, size_t indexCount, const float* positions,
 		const float* normals) {
@@ -52,14 +60,19 @@ bool isFaceted(const uint32_t* indices, size_t indexCount, const float* position
 			flat++;
 			continue;
 		}
-		bool cornersFlat = true;
-		for (size_t k = 0; k < 3 && cornersFlat; k++) {
-			const Vector3 corner = positionAt(normals, indices[i + k]);
-			const float cornerLength = glm::length(corner);
-			cornersFlat = cornerLength > 1e-12f &&
-						  glm::dot(corner / cornerLength, face / length) >= kFlatCornerCosine;
+		Vector3 corners[3];
+		bool valid = true;
+		for (size_t k = 0; k < 3; k++) {
+			corners[k] = positionAt(normals, indices[i + k]);
+			const float cornerLength = glm::length(corners[k]);
+			valid = valid && cornerLength > 1e-12f;
+			if (valid) corners[k] /= cornerLength;
 		}
-		if (cornersFlat) flat++;
+		if (valid && glm::dot(corners[0], corners[1]) >= kSameNormalCosine &&
+				glm::dot(corners[0], corners[2]) >= kSameNormalCosine &&
+				glm::dot(corners[0], face / length) >= kFacingCosine) {
+			flat++;
+		}
 	}
 	return static_cast<double>(flat) >= kFacetedShare * static_cast<double>(indexCount / 3);
 }
