@@ -37,8 +37,8 @@ struct FoliageFrameInfo {
 	float projectionScale = 1.0f;
 	Frustum frustum;
 	float deltaSeconds = 0.0f;
-	uint32_t windowWidth = 1;
-	uint32_t windowHeight = 1;
+	uint32_t targetWidth = 1;
+	uint32_t targetHeight = 1;
 };
 
 /**
