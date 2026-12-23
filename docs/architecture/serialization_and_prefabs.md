@@ -318,7 +318,7 @@ When a scene contains an entity instantiated from a prefab, `SceneSerializer` do
 | **macOS** | `~/Library/Application Support/<appName>` | `~/Library/Application Support/<appName>/config` |
 
 ### Safety & Atomic Writes
-- **Path Traversal Protection**: `SaveGame` rejects empty application names, absolute relative file paths, and any path containing `..` segments or null bytes with `std::invalid_argument`.
+- **Path Traversal Protection**: `SaveGame` rejects, with `std::invalid_argument`, every application or file name that is empty, rooted (`/x`, `\x`), or contains a colon, a null byte, or an empty or dot-only segment (`.`, `..`). The rules are identical on every platform. The resolved path must also lie inside the application directory after symbolic links and junctions are followed.
 - **Atomic Save Commits**: `SaveGame::writeTextFile()` and `SaveGame::writeBinaryFile()` automatically create parent directories, write to a `<file>.tmp` staging file, flush the stream, and atomically rename the temporary file over the target file so interrupted writes never corrupt an existing save slot.
 
 ### Usage Example (C++ & Dart)

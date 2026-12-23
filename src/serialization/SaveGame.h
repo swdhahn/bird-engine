@@ -21,10 +21,11 @@ namespace bird {
  * - **Linux / POSIX**: `$XDG_DATA_HOME/<appName>` or `~/.local/share/<appName>`
  *   (config under `$XDG_CONFIG_HOME/<appName>` or `~/.config/<appName>`)
  *
- * All relative path helpers reject empty application names, absolute paths,
- * and `..` path-traversal segments so save data cannot escape its sandboxed
- * application folder. Writes use an atomic temp-file-and-rename pattern to
- * prevent save corruption if the process terminates mid-write.
+ * Every helper applies the same rules on all platforms: names must not be
+ * empty, rooted (`/x`, `\x`), contain a colon (drives, alternate streams) or
+ * a null byte, or hold empty or dot-only segments (`..`, `.`). The resolved
+ * path must lie inside the application folder even after links are followed. Writes use an atomic
+ * temp-file-and-rename pattern to prevent save corruption if the process terminates mid-write.
  */
 class SaveGame {
    public:
@@ -58,8 +59,9 @@ class SaveGame {
 	 * @param appName Application/game identifier.
 	 * @param relativeFile Relative file path (e.g. `"slot1.json"` or `"saves/slot1.json"`).
 	 * @return Full filesystem path inside getUserDataDirectory(appName).
-	 * @throws std::invalid_argument if `appName` or `relativeFile` is empty,
-	 *         absolute, or contains `".."` traversal components.
+	 * @throws std::invalid_argument if `appName` or `relativeFile` breaks the
+	 *         rules above, or the file would lie outside the directory.
+	 * @throws std::runtime_error if the path cannot be resolved.
 	 */
 	static std::string getSaveFilePath(const std::string& appName,
 									   const std::string& relativeFile);
@@ -72,6 +74,7 @@ class SaveGame {
 	 * @param relativeFile Relative file path (e.g. `"settings.json"`).
 	 * @return Full filesystem path inside getConfigDirectory(appName).
 	 * @throws std::invalid_argument on invalid `appName` or `relativeFile`.
+	 * @throws std::runtime_error if the path cannot be resolved.
 	 */
 	static std::string getConfigFilePath(const std::string& appName,
 										 const std::string& relativeFile);
