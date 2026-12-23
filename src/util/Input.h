@@ -115,6 +115,13 @@ class Input : public WindowEventListener {
 	 */
 	Vector2 getScrollDelta() const { return m_scrollAccum; }
 
+	/**
+	 * Name to show for a KEY_* key, such as "W" or "Left Shift". KEY_* codes
+	 * are physical positions; printable keys are named by what the active
+	 * keyboard layout types there.
+	 */
+	std::string getKeyName(int key) const { return m_window->keyName(key); }
+
 	/** @return true while a KEY_* key is held. */
 	bool isKeyDown(int key) const;
 	/** @return true on the single frame a KEY_* key transitioned from up to down. */
