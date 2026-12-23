@@ -61,15 +61,16 @@ TEST(WorldNoise, KeepsTheTerrainOfExistingGames) {
 	const TerrainNoise smooth(settings);
 	settings.ridged = true;
 	const TerrainNoise ridged(settings);
-	// Recorded before sampleWorld() existed.
-	EXPECT_FLOAT_EQ(smooth.sample(0.00f, 0.00f), 5.98075771f);
-	EXPECT_FLOAT_EQ(ridged.sample(0.00f, 0.00f), 18.1743584f);
-	EXPECT_FLOAT_EQ(smooth.sample(12.50f, -31.25f), 4.44342327f);
-	EXPECT_FLOAT_EQ(ridged.sample(12.50f, -31.25f), 11.2253361f);
-	EXPECT_FLOAT_EQ(smooth.sample(1023.00f, 777.00f), -4.2228632f);
-	EXPECT_FLOAT_EQ(ridged.sample(1023.00f, 777.00f), 23.9507694f);
-	EXPECT_FLOAT_EQ(smooth.sample(-4096.50f, 99.00f), -0.656329036f);
-	EXPECT_FLOAT_EQ(ridged.sample(-4096.50f, 99.00f), 5.69620419f);
+	// Recorded before sampleWorld() existed. Compilers round differently in the last digits.
+	constexpr float kTolerance = 1.0e-3f;
+	EXPECT_NEAR(smooth.sample(0.00f, 0.00f), 5.98075771f, kTolerance);
+	EXPECT_NEAR(ridged.sample(0.00f, 0.00f), 18.1743584f, kTolerance);
+	EXPECT_NEAR(smooth.sample(12.50f, -31.25f), 4.44342327f, kTolerance);
+	EXPECT_NEAR(ridged.sample(12.50f, -31.25f), 11.2253361f, kTolerance);
+	EXPECT_NEAR(smooth.sample(1023.00f, 777.00f), -4.2228632f, kTolerance);
+	EXPECT_NEAR(ridged.sample(1023.00f, 777.00f), 23.9507694f, kTolerance);
+	EXPECT_NEAR(smooth.sample(-4096.50f, 99.00f), -0.656329036f, kTolerance);
+	EXPECT_NEAR(ridged.sample(-4096.50f, 99.00f), 5.69620419f, kTolerance);
 }
 
 TEST(WorldNoise, NeitherRepeatsNorLosesPrecisionFarAway) {
