@@ -13,7 +13,9 @@ enum class GLBlend : uint8_t {
 	/** src * a + dst; transparent additive materials. */
 	AdditiveAlpha,
 	/** src + dst; light accumulation. */
-	Additive
+	Additive,
+	/** src + dst * a; a = what fog leaves of the background. */
+	Fog
 };
 
 /** Faces discarded by the rasterizer. */

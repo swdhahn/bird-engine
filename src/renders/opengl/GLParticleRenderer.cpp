@@ -150,8 +150,8 @@ void GLParticleRenderer::draw(const std::vector<ParticleEmitter*>& emitters,
 			glBindTexture(GL_TEXTURE_2D, fallbackTex);
 		}
 
-		const ParticlePushConstants push{
-			Vector4(tex != nullptr ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f)};
+		const ParticlePushConstants push{Vector4(tex != nullptr ? 1.0f : 0.0f,
+				emitter->getBlendMode() == ParticleBlendMode::Additive ? 1.0f : 0.0f, 0.0f, 0.0f)};
 		glShader.setPushConstants(&push, sizeof(push));
 
 		glBindVertexArray(m_vao);

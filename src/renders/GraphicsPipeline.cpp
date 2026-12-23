@@ -11,6 +11,7 @@
 #include "../animation/skeletal/PoseOps.h"
 #include "../animation/skeletal/SkeletalAnimationComponent.h"
 #include "../diagnostics/Profiler.h"
+#include "../scene/components/FogVolumeComponent.h"
 #include "generic/Material.h"
 #include "generic/Mesh.h"
 #include "generic/RawBuffer.h"
@@ -227,6 +228,35 @@ void GraphicsPipeline::removeParticleEmitter(ParticleEmitter* emitter) {
 		std::remove(m_particleEmitters.begin(), m_particleEmitters.end(),
 					emitter),
 		m_particleEmitters.end());
+}
+
+void GraphicsPipeline::addFogVolume(FogVolumeComponent* volume) {
+	m_fogVolumes.push_back(volume);
+}
+
+void GraphicsPipeline::removeFogVolume(FogVolumeComponent* volume) {
+	m_fogVolumes.erase(
+			std::remove(m_fogVolumes.begin(), m_fogVolumes.end(), volume), m_fogVolumes.end());
+}
+
+std::vector<fog::VolumeSnapshot> GraphicsPipeline::snapshotFogVolumes() {
+	std::vector<fog::VolumeSnapshot> snapshots;
+	snapshots.reserve(m_fogVolumes.size());
+	for (FogVolumeComponent* volume : m_fogVolumes) {
+		WorldObject* object = volume->world_object();
+		if (object == nullptr || !object->isVisibleInHierarchy()) continue;
+		fog::VolumeSnapshot snapshot;
+		snapshot.position = Vector3(object->getWorldPosition() - m_renderOrigin);
+		snapshot.rotation = object->getWorldRotation();
+		snapshot.halfSize = 0.5f * volume->getSize();
+		snapshot.color = volume->getColor();
+		snapshot.density = volume->getDensity();
+		snapshot.edgeSoftness = volume->getEdgeSoftness();
+		snapshot.heightFalloff = volume->getHeightFalloff();
+		snapshot.sphere = volume->getShape() == FogVolumeShape::Sphere;
+		snapshots.push_back(snapshot);
+	}
+	return snapshots;
 }
 
 void GraphicsPipeline::updateRenderOrigin() {

@@ -6,13 +6,15 @@
 // crisp soft particles out of the box.
 layout(location = 0) in vec2 fragTexCoord;
 layout(location = 1) in vec4 fragColor;
+layout(location = 2) in vec4 fragFog;
 
 layout(location = 0) out vec4 outColor;
 
 layout(binding = 0) uniform sampler2D uParticleTexture;
 
 layout(push_constant) uniform ParticleParams {
-    vec4 params;  // x = 1.0 when textured, 0.0 when procedural circle
+    vec4 params;  // x = 1.0 when textured, 0.0 when procedural circle;
+                  // y = 1.0 when additive: fog dims it without tinting
 } pc;
 
 void main() {
@@ -27,5 +29,6 @@ void main() {
         color.a *= softEdge;
     }
     if (color.a <= 1e-4) discard;
+    color.rgb = color.rgb * fragFog.a + (pc.params.y > 0.5 ? vec3(0.0) : fragFog.rgb);
     outColor = color;
 }

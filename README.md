@@ -25,6 +25,7 @@ Full Godot-style documentation and guides are available in the **[`docs/`](docs/
   - [Memory & Ownership Model](docs/architecture/memory_and_ownership.md)
   - [Scene Tree & Component System](docs/architecture/scene_tree_and_scripts.md)
   - [Rendering Pipeline & Backends](docs/architecture/rendering_pipeline.md)
+  - [Fog](docs/architecture/fog.md)
   - [2D Retained UI Framework](docs/architecture/ui_framework.md)
   - [Resource & Asset Management](docs/architecture/resource_management.md)
   - [Animation](docs/architecture/animation.md)

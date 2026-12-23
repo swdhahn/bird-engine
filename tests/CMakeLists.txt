@@ -28,15 +28,18 @@ add_executable(Bird_unit_tests
   StreamedWorldTest.cpp
   InfiniteWorldTest.cpp
   RenderScaleTest.cpp
+  FogTest.cpp
 )
 target_include_directories(Bird_unit_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
 if(NOT BIRD_GL_PROFILE STREQUAL "ES")
   # These open a window: skipped where no suitable OpenGL context exists.
   target_sources(Bird_unit_tests PRIVATE
-    FoliageGpuCullingTest.cpp InfiniteWorldOnScreenTest.cpp)
+    FoliageGpuCullingTest.cpp InfiniteWorldOnScreenTest.cpp FogOnScreenTest.cpp)
   set_source_files_properties(
-    FoliageGpuCullingTest.cpp InfiniteWorldOnScreenTest.cpp PROPERTIES
+    FoliageGpuCullingTest.cpp InfiniteWorldOnScreenTest.cpp FogOnScreenTest.cpp PROPERTIES
     COMPILE_DEFINITIONS BIRD_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+  find_package(OpenGL REQUIRED)  # the fog tests read pixels back
+  target_link_libraries(Bird_unit_tests PRIVATE OpenGL::GL)
 endif()
 target_link_libraries(Bird_unit_tests PRIVATE Bird_core GTest::gtest_main)
 if(BIRD_ENABLE_HOT_RELOAD)

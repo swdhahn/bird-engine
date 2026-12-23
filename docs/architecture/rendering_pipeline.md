@@ -20,12 +20,13 @@ Bird Engine renders through an abstract pipeline interface (`bird::GraphicsPipel
  4. Lighting pass    fullscreen: IBL (or uniform ambient) + directional lights (+ cascaded shadows)
                      volumes: point spheres, spot cones, additive into HDR
  5. Skybox pass      HDR environment cubemap at depth = 1.0 (GL_LEQUAL, no depth write)
- 6. Forward pass     unlit / force-forward opaque, transparency back to front,
-                     then batched CPU billboard particles (GLParticleRenderer)
- 7. Debug lines      into HDR
- 8. Post-process     exposure + ACES tone map (or G-buffer debug view) -> LDR,
+ 6. Fog              volumetric grid (when enabled), then fullscreen fog over scene and sky
+ 7. Forward pass     unlit / force-forward opaque, transparency back to front,
+                     then batched CPU billboard particles (GLParticleRenderer); applies fog itself
+ 8. Debug lines      into HDR
+ 9. Post-process     exposure + ACES tone map (or G-buffer debug view) -> LDR,
                      then FXAA -> default framebuffer
- 9. UI               orthographic overlay, untouched by post-processing
+10. UI               orthographic overlay, untouched by post-processing
 ```
 
 **Shadow range:** `WorldEnvironment::shadowDistance` (default 120 m) sets how far directional cascades reach; the value is clamped to `[1, camera far plane]`. Smaller values give sharper shadows nearby.
@@ -96,13 +97,15 @@ Every block is mirrored by a C++ struct whose std140 offsets are pinned with `st
 | UBO 1 | `Material` | PBR factors, texture mask, flags |
 | UBO 2 | `Lights` | 32 `GpuLight` entries, counts |
 | UBO 3 | `Shadows` | 64 shadow matrices, atlas rectangles, texel sizes, cascade splits |
+| UBO 7, 8 | `Fog`, `FogVolumes` | camera fog, local fog volumes (see [Fog](fog.md)) |
 | push | `ObjectConstants` / `LightVolume` / `ShadowConstants` | per-draw model data (at most 128 bytes) |
 | samplers 0..4 | material slots | see `TextureSlot` |
 | samplers 5..7 | G-buffer | albedo, normal, depth |
 | samplers 8..9 | shadow atlases | directional, local |
 | samplers 10..12 | IBL maps | diffuse irradiance cubemap, specular prefiltered cubemap, 2D BRDF integration LUT |
+| sampler 14 | fog grid | 3D: light and transmittance up to each cell |
 
-Shared GLSL lives in `assets/shaders/include/` (`globals`, `material`, `pbr`, `lights`, `shadows`, `gbuffer`). The BRDF is Cook-Torrance with GGX distribution, height-correlated Smith visibility, and Schlick Fresnel. Vertex inputs use fixed locations for every mesh: position 0, normal 1, uv 2, tangent 3. Meshes without tangents fall back to a derivative-based tangent frame.
+Shared GLSL lives in `assets/shaders/include/` (`globals`, `material`, `pbr`, `lights`, `shadows`, `gbuffer`, `fog`). The BRDF is Cook-Torrance with GGX distribution, height-correlated Smith visibility, and Schlick Fresnel. Vertex inputs use fixed locations for every mesh: position 0, normal 1, uv 2, tangent 3. Meshes without tangents fall back to a derivative-based tangent frame.
 
 ### Surface shaders (`ShaderMaterial`)
 
@@ -123,7 +126,7 @@ Author the shader as Vulkan-style GLSL under `assets/shaders/` and bake it with 
 - **Frame statistics:** `APPLICATION->getFrameStats()` (C++ and Dart) returns the last completed frame's draw calls, triangles, shadow and UI draw calls, visible, culled and hidden meshes, shadow casters, lights, and frame time. Backends count draws through `frame_stats::recordDraw`.
 - **Frame capture:** `BIRD_CAPTURE=/path/frame.ppm BIRD_CAPTURE_FRAME=120` writes the finished frame as a binary PPM.
 - **Shader variant:** `BIRD_GL_SHADER_TARGET=410`, `460` or `es300` forces the GLSL variant a context uses.
-- **Capability fallbacks:** `BIRD_GL_CAPS_DISABLE=depthClamp,srgbWriteControl,linearDepthFiltering` forces the fallback paths that OpenGL ES devices take, on any context.
+- **Capability fallbacks:** `BIRD_GL_CAPS_DISABLE=depthClamp,srgbWriteControl,linearDepthFiltering,volumetricFog` forces the fallback paths that OpenGL ES devices take, on any context.
 
 ---
 
@@ -144,6 +147,7 @@ One GL backend serves every OpenGL family. The CMake option `BIRD_GL_PROFILE` pi
 | `srgbWriteControl` | Core | `GL_EXT_sRGB_write_control` | sRGB attachments always encode, so nothing to toggle |
 | `debugOutput` | 4.3+ / `KHR_debug` | 3.2+ / `KHR_debug` | Not enabled |
 | `halfFloatRenderTargets` | Core | 3.2+ / `EXT_color_buffer_(half_)float` | `GLRenderTargets` fails fast with a clear error |
+| `volumetricFog` | Core | As `halfFloatRenderTargets` | Simple fog, without local volumes (see [Fog](fog.md)) |
 | `linearDepthFiltering` | Core | Never | Depth textures without compare mode filter with `NEAREST` |
 
 On ES and WebGL, 8-bit gray, gray-alpha and RGB textures upload as RGBA, since those APIs accept only exact internal-format pairings and WebGL has no swizzles. Uniforms are written with `glUniform*` on the bound program, which every API version supports.

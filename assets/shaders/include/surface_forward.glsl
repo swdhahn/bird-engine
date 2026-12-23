@@ -18,7 +18,17 @@ layout(binding = 10) uniform samplerCube uIrradianceMap;
 layout(binding = 11) uniform samplerCube uPrefilterMap;
 layout(binding = 12) uniform sampler2D uBrdfLut;
 
+#define FOG_SKY_MAP uPrefilterMap
+#include "fog.glsl"
+
 const float MAX_REFLECTION_LOD = 4.0;
+
+// Forward surfaces are drawn after the fog pass, so they apply fog themselves.
+// Added light is only dimmed: the background already holds the fog's own light.
+vec3 throughFog(vec3 color, vec3 P) {
+    vec4 fog = fogTo(P, false);
+    return color * fog.a + ((flags & FLAG_ADDITIVE) != 0u ? vec3(0.0) : fog.rgb);
+}
 
 void main() {
     SurfaceInput i = surfaceInput();
@@ -28,7 +38,7 @@ void main() {
     }
     s = sanitizeSurface(s, i);
     if ((flags & FLAG_UNLIT) != 0u) {
-        outColor = vec4(s.albedo.rgb + s.emissive, s.albedo.a);
+        outColor = vec4(throughFog(s.albedo.rgb + s.emissive, i.worldPos), s.albedo.a);
         return;
     }
 
@@ -61,5 +71,5 @@ void main() {
                               s.roughness) *
                  radiance * visibility;
     }
-    outColor = vec4(color, s.albedo.a);
+    outColor = vec4(throughFog(color, P), s.albedo.a);
 }

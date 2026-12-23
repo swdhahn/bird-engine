@@ -72,6 +72,9 @@ void GLRenderState::setBlend(GLBlend blend) {
 		case GLBlend::Additive:
 			glBlendFunc(GL_ONE, GL_ONE);
 			break;
+		case GLBlend::Fog:
+			glBlendFunc(GL_ONE, GL_SRC_ALPHA);
+			break;
 		case GLBlend::None:
 			break;
 	}

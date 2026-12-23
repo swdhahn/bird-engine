@@ -50,6 +50,7 @@
 #include <scene/2D/UIWindow.h>
 #include <scene/Camera.h>
 #include <scene/Scene.h>
+#include <scene/components/FogVolumeComponent.h>
 #include <scene/components/LightComponent.h>
 #include <scene/components/MeshComponent.h>
 #include <scene/components/ParticleEmitter.h>
@@ -1380,6 +1381,59 @@ void build(bird::Camera* camera) {
 	env.iblIntensity = 1.0f;
 }
 
+/**
+ * BIRD_FOG=off, simple or volumetric chooses the fog; by default the platform
+ * decides, as in any game.
+ * @throws std::invalid_argument for another value.
+ */
+void applyFogChoice(bird::WorldEnvironment& env) {
+	const char* requested = std::getenv("BIRD_FOG");
+	const std::string choice = requested != nullptr ? requested : "";
+	env.fogEnabled = choice != "off";
+	if (choice == "simple") {
+		env.volumetricFogMode = bird::VolumetricFogMode::Off;
+	} else if (choice == "volumetric") {
+		env.volumetricFogMode = bird::VolumetricFogMode::On;
+	} else if (!choice.empty() && choice != "off") {
+		throw std::invalid_argument("BIRD_FOG: off, simple or volumetric");
+	}
+}
+
+/** Haze that melts distant ground into the horizon. */
+void addOpenWorldFog(bird::Camera* camera) {
+	bird::WorldEnvironment& env = camera->getWorldEnvironment();
+	env.fogDensity = 0.0004f;
+	env.fogHeightDensity = 0.0012f;
+	env.fogHeight = 10.0f;
+	env.fogHeightFalloff = 40.0f;
+	env.volumetricFogNoise = 0.5f;
+	env.volumetricFogNoiseScale = 24.0f;
+	applyFogChoice(env);
+}
+
+/** Drifting mist above the playground, and a thick patch beside the campfire. */
+void addShowcaseFog(bird::Scene* scene, bird::Camera* camera) {
+	bird::WorldEnvironment& env = camera->getWorldEnvironment();
+	env.fogDensity = 0.0015f;
+	env.fogHeightDensity = 0.012f;
+	env.fogHeight = -2.0f;
+	env.fogHeightFalloff = 2.5f;
+	env.volumetricFogNoise = 0.7f;
+	env.volumetricFogNoiseScale = 8.0f;
+	applyFogChoice(env);
+
+	auto mist = bird::_own_mk<bird::FogVolumeComponent>();
+	mist->setShape(bird::FogVolumeShape::Sphere);
+	mist->setSize(bird::Vector3(12.0f, 4.0f, 12.0f));
+	mist->setDensity(0.12f);
+	mist->setEdgeSoftness(1.5f);
+	auto hollow = bird::_own_mk<bird::WorldObject>();
+	hollow->setName("Campfire Mist");
+	hollow->addComponent(std::move(mist));
+	hollow->setWorldPosition(bird::Vector3(-8.0f, -1.5f, -24.0f));
+	scene->addChild(std::move(hollow));
+}
+
 }  // namespace environment
 
 namespace effects {
@@ -2544,6 +2598,7 @@ class MainScript : public bird::Script<bird::Scene> {
 		const HudInsets insets =
 			editorRequested ? HudInsets{284.0f, 324.0f} : HudInsets{};
 		environment::build(camera);
+		environment::addShowcaseFog(object(), camera);
 		lighting::build(object());
 		animation::build(object());
 		playground::build(object(), camera, ui, insets);
@@ -2582,6 +2637,7 @@ class MainScript : public bird::Script<bird::Scene> {
 		bird::Camera* camera = owned.get();
 		object()->addChild(std::move(owned));
 		environment::build(camera);
+		environment::addOpenWorldFog(camera);
 		lighting::build(object());
 		open_world::build(object(), camera, directory);
 		if (std::getenv("BIRD_EDITOR") != nullptr) startEditor(camera);

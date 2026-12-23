@@ -18,6 +18,7 @@
 #include "DebugDraw.h"
 #include "Window.h"
 #include "generic/Buffer.h"
+#include "generic/Fog.h"
 #include "generic/FrameBuffer.h"
 #include "generic/FrameStats.h"
 #include "generic/FrustumCuller.h"
@@ -28,6 +29,7 @@
 
 namespace bird {
 
+class FogVolumeComponent;
 class FoliageSystem;
 
 /**
@@ -110,6 +112,12 @@ class GraphicsPipeline {
 
 	/** Removes an active particle emitter from the drawing list. */
 	void removeParticleEmitter(ParticleEmitter* emitter);
+
+	/** Registers a local fog volume (FogVolumeComponent::init). */
+	void addFogVolume(FogVolumeComponent* volume);
+
+	/** Unregisters a local fog volume. */
+	void removeFogVolume(FogVolumeComponent* volume);
 
 	/** Registers a foliage system drawn with the scene (FoliageSystem::init). */
 	void addFoliageSystem(FoliageSystem* foliage);
@@ -213,6 +221,8 @@ class GraphicsPipeline {
 
 	/** Captures every registered light's world-space state. */
 	std::vector<LightSnapshot> snapshotLights();
+	/** Captures every visible fog volume's world-space state. */
+	std::vector<fog::VolumeSnapshot> snapshotFogVolumes();
 
 	std::unique_ptr<Window> m_pWindow = nullptr;
 	Camera* m_camera;
@@ -225,6 +235,7 @@ class GraphicsPipeline {
 	std::vector<LightComponent*> m_lights;
 	std::vector<ParticleEmitter*> m_particleEmitters;
 	std::vector<ParticleEmitter*> m_visibleParticleEmitters;
+	std::vector<FogVolumeComponent*> m_fogVolumes;
 	std::vector<FoliageSystem*> m_foliageSystems;
 	FrustumCuller m_frustumCuller;
 	RenderQueue m_renderQueue;

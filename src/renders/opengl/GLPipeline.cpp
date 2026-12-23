@@ -77,6 +77,7 @@ void GLPipeline::init() {
 	m_foliage = std::make_unique<GLFoliageRenderer>(resources);
 	m_lightingPass = std::make_unique<GLLightingPass>(resources);
 	m_skyboxPass = std::make_unique<GLSkyboxPass>(resources);
+	m_fogPass = std::make_unique<GLFogPass>(resources);
 	m_forwardPass = std::make_unique<GLForwardPass>(resources, *m_skinning);
 	m_postProcessPass = std::make_unique<GLPostProcessPass>(resources);
 	GLint maxTextureSize = 0;
@@ -226,6 +227,15 @@ void GLPipeline::renderWorld() {
 	if (env.renderSkybox && env.environmentMap) {
 		m_skyboxPass->execute(env.environmentMap.get(), *m_targets, m_state);
 	}
+	FogFrameInfo fogFrame;
+	fogFrame.viewProjection = foliageFrame.viewProjection;
+	fogFrame.cameraPosition = cameraInfo.position;
+	fogFrame.renderOrigin = m_renderOrigin;
+	fogFrame.frustum = frustum;
+	fogFrame.deltaSeconds = m_shaderDelta;
+	fogFrame.camera = m_camera;
+	m_fogPass->prepare(env, lights, snapshotFogVolumes(), fogFrame, m_state);
+	m_fogPass->execute(*m_targets, m_state);
 	m_forwardPass->execute(m_renderQueue, m_visibleParticleEmitters, global.view, m_renderOrigin,
 			*m_targets, m_state);
 
@@ -274,6 +284,7 @@ void GLPipeline::renderUI() {
 
 void GLPipeline::cleanUp() {
 	m_debugRenderer.reset();
+	m_fogPass.reset();
 	m_postProcessPass.reset();
 	m_forwardPass.reset();
 	m_skyboxPass.reset();

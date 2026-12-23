@@ -5,6 +5,7 @@
 #ifndef BIRD_CAMERA_H
 #define BIRD_CAMERA_H
 
+#include <cstdint>
 #include <memory>
 
 #include "../util/Math.h"
@@ -13,6 +14,18 @@
 namespace bird {
 
 class EnvironmentMap;
+
+/** Whether volumetric fog runs while WorldEnvironment::fogEnabled is set. */
+enum class VolumetricFogMode : uint8_t {
+	/** On for desktop, off for Android and web. */
+	Automatic = 0,
+	Off = 1,
+	/** On wherever the device can. */
+	On = 2
+};
+
+/** Cells of the volumetric fog grid: finer fog costs more GPU time. */
+enum class VolumetricFogQuality : uint8_t { Low = 0, Medium = 1, High = 2 };
 
 /**
  * Environmental rendering settings associated with a camera view,
@@ -80,6 +93,58 @@ class WorldEnvironment {
 	float windGustSpeed;
 	/** Small, fast, direction-less motion in [0, 1]. Default 0.2. */
 	float windTurbulence;
+	/**
+	 * Draws fog. Off by default. Values below that are out of range or not
+	 * finite are clamped or ignored when rendering.
+	 */
+	bool fogEnabled;
+	/** Linear color of the ambient light fog scatters. */
+	Vector3 fogColor;
+	/**
+	 * From 0, fogColor alone, to 1, the color of the sky behind, into which
+	 * distant ground then melts. Needs an environmentMap. Default 1.
+	 */
+	float fogSkyBlend;
+	/**
+	 * Even haze, as density per meter: light falls to about 37 % over
+	 * 1 / fogDensity meters. Default 0.0005.
+	 */
+	float fogDensity;
+	/** Distance from the camera within which the air stays clear. Default 0. */
+	float fogStart;
+	/** Density added at fogHeight and below. Default 0. */
+	float fogHeightDensity;
+	/** World height above which the added fog thins. Default 0. */
+	float fogHeight;
+	/** Meters above fogHeight over which the added fog halves. Default 20. */
+	float fogHeightFalloff;
+	/** Strength of directional light scattered by fog. Default 1. */
+	float fogSunScattering;
+	/**
+	 * How strongly fog glows around lights, in [-0.9, 0.9]: 0 scatters
+	 * evenly, higher values forward. Default 0.6.
+	 */
+	float fogAnisotropy;
+	/** Most of the background that fog may hide, in [0, 1]. Default 1. */
+	float fogMaxOpacity;
+	/**
+	 * Share of the fog beyond volumetricFogDistance that covers the sky, in
+	 * [0, 1]. Default 0.3.
+	 */
+	float fogSkyAmount;
+	/** Light shafts, shadows and lamps in the fog, and FogVolumeComponents. */
+	VolumetricFogMode volumetricFogMode;
+	/** Default Medium. */
+	VolumetricFogQuality volumetricFogQuality;
+	/**
+	 * Depth in meters that volumetric fog covers, in [1, 2000]; simple fog
+	 * continues beyond. Sun shadows reach only to shadowDistance. Default 128.
+	 */
+	float volumetricFogDistance;
+	/** Patchiness of volumetric fog, in [0, 1]; wind moves it. Default 0. */
+	float volumetricFogNoise;
+	/** Approximate size of the patches in meters, in [0.5, 256]. Default 12. */
+	float volumetricFogNoiseScale;
 
 	WorldEnvironment()
 		: clearColor(0, 0, 0),
@@ -97,7 +162,24 @@ class WorldEnvironment {
 		  windGustStrength(0.5f),
 		  windGustScale(25.0f),
 		  windGustSpeed(6.0f),
-		  windTurbulence(0.2f) {}
+		  windTurbulence(0.2f),
+		  fogEnabled(false),
+		  fogColor(0.5f, 0.6f, 0.7f),
+		  fogSkyBlend(1.0f),
+		  fogDensity(0.0005f),
+		  fogStart(0.0f),
+		  fogHeightDensity(0.0f),
+		  fogHeight(0.0f),
+		  fogHeightFalloff(20.0f),
+		  fogSunScattering(1.0f),
+		  fogAnisotropy(0.6f),
+		  fogMaxOpacity(1.0f),
+		  fogSkyAmount(0.3f),
+		  volumetricFogMode(VolumetricFogMode::Automatic),
+		  volumetricFogQuality(VolumetricFogQuality::Medium),
+		  volumetricFogDistance(128.0f),
+		  volumetricFogNoise(0.0f),
+		  volumetricFogNoiseScale(12.0f) {}
 };
 
 /**
