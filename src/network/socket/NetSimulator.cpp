@@ -22,12 +22,16 @@ NetSimulator::NetSimulator(NetSocket& inner, const NetConditions& conditions, ui
 	setConditions(conditions);
 }
 
-void NetSimulator::setConditions(const NetConditions& conditions) {
+void NetSimulator::requireValid(const NetConditions& conditions) {
 	if (!isDelay(conditions.latencySeconds) || !isDelay(conditions.jitterSeconds) ||
 			!isProbability(conditions.lossProbability) ||
 			!isProbability(conditions.duplicateProbability)) {
 		throw std::invalid_argument("NetSimulator: invalid conditions");
 	}
+}
+
+void NetSimulator::setConditions(const NetConditions& conditions) {
+	requireValid(conditions);
 	m_conditions = conditions;
 }
 
@@ -53,6 +57,7 @@ void NetSimulator::schedule(const NetEndpoint& to, const uint8_t* data, size_t s
 
 bool NetSimulator::send(const NetEndpoint& to, const uint8_t* data, size_t size) {
 	requireSendable(data, size);
+	if (m_conditions.perfect() && m_pending.empty()) return m_inner.send(to, data, size);
 	const bool lost = roll() < m_conditions.lossProbability;
 	const bool duplicated = roll() < m_conditions.duplicateProbability;
 	if (lost) return true;

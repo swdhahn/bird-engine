@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "../../physics/CharacterControllerComponent.h"
+#include "../../physics/PhysicsWorld.h"
 #include "../../physics/RigidBodyComponent.h"
 #include "../../platform/Log.h"
 #include "../../scene/Scene.h"
@@ -34,8 +35,12 @@ constexpr unsigned kRestBits = 4;
 constexpr uint32_t kLongMotion = (1u << kRestBits) - 1u;
 constexpr int kMaxDatagramsPerTick = 8;
 constexpr float kOwnerPriority = 4.0f;
-/** Seconds of updates for a crowded world; more means the host misbehaves. */
-constexpr size_t kMaxEarlyUpdates = 16384;
+/** An object leaves view this much farther away than it enters. */
+constexpr float kLeaveFactor = 1.1f;
+/** Many seconds of datagrams; more means the host misbehaves. */
+constexpr size_t kMaxEarlyUpdates = 4096;
+/** How far a client's claim about its display may stray from the measured delay. */
+constexpr double kViewTolerance = 0.15;
 /** Repeated in every datagram, so that single losses go unnoticed. */
 constexpr size_t kInputsPerDatagram = 8;
 constexpr unsigned kInputCountBits = 3;
@@ -158,6 +163,22 @@ void applyPose(WorldObject& object, const NetPose& pose) {
 	if (object.getScale() != pose.scale) object.setScale(pose.scale);
 }
 
+/** What queries can hit of an object, or null. */
+const Component* findCollider(WorldObject& object, PhysicsWorld*& world) {
+	for (const auto& component : object.getComponents()) {
+		if (const auto* body = dynamic_cast<const RigidBodyComponent*>(component.get())) {
+			world = body->getWorld();
+		} else if (const auto* character =
+						   dynamic_cast<const CharacterControllerComponent*>(component.get())) {
+			world = character->getWorld();
+		} else {
+			continue;
+		}
+		if (world != nullptr) return component.get();
+	}
+	return nullptr;
+}
+
 void removeFromScene(WorldObject& object) {
 	object.getParent()->removeChild(&object);
 }
@@ -206,16 +227,20 @@ void ReplicationSystem::_forget(uint32_t netId, const NetworkIdentityComponent& 
 	const auto hosted = m_hosted.find(netId);
 	if (hosted == m_hosted.end() || hosted->second.identity != &identity) return;
 	if (m_callPort != nullptr) m_callPort->beforeDespawn(netId);
+	if (m_steering == &hosted->second) m_steering = nullptr;
 	m_hosted.erase(netId);
 	m_steered.erase(std::remove(m_steered.begin(), m_steered.end(), netId), m_steered.end());
-	ByteWriter message;
-	message.u8(static_cast<uint8_t>(Message::Despawn));
-	message.u32(netId);
-	for (auto& [peerId, client] : m_clients) {
-		if (client.views.erase(netId) == 0) continue;
-		m_session.sendReplication(
-				peerId, NetChannel::Reliable, message.data().data(), message.data().size());
-	}
+	for (auto& [peerId, client] : m_clients) conceal(peerId, client, netId);
+}
+
+bool ReplicationSystem::_knows(uint32_t peerId, uint32_t netId) const {
+	const auto client = m_clients.find(peerId);
+	return client != m_clients.end() && client->second.views.count(netId) != 0;
+}
+
+size_t ReplicationSystem::visibleCount(uint32_t peerId) const {
+	const auto client = m_clients.find(peerId);
+	return client == m_clients.end() ? 0 : client->second.views.size();
 }
 
 void ReplicationSystem::_sendCall(
@@ -233,6 +258,7 @@ void ReplicationSystem::followSession() {
 	if (m_session.epoch() != m_sessionEpoch) {
 		m_sessionEpoch = m_session.epoch();
 		m_clients.clear();
+		m_viewpoints.clear();
 		dropMirrored();
 	} else if (m_session.role() != NetRole::Client && !m_mirrored.empty()) {
 		dropMirrored();
@@ -246,8 +272,7 @@ void ReplicationSystem::dropHosted() {
 
 void ReplicationSystem::dropMirrored() {
 	m_early.clear();
-	m_earlyCount = 0;
-	m_newestNetId = 0;
+	m_structure = 0;
 	while (!m_mirrored.empty()) removeFromScene(m_mirrored.begin()->second.state.object());
 }
 
@@ -284,12 +309,38 @@ void ReplicationSystem::despawn(WorldObject* object) {
 	if (m_session.role() == NetRole::Client) {
 		throw std::logic_error("ReplicationSystem: only the host despawns objects");
 	}
+	hostedEntry(object);
+	removeFromScene(*object);
+}
+
+ReplicationSystem::Hosted& ReplicationSystem::hostedEntry(const WorldObject* object) {
 	const auto entry = std::find_if(m_hosted.begin(), m_hosted.end(),
 			[object](const auto& hosted) { return &hosted.second.state.object() == object; });
 	if (entry == m_hosted.end()) {
 		throw std::invalid_argument("ReplicationSystem: the object was not spawned here");
 	}
-	removeFromScene(*object);
+	return entry->second;
+}
+
+void ReplicationSystem::setViewDistance(WorldObject* object, float metres) {
+	if (!(metres >= 0.0f) || !std::isfinite(metres)) {
+		throw std::invalid_argument("ReplicationSystem: invalid view distance");
+	}
+	hostedEntry(object).viewDistance = metres;
+}
+
+void ReplicationSystem::setViewpoint(
+		uint32_t peerId, const std::optional<WorldVector3>& position) {
+	followSession();
+	if (!position) {
+		m_viewpoints.erase(peerId);
+		return;
+	}
+	if (!std::isfinite(position->x + position->y + position->z)) {
+		throw std::invalid_argument("ReplicationSystem: the viewpoint is non-finite");
+	}
+	// Players who have left would otherwise accumulate.
+	if (m_session.roster().count(peerId) != 0) m_viewpoints[peerId] = *position;
 }
 
 void ReplicationSystem::replicate(double nowSeconds, double tickSeconds) {
@@ -301,9 +352,10 @@ void ReplicationSystem::replicate(double nowSeconds, double tickSeconds) {
 	m_tick++;
 	m_tickSeconds = tickSeconds;
 	captureAll();
+	locateObjects();
 	for (auto& [peerId, client] : m_clients) {
 		settleDatagrams(peerId, client);
-		announce(peerId, client);
+		updateViews(peerId, client);
 		sendUpdates(peerId, client, nowSeconds);
 	}
 	for (const uint32_t netId : m_steered) {
@@ -324,6 +376,7 @@ void ReplicationSystem::updateClients() {
 		}
 		const uint32_t departed = client->first;
 		client = m_clients.erase(client);
+		m_viewpoints.erase(departed);
 		std::vector<uint32_t> orphans;
 		for (auto& [netId, entity] : m_hosted) {
 			if (entity.ownerPeerId == departed) orphans.push_back(netId);
@@ -354,10 +407,17 @@ void ReplicationSystem::settleDatagrams(uint32_t peerId, Client& client) {
 }
 
 void ReplicationSystem::captureAll() {
+	const double maxRewind = m_session.settings().maxRewind;
 	for (auto& [netId, entity] : m_hosted) {
 		const bool first = entity.words.empty();
 		m_scratch = entity.words;
 		entity.state.capture(entity.words);
+		entity.position = entity.state.object().getWorldPosition();
+		NetPose pose;
+		if (maxRewind > 0.0 && EntityState::decodePose(entity.words, pose)) {
+			entity.past.push(m_tickSeconds, pose);
+			entity.past.discardBefore(m_tickSeconds - maxRewind);
+		}
 		if (first) {
 			entity.changedAt.assign(entity.words.size(), m_tick);
 			entity.lastChange = m_tick;
@@ -375,27 +435,103 @@ void ReplicationSystem::captureAll() {
 	}
 }
 
-void ReplicationSystem::announce(uint32_t peerId, Client& client) {
-	if (client.views.size() == m_hosted.size()) return;	 // views only name live objects
+void ReplicationSystem::locateObjects() {
+	m_everywhere.clear();
+	m_nearby.clear();
+	m_nearbyPositions.clear();
+	m_owned.clear();
+	float farthest = 0.0f;
 	for (const auto& [netId, entity] : m_hosted) {
-		if (!client.views.try_emplace(netId, View{m_tick, m_tick, 0.0f}).second) continue;
-		ByteWriter message;
-		message.u8(static_cast<uint8_t>(Message::Spawn));
-		message.u32(netId);
-		message.u32(entity.ownerPeerId);
-		message.str16(entity.prefab);
-		message.u32(entity.state.layoutHash());
-		message.u32(m_tick);
-		uint8_t state[8 + EntityState::kMaxBits / 8];
-		BitWriter writer(state, sizeof(state));
-		writeDouble(writer, m_tickSeconds);
-		for (size_t word = 0; word < entity.words.size(); word++) {
-			writer.bits(entity.words[word], entity.state.bits()[word]);
+		const float distance = entity.viewDistance.value_or(m_session.settings().viewDistance);
+		if (distance > 0.0f) {
+			farthest = std::max(farthest, distance);
+			m_nearby.push_back({netId, &entity});
+			m_nearbyPositions.push_back(entity.position);
+		} else {
+			m_everywhere.push_back({netId, &entity});
 		}
-		message.bytes(state, writer.byteCount());
-		m_session.sendReplication(
-				peerId, NetChannel::Reliable, message.data().data(), message.data().size());
+		if (entity.ownerPeerId != kHostPeerId) {
+			m_owned[entity.ownerPeerId].push_back({netId, &entity});
+		}
 	}
+	// Even when empty: the grid must not keep indices of an earlier tick.
+	m_grid.rebuild(farthest > 0.0f ? farthest * kLeaveFactor : 1.0, m_nearbyPositions);
+}
+
+void ReplicationSystem::updateViews(uint32_t peerId, Client& client) {
+	m_entering.clear();
+	const auto show = [&](const Located& object) {
+		const auto view = client.views.find(object.netId);
+		if (view == client.views.end()) {
+			m_entering.push_back(object);
+		} else {
+			view->second.shownAt = m_tick;
+		}
+	};
+	const auto lookFrom = [&](const WorldVector3& viewpoint) {
+		m_grid.visitNear(viewpoint, [&](size_t index) {
+			const Located& object = m_nearby[index];
+			const WorldVector3 offset = object.entity->position - viewpoint;
+			double reach = object.entity->viewDistance.value_or(m_session.settings().viewDistance);
+			// Leaving takes a longer way than entering, or an object on the edge would flicker.
+			if (client.views.count(object.netId) != 0) reach *= kLeaveFactor;
+			if (glm::dot(offset, offset) <= reach * reach) show(object);
+		});
+	};
+	for (const Located& object : m_everywhere) show(object);
+	const auto owned = m_owned.find(peerId);
+	if (owned != m_owned.end()) {
+		for (const Located& object : owned->second) show(object);
+	}
+	if (const auto chosen = m_viewpoints.find(peerId); chosen != m_viewpoints.end()) {
+		lookFrom(chosen->second);
+	} else if (owned != m_owned.end()) {
+		for (const Located& object : owned->second) lookFrom(object.entity->position);
+	}
+
+	m_leaving.clear();
+	for (const auto& [netId, view] : client.views) {
+		if (view.shownAt != m_tick) m_leaving.push_back(netId);
+	}
+	for (const uint32_t netId : m_leaving) conceal(peerId, client, netId);
+	// In the order of their creation, and each once although several viewpoints may see it.
+	std::sort(m_entering.begin(), m_entering.end(),
+			[](const Located& left, const Located& right) { return left.netId < right.netId; });
+	for (const Located& object : m_entering) announce(peerId, client, object.netId, *object.entity);
+}
+
+void ReplicationSystem::announce(
+		uint32_t peerId, Client& client, uint32_t netId, const Hosted& entity) {
+	if (!client.views.try_emplace(netId, View{&entity, m_tick, m_tick, m_tick, 0.0f}).second) {
+		return;
+	}
+	client.structure++;
+	ByteWriter message;
+	message.u8(static_cast<uint8_t>(Message::Spawn));
+	message.u32(netId);
+	message.u32(entity.ownerPeerId);
+	message.str16(entity.prefab);
+	message.u32(entity.state.layoutHash());
+	message.u32(m_tick);
+	uint8_t state[8 + EntityState::kMaxBits / 8];
+	BitWriter writer(state, sizeof(state));
+	writeDouble(writer, m_tickSeconds);
+	for (size_t word = 0; word < entity.words.size(); word++) {
+		writer.bits(entity.words[word], entity.state.bits()[word]);
+	}
+	message.bytes(state, writer.byteCount());
+	m_session.sendReplication(
+			peerId, NetChannel::Reliable, message.data().data(), message.data().size());
+}
+
+void ReplicationSystem::conceal(uint32_t peerId, Client& client, uint32_t netId) {
+	if (client.views.erase(netId) == 0) return;
+	client.structure++;
+	ByteWriter message;
+	message.u8(static_cast<uint8_t>(Message::Despawn));
+	message.u32(netId);
+	m_session.sendReplication(
+			peerId, NetChannel::Reliable, message.data().data(), message.data().size());
 }
 
 bool ReplicationSystem::writeUpdate(
@@ -422,20 +558,21 @@ bool ReplicationSystem::writeUpdate(
 void ReplicationSystem::sendUpdates(uint32_t peerId, Client& client, double nowSeconds) {
 	struct Candidate {
 		uint32_t netId;
-		const Hosted* entity;
 		View* view;
 	};
 	std::vector<Candidate> candidates;
-	for (const auto& [netId, entity] : m_hosted) {
-		View& view = client.views.at(netId);
-		if (entity.lastChange <= view.sent) continue;
+	for (auto& [netId, view] : client.views) {
+		if (view.entity->lastChange <= view.sent) continue;
 		// Waiting raises priority, so a full link still updates everything in turn.
-		view.priority += entity.ownerPeerId == peerId ? kOwnerPriority : 1.0f;
-		candidates.push_back({netId, &entity, &view});
+		view.priority += view.entity->ownerPeerId == peerId ? kOwnerPriority : 1.0f;
+		candidates.push_back({netId, &view});
 	}
-	std::stable_sort(candidates.begin(), candidates.end(),
+	std::sort(candidates.begin(), candidates.end(),
 			[](const Candidate& left, const Candidate& right) {
-				return left.view->priority > right.view->priority;
+				if (left.view->priority != right.view->priority) {
+					return left.view->priority > right.view->priority;
+				}
+				return left.netId < right.netId;  // the same order on every platform
 			});
 
 	size_t budget = m_session.unreliableBudget(peerId, nowSeconds);
@@ -446,21 +583,83 @@ void ReplicationSystem::sendUpdates(uint32_t peerId, Client& client, double nowS
 		BitWriter writer(buffer, sizeof(buffer));
 		writer.bits(static_cast<uint32_t>(Message::Updates), 8);
 		writer.bits(m_tick, 32);
+		writer.bits(client.structure, 32);
 		writeDouble(writer, m_tickSeconds);
 		Datagram datagram{m_tick, {}};
 		while (next != candidates.end() &&
-				writeUpdate(writer, next->netId, *next->entity, *next->view)) {
+				writeUpdate(writer, next->netId, *next->view->entity, *next->view)) {
 			next->view->sent = m_tick;
 			next->view->priority = 0.0f;
 			datagram.netIds.push_back(next->netId);
 			++next;
 		}
+		m_totals.datagrams++;
+		m_totals.updates += datagram.netIds.size();
 		const uint32_t tag = m_nextTag;
 		m_nextTag = m_nextTag % NetSession::kMaxTag + 1;
 		client.inFlight[tag] = std::move(datagram);
 		m_session.sendReplication(peerId, NetChannel::Unreliable, buffer, writer.byteCount(), tag);
 		budget -= std::min(budget, writer.byteCount());
 	}
+}
+
+// -------------------------------------------------------------------- rewind
+
+double ReplicationSystem::viewSeconds(uint32_t peerId) const {
+	const double now = m_session.serverSeconds();
+	const auto client = m_clients.find(peerId);
+	const std::optional<NetStats> link = m_session.stats(peerId);
+	if (client == m_clients.end() || !link) return now;
+	const ServerSettings& settings = m_session.settings();
+	const double expected = now - link->rttSeconds - settings.interpolationDelay;
+	double seen = client->second.viewSeconds.value_or(expected);
+	if (m_steering != nullptr && m_steering->ownerPeerId == peerId) {
+		// The input at hand is older than the newest one, which the report describes.
+		seen -= (m_steering->newestInput - m_steering->inputs.lastTaken()) * double(m_fixedDelta);
+	}
+	seen = std::clamp(seen, expected - kViewTolerance, expected + kViewTolerance);
+	return std::clamp(seen, now - settings.maxRewind, now);
+}
+
+void ReplicationSystem::beginRewind(uint32_t peerId) {
+	if (m_rewinding) throw std::logic_error("ReplicationSystem: rewind() within rewind()");
+	m_rewinding = true;
+	if (m_session.role() != NetRole::Host || m_clients.count(peerId) == 0) return;
+	const double seconds = viewSeconds(peerId);
+	try {
+		for (const auto& [netId, entity] : m_hosted) {
+			if (entity.ownerPeerId == peerId) continue;	 // seen without delay
+			NetPose then;
+			NetPose latest;
+			if (!entity.past.sample(seconds, then) ||
+					!EntityState::decodePose(entity.words, latest) ||
+					(then.position == latest.position && then.rotation == latest.rotation)) {
+				continue;
+			}
+			PhysicsWorld* world = nullptr;
+			const Component* collider = findCollider(entity.state.object(), world);
+			if (collider == nullptr) continue;
+			Displaced displaced{netId, collider, then.position, then.rotation};
+			world->_displace(*collider, displaced.position, displaced.rotation);
+			m_displaced.push_back(displaced);
+		}
+	} catch (...) {
+		endRewind();
+		throw;
+	}
+}
+
+void ReplicationSystem::endRewind() {
+	m_rewinding = false;
+	for (Displaced& displaced : m_displaced) {
+		// The query may have removed the object.
+		WorldObject* object = find(displaced.netId);
+		PhysicsWorld* world = nullptr;
+		if (object != nullptr && findCollider(*object, world) == displaced.collider) {
+			world->_displace(*displaced.collider, displaced.position, displaced.rotation);
+		}
+	}
+	m_displaced.clear();
 }
 
 // --------------------------------------------------------------------- input
@@ -496,6 +695,7 @@ void ReplicationSystem::steerHosted(uint32_t netId, Hosted& entity, float fixedD
 	}
 	for (size_t index = 0; index < count; index++) {
 		bool valid = false;
+		m_steering = &entity;
 		try {
 			valid = apply(*input, taken[index], fixedDelta);
 		} catch (const std::exception& error) {
@@ -503,6 +703,7 @@ void ReplicationSystem::steerHosted(uint32_t netId, Hosted& entity, float fixedD
 			platform::log(platform::LogLevel::Error,
 					"Input of peer " + std::to_string(owner) + " failed: " + error.what());
 		}
+		m_steering = nullptr;
 		if (!valid) {
 			m_session.kick(owner, "invalid input");
 			return;
@@ -546,6 +747,7 @@ void ReplicationSystem::sendInputs() {
 		writer.bits(static_cast<uint32_t>(Message::Inputs), 8);
 		writer.varU32(netId);
 		writer.bits(pending.back().sequence, 32);
+		writeDouble(writer, m_shownSeconds);
 		writer.bits(static_cast<uint32_t>(count - 1), kInputCountBits);
 		NetInput previous;
 		for (auto step = pending.end() - static_cast<std::ptrdiff_t>(count); step != pending.end();
@@ -567,8 +769,9 @@ bool ReplicationSystem::receiveInputs(uint32_t peerId, const uint8_t* data, size
 	uint32_t netId = 0;
 	uint32_t newest = 0;
 	uint32_t count = 0;
-	if (!reader.varU32(netId) || !reader.bits(newest, 32) || !reader.bits(count, kInputCountBits) ||
-			newest <= count) {
+	double viewSeconds = 0.0;
+	if (!reader.varU32(netId) || !reader.bits(newest, 32) || !readDouble(reader, viewSeconds) ||
+			!reader.bits(count, kInputCountBits) || newest <= count) {
 		return false;
 	}
 	const auto entry = m_hosted.find(netId);
@@ -589,6 +792,11 @@ bool ReplicationSystem::receiveInputs(uint32_t peerId, const uint8_t* data, size
 			input.bitCount = static_cast<uint16_t>(bitCount);
 		}
 		if (allowed) entry->second.inputs.push(newest - behind, input);
+	}
+	const auto client = m_clients.find(peerId);
+	if (allowed && client != m_clients.end() && newest > entry->second.newestInput) {
+		entry->second.newestInput = newest;
+		client->second.viewSeconds = viewSeconds;
 	}
 	return reader.exhausted();
 }
@@ -680,7 +888,7 @@ std::string ReplicationSystem::receiveSpawn(const uint8_t* data, size_t size) {
 	uint32_t tick = 0;
 	std::string prefab;
 	if (!header.u32(netId) || !header.u32(owner) || !header.str16(prefab) || !header.u32(hash) ||
-			!header.u32(tick) || netId <= m_newestNetId) {
+			!header.u32(tick) || m_mirrored.count(netId) != 0) {
 		return malformed;
 	}
 	if (m_scene == nullptr) return "no scene to spawn into";
@@ -714,21 +922,12 @@ std::string ReplicationSystem::receiveSpawn(const uint8_t* data, size_t size) {
 	}
 	entity.motion.push(tickSeconds, pose);
 	entity.tick = tick;
-	m_newestNetId = netId;
 
 	auto identity = _own_mk<NetworkIdentityComponent>(*this, netId, owner, false, locallyOwned);
 	entity.identity = identity.get();
 	object->addComponent(std::move(identity));
-	Mirrored& stored = m_mirrored.emplace(netId, std::move(entity)).first->second;
-	bool valid = true;
-	if (const auto early = m_early.find(netId); early != m_early.end()) {
-		for (const EarlyUpdate& update : early->second) {
-			BitReader updateReader(update.bytes.data(), update.bytes.size());
-			valid = valid && applyUpdate(stored, updateReader, update.tick, update.tickSeconds);
-		}
-		m_earlyCount -= early->second.size();
-		m_early.erase(early);
-	}
+	m_mirrored.emplace(netId, std::move(entity));
+	const bool valid = advanceStructure();
 	// Last, because init() may run game code that removes the object again.
 	m_scene->addChild(std::move(object));
 	return valid ? "" : malformed;
@@ -737,17 +936,38 @@ std::string ReplicationSystem::receiveSpawn(const uint8_t* data, size_t size) {
 bool ReplicationSystem::receiveDespawn(const uint8_t* data, size_t size) {
 	ByteReader reader(data, size);
 	uint32_t netId = 0;
-	if (!reader.u32(netId) || !reader.exhausted() || netId > m_newestNetId) return false;
+	if (!reader.u32(netId) || !reader.exhausted()) return false;
 	const auto entry = m_mirrored.find(netId);
 	if (entry != m_mirrored.end()) removeFromScene(entry->second.state.object());
-	return true;
+	return advanceStructure();
+}
+
+bool ReplicationSystem::advanceStructure() {
+	m_structure++;
+	const auto waiting = std::stable_partition(m_early.begin(), m_early.end(),
+			[this](const EarlyUpdates& updates) { return updates.structure > m_structure; });
+	std::vector<EarlyUpdates> due(
+			std::make_move_iterator(waiting), std::make_move_iterator(m_early.end()));
+	m_early.erase(waiting, m_early.end());
+	return std::all_of(due.begin(), due.end(), [this](const EarlyUpdates& updates) {
+		return receiveUpdates(updates.bytes.data(), updates.bytes.size());
+	});
 }
 
 bool ReplicationSystem::receiveUpdates(const uint8_t* data, size_t size) {
 	BitReader reader(data, size);
 	uint32_t tick = 0;
+	uint32_t structure = 0;
 	double tickSeconds = 0.0;
-	if (!reader.bits(tick, 32) || !readDouble(reader, tickSeconds)) return false;
+	if (!reader.bits(tick, 32) || !reader.bits(structure, 32) || !readDouble(reader, tickSeconds)) {
+		return false;
+	}
+	if (structure > m_structure) {
+		// The host counts this as delivered and will not repeat the values.
+		if (m_early.size() == kMaxEarlyUpdates) return false;
+		m_early.push_back({structure, std::vector<uint8_t>(data, data + size)});
+		return true;
+	}
 	while (reader.remainingBits() >= 8) {
 		uint32_t netId = 0;
 		uint32_t length = 0;
@@ -763,15 +983,8 @@ bool ReplicationSystem::receiveUpdates(const uint8_t* data, size_t size) {
 			} else if (!applyUpdate(entry->second, reader, tick, tickSeconds)) {
 				return false;
 			}
-		} else if (netId <= m_newestNetId) {
-			if (!skipBits(reader, length)) return false;  // already despawned
-		} else {
-			// The host counts this as delivered and will not repeat the values.
-			if (++m_earlyCount > kMaxEarlyUpdates) return false;
-			EarlyUpdate update{tick, tickSeconds, length, std::vector<uint8_t>((length + 7) / 8)};
-			BitWriter writer(update.bytes.data(), update.bytes.size());
-			if (!copyBits(reader, writer, length)) return false;
-			m_early[netId].push_back(std::move(update));
+		} else if (!skipBits(reader, length)) {
+			return false;  // despawned since
 		}
 		if (reader.remainingBits() != end) return false;
 	}
@@ -791,7 +1004,7 @@ bool ReplicationSystem::applyUpdate(
 		if (present && !reader.bits(words[word], bits[word])) return false;
 		changed[word] = present;
 	}
-	if (tick <= entity.tick) return true;  // early updates may be out of order
+	if (tick <= entity.tick) return true;
 	NetPose pose;
 	if (!EntityState::decodePose(words, pose) || !entity.state.applyFields(words, changed)) {
 		return false;
@@ -817,6 +1030,7 @@ void ReplicationSystem::present() {
 	m_serverSeconds = server;
 	for (auto& [netId, entity] : m_mirrored) {
 		NetPose pose;
+		entity.motion.discardBefore(m_shownSeconds);
 		if (!entity.motion.sample(m_shownSeconds, pose)) continue;
 		WorldObject& object = entity.state.object();
 		if (entity.prediction && findComponent<CharacterControllerComponent>(object) != nullptr) {

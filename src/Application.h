@@ -33,6 +33,8 @@ class AudioSystem;
 class NetSession;
 class RemoteCalls;
 class ReplicationSystem;
+class LocalPlaytest;
+class NetworkStatsPanel;
 class NetworkSystem;
 struct ApplicationConfig;
 
@@ -101,6 +103,24 @@ class Application {
 
 	/** Functions that machines of the session run on one another. Valid after start(). */
 	BIRD_NO_EXPORT RemoteCalls& getRemoteCalls();
+
+	/**
+	 * Starts further copies of this game that join as players, to try
+	 * multiplayer on one computer. Hosts for this computer only, unless a
+	 * session is already hosted. Copies load saved files, not unsaved edits.
+	 * Replaces an earlier playtest. Valid after start().
+	 * @param players Copies to start, 1 to 8.
+	 * @throws std::invalid_argument for another number.
+	 * @throws std::logic_error on a client, or when the session has a password.
+	 * @throws std::runtime_error when a copy cannot start.
+	 */
+	void startPlaytest(int players);
+	/** Ends the copies, and the session if startPlaytest() began it. */
+	void stopPlaytest();
+
+	/** Shows or hides players, delays, losses, and traffic. No effect when headless. */
+	void setNetworkStatsVisible(bool visible);
+	bool isNetworkStatsVisible() const { return m_networkStats != nullptr; }
 
 	/**
 	 * Advances the engine by exactly one frame. run() calls this in a loop
@@ -226,6 +246,8 @@ class Application {
 	GraphicsPipeline* m_graphicsPipeline = nullptr;	 // null when headless
 	UIManager* m_uiManager = nullptr;				 // null when headless
 	_own<NetworkSystem> m_networkSystem;
+	_own<LocalPlaytest> m_playtest;
+	_own<NetworkStatsPanel> m_networkStats;
 	_own<PhysicsServer> m_physicsServer;
 	_own<NavServer> m_navServer;
 	FixedStepClock m_physicsClock;

@@ -194,6 +194,22 @@ void hostChecksChanges() {
   _expectThrows('std::invalid_argument', () => player.health.value = 101);
   _expect(player.health.value == 75, 'refused value');
   player.aim.value = Vector3(0.5, -9, 0.123);
+
+  _expect(Net.rewind(1, () => 7) == 7, 'rewind returns the result');
+  try {
+    Net.rewind(1, () => throw const FormatException());
+  } on FormatException catch (_) {}
+  _expectThrows('std::logic_error',
+      () => Net.rewind(1, () => Net.rewind(1, () => 0)));
+  Net.rewind(1, () => 0); // the failures above left nothing open
+  Net.setViewDistance(player.object, 30);
+  _expectThrows('std::invalid_argument',
+      () => Net.setViewDistance(player.object, -1));
+  Net.setViewpoint(1, Vector3(1000, 0, 0)); // owners see their objects regardless
+  Net.setViewpoint(1, null);
+  _expectThrows('std::invalid_argument',
+      () => Net.simulateConditions(loss: 2));
+  Net.simulateConditions();
   player.alive.value = false;
 }
 

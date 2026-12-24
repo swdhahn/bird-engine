@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <random>
 #include <string>
@@ -12,9 +13,12 @@
 #include "../src/network/NetErrors.h"
 #include "../src/network/socket/MemoryHub.h"
 #include "../src/network/socket/NetSimulator.h"
+#include "../src/network/socket/SpscRing.h"
+#include "../src/network/socket/ThreadedUdpSocket.h"
 #include "../src/network/socket/UdpSocket.h"
 #include "../src/network/wire/BitBuffer.h"
 #include "../src/network/wire/Quantize.h"
+#include "../src/platform/ChildProcess.h"
 
 using namespace bird;
 
@@ -250,3 +254,80 @@ TEST(NetUdpSocket, DualStackSocketExchangesLoopbackDatagrams) {
 }
 
 }  // namespace
+
+TEST(SpscRing, HandsEverythingOverInOrderBetweenThreads) {
+	SpscRing<uint64_t> ring(64);
+	constexpr uint64_t kCount = 500000;
+	std::thread producer([&] {
+		for (uint64_t value = 1; value <= kCount;) {
+			if (uint64_t* slot = ring.back()) {
+				*slot = value++;
+				ring.push();
+			} else {
+				std::this_thread::yield();
+			}
+		}
+	});
+	uint64_t mistakes = 0;
+	for (uint64_t expected = 1; expected <= kCount;) {
+		if (const uint64_t* value = ring.front()) {
+			mistakes += *value == expected++ ? 0 : 1;
+			ring.pop();
+		} else {
+			std::this_thread::yield();
+		}
+	}
+	producer.join();
+	EXPECT_EQ(mistakes, 0u);
+	EXPECT_EQ(ring.front(), nullptr);
+	for (int index = 0; index < 64; index++) {
+		ASSERT_NE(ring.back(), nullptr);
+		ring.push();
+	}
+	EXPECT_EQ(ring.back(), nullptr);
+	EXPECT_THROW(SpscRing<int>(48), std::invalid_argument);
+}
+
+TEST(NetThreadedUdpSocket, KeepsABurstThatNobodyReads) {
+	ThreadedUdpSocket receiver("127.0.0.1");
+	UdpSocket sender("127.0.0.1");
+	// More than the system's own buffer of 1 MB holds.
+	constexpr uint32_t kCount = 2000;
+	uint8_t datagram[kNetMaxDatagram] = {};
+	for (uint32_t index = 0; index < kCount; index++) {
+		std::memcpy(datagram, &index, sizeof(index));
+		ASSERT_TRUE(sender.send(receiver.localEndpoint(), datagram, sizeof(datagram)));
+		if (index % 50 == 0) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	}
+	uint32_t received = 0;
+	uint32_t next = 0;
+	NetEndpoint from;
+	size_t size = 0;
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+	while (next < kCount && std::chrono::steady_clock::now() < deadline) {
+		if (!receiver.receive(from, datagram, sizeof(datagram), size)) {
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			continue;
+		}
+		uint32_t index = 0;
+		std::memcpy(&index, datagram, sizeof(index));
+		EXPECT_GE(index, next);
+		EXPECT_EQ(size, sizeof(datagram));
+		EXPECT_EQ(from, sender.localEndpoint());
+		next = index + 1;
+		received++;
+	}
+	EXPECT_GE(received, kCount * 99 / 100);
+	EXPECT_THROW(receiver.receive(from, datagram, 10, size), std::invalid_argument);
+}
+
+TEST(ChildProcess, RunsAProgramAndEndsWithItsOwner) {
+	const std::string self = platform::executablePath();
+	platform::ChildProcess brief(self, {"--gtest_filter=Nothing \"quoted\" at\\all\\"});
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+	while (brief.running() && std::chrono::steady_clock::now() < deadline) {
+		std::this_thread::sleep_for(std::chrono::milliseconds(5));
+	}
+	EXPECT_FALSE(brief.running());
+	EXPECT_THROW(platform::ChildProcess("no/such/program", {}), std::runtime_error);
+}

@@ -382,6 +382,22 @@ void PhysicsWorld::_removeCharacter(CharacterControllerComponent* character, boo
 	}
 }
 
+void PhysicsWorld::_displace(
+		const Component& collider, WorldVector3& position, Quaternion& rotation) {
+	if (m_stepping) throw std::logic_error("PhysicsWorld: bodies cannot be displaced in a step");
+	const JPH::BodyID id = ignoredBody(&collider);
+	if (id.IsInvalid()) return;
+	JPH::BodyInterface& bodies = m_impl->system.GetBodyInterface();
+	JPH::RVec3 previousPosition;
+	JPH::Quat previousRotation;
+	bodies.GetPositionAndRotation(id, previousPosition, previousRotation);
+	const bool upright = dynamic_cast<const CharacterControllerComponent*>(&collider) != nullptr;
+	bodies.SetPositionAndRotation(id, toJolt(position),
+			upright ? previousRotation : toJolt(rotation), JPH::EActivation::DontActivate);
+	position = toBirdWorld(previousPosition);
+	rotation = toBird(previousRotation);
+}
+
 void PhysicsWorld::_beginTeardown() {
 	m_impl->tearingDown = true;
 }

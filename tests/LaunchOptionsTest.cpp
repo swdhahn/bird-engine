@@ -67,3 +67,12 @@ TEST(LaunchOptions, RejectsMistakes) {
 				<< (arguments.empty() ? "no arguments" : arguments.back());
 	}
 }
+
+TEST(LaunchOptions, AFingerprintReplacesRememberedServers) {
+	const auto options = LaunchOptions::parse({"game", "--connect", "host", "--fingerprint", "ab"});
+	EXPECT_EQ(options.join->fingerprint, "ab");
+	EXPECT_TRUE(options.join->knownServersFile.empty());
+	const auto ordinary = LaunchOptions::parse({"game", "--connect", "host"});
+	EXPECT_FALSE(ordinary.join->knownServersFile.empty());
+	EXPECT_THROW(LaunchOptions::parse({"game", "--fingerprint", "ab"}), std::invalid_argument);
+}

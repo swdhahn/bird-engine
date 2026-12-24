@@ -16,6 +16,11 @@ struct NetConditions {
 	double jitterSeconds = 0.0;
 	double lossProbability = 0.0;
 	double duplicateProbability = 0.0;
+
+	bool perfect() const {
+		return latencySeconds == 0.0 && jitterSeconds == 0.0 && lossProbability == 0.0 &&
+			   duplicateProbability == 0.0;
+	}
 };
 
 /**
@@ -30,10 +35,16 @@ class NetSimulator final : public NetSocket {
 	/** @throws std::invalid_argument for a negative delay or a probability outside [0, 1]. */
 	NetSimulator(NetSocket& inner, const NetConditions& conditions, uint32_t seed);
 
+	/** @throws std::invalid_argument for a negative delay or a probability outside [0, 1]. */
+	static void requireValid(const NetConditions& conditions);
+
 	/** Replaces the fault model. Datagrams already in flight keep their schedule. */
 	void setConditions(const NetConditions& conditions);
 
-	/** Holds the datagram until update() reaches its delivery time. */
+	/**
+	 * Holds the datagram until update() reaches its delivery time. Perfect
+	 * conditions forward at once.
+	 */
 	bool send(const NetEndpoint& to, const uint8_t* data, size_t size) override;
 	bool receive(NetEndpoint& from, uint8_t* buffer, size_t capacity, size_t& size) override {
 		return m_inner.receive(from, buffer, capacity, size);

@@ -1,5 +1,6 @@
 #include "ServerSettings.h"
 
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -92,6 +93,16 @@ ServerSettings ServerSettings::fromJson(const std::string& text) {
 	if (!(settings.interpolationDelay >= 0.0f)) {
 		throw std::invalid_argument("ServerSettings: interpolationDelay must be >= 0");
 	}
+	settings.viewDistance =
+			static_cast<float>(requireNumber(*parsed, "viewDistance", settings.viewDistance));
+	if (!(settings.viewDistance >= 0.0f) || !std::isfinite(settings.viewDistance)) {
+		throw std::invalid_argument("ServerSettings: viewDistance must be >= 0");
+	}
+	settings.maxRewind =
+			static_cast<float>(requireNumber(*parsed, "maxRewind", settings.maxRewind));
+	if (!(settings.maxRewind >= 0.0f) || settings.maxRewind > 1.0f) {
+		throw std::invalid_argument("ServerSettings: maxRewind must be in [0, 1]");
+	}
 	return settings;
 }
 
@@ -109,6 +120,8 @@ std::string ServerSettings::toJson() const {
 	object.set("dedicated", dedicated);
 	object.set("timeoutSeconds", static_cast<double>(timeoutSeconds));
 	object.set("interpolationDelay", static_cast<double>(interpolationDelay));
+	object.set("viewDistance", static_cast<double>(viewDistance));
+	object.set("maxRewind", static_cast<double>(maxRewind));
 	return object.dump(2);
 }
 

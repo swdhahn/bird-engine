@@ -132,6 +132,8 @@ class ServerSignalScope {
 bird::ApplicationConfig configure(const bird::LaunchOptions& options) {
 	bird::ApplicationConfig config;
 	config.join = options.join;
+	config.application = options.application;
+	config.resourceDirectory = options.resourceDirectory;
 	if (options.passwordFile) {
 		config.join->password = bird::readPasswordFile(*options.passwordFile);
 	} else if (options.askPassword) {

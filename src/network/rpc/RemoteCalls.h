@@ -161,6 +161,8 @@ class RemoteCalls : private ReplicationSystem::CallPort {
 	/** Host: runs a checked call here, forwards it, or both. */
 	void distribute(uint32_t id, const Declaration& declaration, uint32_t caller, uint32_t netId,
 			const uint8_t* data, size_t size, const Invocation& invocation);
+	/** False when the recipient does not have the object called upon. */
+	bool reaches(const Waiting& call) const;
 	void enqueue(uint32_t recipient, uint32_t id, const Declaration& declaration, uint32_t caller,
 			uint32_t netId, const uint8_t* data, size_t size);
 

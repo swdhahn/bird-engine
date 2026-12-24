@@ -61,6 +61,8 @@ set(BIRD_PLATFORM_FILES
     src/platform/Clock.cpp
     src/platform/Log.h
     src/platform/Log.cpp
+    src/platform/ChildProcess.h
+    src/platform/ChildProcess.cpp
     src/platform/VFS.h
     src/platform/VFS.cpp)
 if(BIRD_PLATFORM STREQUAL "DESKTOP")
@@ -119,6 +121,10 @@ set(BIRD_FILES
     src/Application.h
     src/ApplicationConfig.h
     src/LaunchOptions.cpp
+    src/LocalPlaytest.cpp
+    src/LocalPlaytest.h
+    src/NetworkStatsPanel.cpp
+    src/NetworkStatsPanel.h
     src/LaunchOptions.h
     src/PasswordInput.cpp
     src/PasswordInput.h

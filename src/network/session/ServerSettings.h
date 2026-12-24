@@ -37,6 +37,16 @@ struct ServerSettings {
 	bool dedicated = false;
 	float timeoutSeconds = 10.0f;
 	float interpolationDelay = 0.1f;
+	/**
+	 * Metres within which a player receives an object; 0 is unlimited. Single
+	 * objects differ through ReplicationSystem::setViewDistance().
+	 */
+	float viewDistance = 0.0f;
+	/**
+	 * Most seconds that ReplicationSystem::rewind() goes back. More is fairer
+	 * to players on slow links, and less so to those they shoot at.
+	 */
+	float maxRewind = 0.3f;
 
 	/** Replaces the password. Empty removes the password. Takes tens of milliseconds. */
 	void setPassword(const std::string& password);

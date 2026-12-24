@@ -2648,6 +2648,8 @@ class MainScript : public bird::Script<bird::Scene> {
 	 * toolbar's Play button runs the game; Ctrl+S saves the scene as JSON.
 	 */
 	void startEditor(bird::Camera* camera) {
+		// Test players started by an editor inherit its environment.
+		if (bird::APPLICATION->getNetSession().role() == bird::NetRole::Client) return;
 		m_editor = std::make_unique<bird::editor::LevelEditor>(
 			bird::APPLICATION->getUIManager(), object(), camera, bird::APPLICATION);
 		bird::editor::SceneSerializationHooks hooks;

@@ -35,7 +35,9 @@ bool DartRuntime::init(bool startServiceIsolate, int servicePort) {
 
 	DartDllConfig config;
 	config.start_service_isolate = startServiceIsolate;
-	config.service_port = servicePort;
+	// The library starts the service whatever the flag says; only a negative
+	// port keeps that service from listening.
+	config.service_port = startServiceIsolate ? servicePort : -1;
 
 	if (!DartDll_Initialize(config)) {
 		m_lastError = "DartDll_Initialize failed";

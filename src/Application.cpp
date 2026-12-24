@@ -15,6 +15,8 @@
 #include "diagnostics/Logger.h"
 #include "diagnostics/Profiler.h"
 #include "events/EventBus.h"
+#include "LocalPlaytest.h"
+#include "NetworkStatsPanel.h"
 #include "network/NetworkSystem.h"
 #include "platform/Clock.h"
 #include "platform/Log.h"
@@ -157,6 +159,25 @@ void Application::openConfiguredSession() {
 	}
 }
 
+void Application::startPlaytest(int players) {
+	NetSession& session = getNetSession();
+	stopPlaytest();
+	m_playtest = _own_mk<LocalPlaytest>(session, *m_config, players);
+}
+
+void Application::stopPlaytest() {
+	m_playtest.reset();
+}
+
+void Application::setNetworkStatsVisible(bool visible) {
+	if (m_uiManager == nullptr || visible == isNetworkStatsVisible()) return;
+	if (visible) {
+		m_networkStats = _own_mk<NetworkStatsPanel>(*m_uiManager->getRoot());
+	} else {
+		m_networkStats.reset();
+	}
+}
+
 bool Application::isHeadless() const {
 	return m_config->headless;
 }
@@ -242,6 +263,10 @@ void Application::tick() {
 	// PROCESS SECTION
 	if (m_uiManager) {
 		PROFILE_SCOPE("UI");
+		if (m_networkStats) {
+			m_networkStats->update(m_networkSystem->session(), m_networkSystem->replication(),
+					frameTime);
+		}
 		m_uiManager->process(delta);
 	}
 	if (m_editorTickCallback) {
@@ -353,6 +378,8 @@ void Application::deinit() {
 	m_scene = nullptr;
 	m_navServer.reset();
 	m_physicsServer.reset();
+	m_playtest.reset();
+	m_networkStats.reset();
 	// Tells the peers goodbye; scripts may still have queued messages above.
 	m_networkSystem.reset();
 	// After the scene: destroyed objects cancel their own animations and

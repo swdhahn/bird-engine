@@ -59,6 +59,7 @@ LevelEditor::LevelEditor(UIManager* uiManager, Scene* rootScene, Camera* camera,
 
 		EditorToolbar::Callbacks cb;
 		cb.onPlay = [this] { play(); };
+		cb.onPlayNetworked = [this] { playNetworked(); };
 		cb.onPause = [this] { pause(); };
 		cb.onStop = [this] { stop(); };
 		cb.onToggleEditor = [this] { toggleEditPlay(); };
@@ -189,6 +190,16 @@ void LevelEditor::play() {
 	setMode(EditorMode::Play);
 }
 
+void LevelEditor::playNetworked(int clients) {
+	if (m_app == nullptr) return;
+	play();
+	try {
+		m_app->startPlaytest(clients);
+	} catch (const std::exception& error) {
+		if (m_toolbar) m_toolbar->setStatusText(error.what());
+	}
+}
+
 void LevelEditor::pause() {
 	if (m_mode == EditorMode::Play) {
 		setMode(EditorMode::Paused);
@@ -198,6 +209,7 @@ void LevelEditor::pause() {
 }
 
 void LevelEditor::stop() {
+	if (m_app != nullptr) m_app->stopPlaytest();
 	setMode(EditorMode::Edit);
 }
 

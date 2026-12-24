@@ -1,5 +1,8 @@
 #include "SnapshotInterpolator.h"
 
+#include <algorithm>
+#include <iterator>
+
 namespace bird {
 namespace {
 
@@ -18,13 +21,22 @@ void SnapshotInterpolator::holdUntil(double seconds) {
 	if (!m_samples.empty()) push(seconds, NetPose(m_samples.back().pose));
 }
 
-bool SnapshotInterpolator::sample(double seconds, NetPose& out) {
-	if (m_samples.empty()) return false;
+void SnapshotInterpolator::discardBefore(double seconds) {
 	while (m_samples.size() > 1 && m_samples[1].seconds <= seconds) m_samples.pop_front();
-	const Sample& before = m_samples.front();
+}
+
+bool SnapshotInterpolator::sample(double seconds, NetPose& out) const {
+	if (m_samples.empty()) return false;
+	auto next = std::upper_bound(m_samples.begin(), m_samples.end(), seconds,
+			[](double wanted, const Sample& sample) { return wanted < sample.seconds; });
+	if (next == m_samples.begin()) {
+		out = next->pose;
+		return true;
+	}
+	const Sample& before = *std::prev(next);
 	out = before.pose;
-	if (m_samples.size() == 1 || seconds <= before.seconds) return true;
-	const Sample& after = m_samples[1];
+	if (next == m_samples.end()) return true;
+	const Sample& after = *next;
 	const double span = after.seconds - before.seconds;
 	const double distance = glm::length(after.pose.position - before.pose.position);
 	if (distance > kTeleportSpeed * span) return true;

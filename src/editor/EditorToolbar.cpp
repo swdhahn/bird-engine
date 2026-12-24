@@ -93,6 +93,11 @@ EditorToolbar::EditorToolbar(UIObject* parentRoot, Callbacks callbacks)
 			 },
 			 "F5"),
 		 UIMenuItem::action(
+			 "Play With 2 Clients",
+			 [this] {
+				 if (m_callbacks.onPlayNetworked) m_callbacks.onPlayNetworked();
+			 }),
+		 UIMenuItem::action(
 			 "Pause",
 			 [this] {
 				 if (m_callbacks.onPause) m_callbacks.onPause();

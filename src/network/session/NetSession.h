@@ -14,6 +14,7 @@
 #include "../connection/NetConnection.h"
 #include "../crypto/Handshake.h"
 #include "../crypto/SecretString.h"
+#include "../socket/NetSimulator.h"
 #include "../socket/NetSocket.h"
 #include "KnownServers.h"
 #include "NetClock.h"
@@ -159,6 +160,16 @@ class NetSession {
 		return m_role == NetRole::Client ? m_clock.serverSeconds() : m_simulationSeconds;
 	}
 
+	/**
+	 * Degrades everything this machine sends, now and in later sessions, to
+	 * rehearse a poor connection. Set both ends to degrade both directions.
+	 * @throws std::invalid_argument for a negative delay or a probability outside [0, 1].
+	 */
+	void setSimulatedConditions(const NetConditions& conditions);
+	const NetConditions& simulatedConditions() const {
+		return m_conditions;
+	}
+
 	NetRole role() const {
 		return m_role;
 	}
@@ -261,7 +272,9 @@ class NetSession {
 
 	std::unique_ptr<NetSocket> m_ownedSocket;
 	NetSocket* m_injectedSocket = nullptr;
-	NetSocket* m_socket = nullptr;
+	/** Wraps whichever socket is in use. */
+	std::unique_ptr<NetSimulator> m_socket;
+	NetConditions m_conditions;
 	MessageHandler m_handler;
 	ReplicationHandler m_replicationHandler;
 

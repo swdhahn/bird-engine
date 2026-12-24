@@ -24,6 +24,7 @@
 #include <fcntl.h>
 #include <netdb.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -290,6 +291,16 @@ bool UdpSocket::send(const NetEndpoint& to, const uint8_t* data, size_t size) {
 	const auto sent = ::sendto(native(m_handle), reinterpret_cast<const char*>(data),
 			static_cast<int>(size), 0, reinterpret_cast<const sockaddr*>(&storage), length);
 	return sent >= 0 && static_cast<size_t>(sent) == size;
+}
+
+bool UdpSocket::waitReadable(int milliseconds) const {
+#if defined(_WIN32)
+	WSAPOLLFD state{native(m_handle), POLLRDNORM, 0};
+	return WSAPoll(&state, 1, milliseconds) != 0;
+#else
+	pollfd state{native(m_handle), POLLIN, 0};
+	return ::poll(&state, 1, milliseconds) != 0;
+#endif
 }
 
 bool UdpSocket::receive(NetEndpoint& from, uint8_t* buffer, size_t capacity, size_t& size) {

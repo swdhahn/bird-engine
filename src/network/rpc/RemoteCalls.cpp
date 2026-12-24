@@ -144,11 +144,17 @@ void RemoteCalls::enqueue(uint32_t recipient, uint32_t id, const Declaration& de
 	m_waiting.push_back({recipient, netId, declaration.options.channel, message.take()});
 }
 
+bool RemoteCalls::reaches(const Waiting& call) const {
+	return call.netId == 0 || m_session.role() != NetRole::Host ||
+		   m_replication._knows(call.recipient, call.netId);
+}
+
 void RemoteCalls::flush() {
 	followSession();
 	std::vector<Waiting> waiting;
 	waiting.swap(m_waiting);
 	for (const Waiting& call : waiting) {
+		if (!reaches(call)) continue;
 		m_replication._sendCall(
 				call.recipient, call.channel, call.message.data(), call.message.size());
 	}
@@ -164,6 +170,7 @@ void RemoteCalls::beforeDespawn(uint32_t netId) {
 	std::vector<Waiting> others;
 	for (Waiting& call : m_waiting) {
 		if (call.netId == netId) {
+			if (!reaches(call)) continue;
 			m_replication._sendCall(
 					call.recipient, call.channel, call.message.data(), call.message.size());
 		} else {
@@ -207,8 +214,8 @@ std::string RemoteCalls::receiveFromClient(uint32_t peerId, const uint8_t* data,
 	if (!header.u32(netId) || header.remaining() > kMaxArgumentBytes) return invalid;
 	const ArgumentBytes arguments(data, size, header);
 	WorldObject* object = netId == 0 ? nullptr : m_replication.find(netId);
-	if (netId != 0 && object == nullptr) {
-		// Despawned while the call was under way, unless it never existed.
+	if (netId != 0 && (object == nullptr || !m_replication._knows(peerId, netId))) {
+		// Despawned or out of view since the call was made, unless it never existed.
 		return m_replication._wasSpawned(netId) ? "" : invalid;
 	}
 	const NetworkIdentityComponent* identity = object == nullptr ? nullptr : NetworkIdentityComponent::find(*object);

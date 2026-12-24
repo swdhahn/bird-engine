@@ -6,7 +6,7 @@ Bird Engine hosts sessions in which one machine, the host, simulates the world a
 
 | Layer | Class | Duty |
 |---|---|---|
-| Socket | `NetSocket` | UDP datagrams; `MemoryHub` and `NetSimulator` replace them in tests |
+| Socket | `NetSocket` | UDP datagrams, received on a thread of their own; `MemoryHub` replaces them in tests |
 | Connection | `NetConnection` | Encryption, acknowledgement, reliable stream, congestion |
 | Session | `NetSession` | Hosting, joining, passwords, players, clock |
 | Replication | `ReplicationSystem` | Spawned objects, their fields, player input, prediction |
@@ -33,6 +33,20 @@ In C++, append `.replicated()` to a field in the component's registration, with 
 
 A field travels as words of at most 32 bits. The host compares words with those each client has acknowledged and sends only the difference, so a lost packet requires no repetition. One object's state may occupy 8000 bits. A hash of the field names and sizes reveals a client whose prefab differs.
 
+## Visibility
+
+`ServerSettings::viewDistance` limits what each player receives to objects near those that player owns. `setViewDistance()` overrides the limit for one object, 0 meaning everywhere, and `setViewpoint()` serves spectators. An object leaves view 10 % farther away than it enters, lest one on the edge flicker.
+
+An object out of view does not exist on that client, so no modified client can reveal what hides behind a wall far away. Likewise, calls upon an object reach only players who have that object. The host sorts objects into a grid once per tick, at O(n log n), and each client then costs only what stands nearby.
+
+Datagrams of updates state how many spawns and despawns preceded them. A client sets aside a datagram that overtook one of those, which keeps objects correct even when they leave and return on a poor link.
+
+## Fair Hits
+
+Players see others with a delay: the round trip plus the interpolation delay. `rewind(peerId, query)` places bodies and characters where that player saw them, runs `query`, and restores them. Only raycasts, shape casts, and overlaps are affected.
+
+Clients report the moment they display. The host accepts that report only within 0.15 s of the delay measured for the link, and never beyond `maxRewind`, so a false report gains little. A greater `maxRewind` favours players on slow links; the cost falls upon their targets, who may be hit just after reaching cover.
+
 ## Player Input
 
 A component that implements `NetworkInputSource` steers its object. C++ derives from `PlayerInputComponent<Input>`; Dart overrides `inputTypes`, `sampleInput`, and `simulate` in a `NetworkScript`. An input occupies at most 32 bytes per fixed step. With a `CharacterControllerComponent` on the object, the owner's machine predicts the movement and reconciles that prediction with the host's result.
@@ -56,6 +70,18 @@ Dart describes types (`NetInt`, `NetVector3`, and so forth), while `NetValueType
 | A call handler throws on the host, for a client's call | That client is removed |
 | A call handler throws otherwise | The error is logged |
 
+## Threads
+
+`ThreadedUdpSocket` receives on a thread of its own, so a slow frame does not overflow the system's buffer. That thread handles opaque bytes only and hands them over through a lock-free ring (`SpscRing`). Decryption, game logic, and sending remain on the main thread.
+
+## Trying a Game
+
+- **Test players:** `Application::startPlaytest(n)` starts copies of the running game that join by themselves, on this computer only. The level editor offers the same under *Simulation*, *Play With 2 Clients*. The copies know the server's key through `--fingerprint` and end with their host.
+- **Statistics:** `Application::setNetworkStatsVisible(true)` shows delays, losses, traffic, and how many objects each player sees.
+- **Poor connections:** `NetSession::setSimulatedConditions()` adds delay, jitter, loss, and duplicates to whatever this machine sends. Set both ends to degrade both directions.
+
 ## Tests
 
 `Net*` suites run against a simulated network with loss, delay, and reordering, always from fixed seeds. `DartNetwork` drives a host and a client whose scripts share one isolate; `_setDartNetwork()` selects the machine.
+
+`NetReplication.ACrowdedServerKeepsItsTick` guards the cost of a server: 32 players among 500 moving objects, with a view distance of 60 m. An optimized build measured 0.35 ms per tick and 12 KB/s per player on the development computer.

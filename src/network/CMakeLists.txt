@@ -2,12 +2,17 @@
 add_library(
   network OBJECT
   NetErrors.h
+  NetStatsReport.h
+  NetStatsReport.cpp
   NetworkSystem.h
   NetworkSystem.cpp
   socket/NetEndpoint.h
   socket/NetSocket.h
   socket/UdpSocket.h
   socket/UdpSocket.cpp
+  socket/SpscRing.h
+  socket/ThreadedUdpSocket.h
+  socket/ThreadedUdpSocket.cpp
   socket/MemoryHub.h
   socket/MemoryHub.cpp
   socket/NetSimulator.h
@@ -28,6 +33,8 @@ add_library(
   replication/SnapshotInterpolator.cpp
   replication/NetworkIdentityComponent.h
   replication/NetworkInputComponent.h
+  replication/InterestGrid.h
+  replication/InterestGrid.cpp
   replication/InputQueue.h
   replication/InputQueue.cpp
   replication/PredictedMotion.h

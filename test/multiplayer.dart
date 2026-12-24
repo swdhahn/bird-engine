@@ -4,7 +4,8 @@
 /// Join:                Bird test/multiplayer.dart "" --connect 127.0.0.1 --name Ada
 /// Dedicated server:    Bird test/multiplayer.dart "" --server server.json
 ///
-/// Controls: WASD to move, Space to jump, E to change colour.
+/// Controls: WASD to move, Space to jump, E to change colour, F3 for network
+/// statistics.
 library;
 
 import 'dart:ffi' as ffi;
@@ -113,6 +114,7 @@ class Game extends BirdScript<Camera> {
   final UILabel _status;
   String _message = '';
   bool _colourHeld = false;
+  bool _statisticsHeld = false;
 
   @override
   Camera wrapHost(ffi.Pointer<ffi.Void> ptr) =>
@@ -148,6 +150,12 @@ class Game extends BirdScript<Camera> {
     final offline = Net.role == NetRole.offline;
     _menu.setVisible(offline);
     _status.setText(offline ? _message : Net.players.values.join('   '));
+
+    final statisticsKey = inputManager!.getActionValue('statistics') > 0.5;
+    if (statisticsKey && !_statisticsHeld) {
+      application!.setNetworkStatsVisible(!application!.isNetworkStatsVisible());
+    }
+    _statisticsHeld = statisticsKey;
 
     final cube = _localCube();
     if (cube == null) return;
@@ -215,7 +223,8 @@ void appEntry(int sceneAddr) {
     ..addAction(Action('left')..addKey(KEY_A))
     ..addAction(Action('right')..addKey(KEY_D))
     ..addAction(Action('jump')..addKey(KEY_SPACE))
-    ..addAction(Action('colour')..addKey(KEY_E));
+    ..addAction(Action('colour')..addKey(KEY_E))
+    ..addAction(Action('statistics')..addKey(KEY_F3));
 
   final scene = sceneFromAddress(sceneAddr);
   _defineWorld();
@@ -256,6 +265,11 @@ void _addMenuAndCamera(Scene scene, UIManager ui) {
 
   menu.add(UIButton('Host')).setOnClick(() => attempt(() {
         Net.host(playerName: name.getText());
+        _addPlayer(Net.localPeerId);
+      }));
+  // Two more windows join by themselves; closing this one closes them.
+  menu.add(UIButton('Try with 2 test players')).setOnClick(() => attempt(() {
+        application!.startPlaytest(2);
         _addPlayer(Net.localPeerId);
       }));
   menu.add(UIButton('Join')).setOnClick(() => attempt(

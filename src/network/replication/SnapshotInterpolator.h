@@ -12,6 +12,8 @@ namespace bird {
  *
  * Beyond the newest pose the object holds still: guessing onward would carry
  * an object that just stopped through walls.
+ *
+ * The host keeps one as well, to know what a client saw at some moment.
  */
 class SnapshotInterpolator {
    public:
@@ -28,11 +30,13 @@ class SnapshotInterpolator {
 	void holdUntil(double seconds);
 
 	/**
-	 * Computes the pose at a time and discards poses no longer needed.
-	 * Calls must not go back in time.
+	 * Computes the pose at a time. Before the oldest known pose, that pose.
 	 * @return False while no pose is known.
 	 */
-	bool sample(double seconds, NetPose& out);
+	bool sample(double seconds, NetPose& out) const;
+
+	/** Discards poses that no sample at or after `seconds` needs. */
+	void discardBefore(double seconds);
 
    private:
 	struct Sample {

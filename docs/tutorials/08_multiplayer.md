@@ -6,7 +6,7 @@ This tutorial builds the core of [`test/multiplayer.dart`](../../test/multiplaye
 
 ## Step 1: Try the Sample
 
-Start one window and press **Host**. Then start another and press **Join**:
+Start the game and press **Try with 2 test players**: two more windows open and join by themselves. Alternatively, press **Host** in one window and **Join** in another:
 
 ```bash
 ./build/Bird test/multiplayer.dart ""
@@ -173,6 +173,53 @@ Events.subscribe('net.disconnected', (event) => status.setText('${event['reason'
 - `Net.join` remembers each server's identity in `known_servers.txt` and refuses an impostor on later visits. For certainty on the first visit, include `Net.serverFingerprint` in the invitation and pass that text as `fingerprint`.
 - Set `gameId` to a name and version, such as `'chess-2'`, so that mismatched games refuse one another.
 - Dart cannot erase a string from memory. For the strictest handling of a password, use `--ask-password`.
+
+---
+
+## Step 8: Judge Shots Fairly
+
+A player aims at what the screen shows, which lies a moment in the past. Without help, a shot at a running opponent therefore misses. Let the host look back:
+
+```dart
+shoot = Net.declareCall('shoot',
+    types: const [NetVector3.range(-1, 1, 0.001)],
+    callsPerSecond: 5,
+    handler: (call, arguments) {
+      final shooter = call.object!;
+      final direction = arguments[0] as Vector3;
+      if (direction.length < 0.5) return; // never trust an argument
+      final eye = shooter.getWorldPosition() + Vector3(0, 1.6, 0);
+      final hit = Net.rewind(call.caller,
+          () => world.raycast(eye, direction, 100, 0x7f, ownCharacter(shooter)));
+      final victim = hit?.object;
+      if (victim != null) scriptOf<Player>(victim)?.health.value -= 10;
+    });
+```
+
+Take the origin of the shot from the host's own knowledge, as above, and never from the client.
+
+---
+
+## Step 9: Hide What Is Far Away
+
+```dart
+Net.host(viewDistance: 80); // metres from any object the player owns
+Net.setViewDistance(scoreboard, 0); // visible everywhere
+Net.setViewpoint(spectator, cameraPosition); // for players without an object
+```
+
+Objects out of range do not exist on that client. This saves traffic and defeats cheats that look through walls at a distance. Consequently, `Net.find` may return null at any time, and `init()` runs anew whenever an object returns.
+
+---
+
+## Step 10: Rehearse Poor Connections
+
+A game that runs well on one computer may fail across an ocean. Simulate the distance on every machine, and watch the figures:
+
+```dart
+Net.simulateConditions(latency: 0.05, jitter: 0.02, loss: 0.02);
+application!.setNetworkStatsVisible(true);
+```
 
 ---
 

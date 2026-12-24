@@ -10,7 +10,8 @@
 - [x] Phase 3: replicated component fields and `ReplicationSystem`, with the departures listed there
 - [x] Phase 4: player input, prediction of characters, and remote calls
 - [x] Phase 5: the Dart interface, with the departures listed there, and documentation
-- [ ] Phase 6: scale, fairness, tooling
+- [x] Phase 6: scale, fairness, tooling, with the departures listed there
+- [ ] Packet capture and replay: awaits a decision, because a capture stores decrypted traffic
 
 ## Context
 
@@ -394,7 +395,17 @@ Departures from this outline:
 
 Interest grid and relevancy; `LagCompensator`; network thread with SPSC rings; statistics overlay;
 runtime simulator controls; editor "host plus N clients" launcher (separate processes); packet
-capture and replay. Deferred beyond this roadmap: NAT traversal and relay, LAN discovery, server
+capture and replay.
+
+Departures from this outline:
+
+- `ReplicationSystem::rewind()` replaces a `LagCompensator`. The history consists of the same
+  `SnapshotInterpolator` that clients display from, so both compute the same past.
+- The network thread only receives. Sending never blocks, and encryption stays on the main thread:
+  a full server spends 0.35 ms per tick there, too little to justify sharing keys between threads.
+- Dart games no longer open the VM's debugging port (127.0.0.1:5858).
+
+Deferred beyond this roadmap: NAT traversal and relay, LAN discovery, server
 browser, host migration, session resumption.
 
 ## Verification

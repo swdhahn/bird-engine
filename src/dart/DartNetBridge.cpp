@@ -163,7 +163,7 @@ void bird_net_register_callbacks(BirdDartNetCallFn onCall, BirdDartNetFieldFn on
 
 void bird_net_host(const char* name, const char* playerName, const char* bindAddress, int32_t port,
 		int32_t maxPlayers, float tickRate, const char* scene, const char* password,
-		const char* gameId, const char* identityFile) {
+		const char* gameId, const char* identityFile, float viewDistance, float maxRewind) {
 	guarded([&] {
 		ServerSettings settings;
 		settings.name = textOf(name);
@@ -174,6 +174,8 @@ void bird_net_host(const char* name, const char* playerName, const char* bindAdd
 		settings.scene = textOf(scene);
 		settings.gameId = textOf(gameId);
 		settings.identityFile = textOf(identityFile);
+		settings.viewDistance = viewDistance;
+		settings.maxRewind = maxRewind;
 		const SecretString secret(password);
 		settings.setPassword(secret.text());
 		session().host(settings, textOf(playerName));
@@ -287,6 +289,30 @@ bool bird_net_identity(void* object, uint32_t* out) {
 		out[3] = identity->isLocallyOwned() ? 1u : 0u;
 		return true;
 	});
+}
+
+void bird_net_set_view_distance(void* object, float metres) {
+	guarded([&] { replication().setViewDistance(&objectOf(object), metres); });
+}
+
+void bird_net_set_viewpoint(uint32_t peerId, const double* position) {
+	guarded([&] {
+		std::optional<WorldVector3> viewpoint;
+		if (position != nullptr) viewpoint.emplace(position[0], position[1], position[2]);
+		replication().setViewpoint(peerId, viewpoint);
+	});
+}
+
+void bird_net_begin_rewind(uint32_t peerId) {
+	guarded([&] { replication().beginRewind(peerId); });
+}
+
+void bird_net_end_rewind(void) {
+	guarded([&] { replication().endRewind(); });
+}
+
+void bird_net_simulate(double latency, double jitter, double loss, double duplicates) {
+	guarded([&] { session().setSimulatedConditions({latency, jitter, loss, duplicates}); });
 }
 
 void bird_net_declare_call(int32_t callIndex, const char* name, const BirdNetType* types,

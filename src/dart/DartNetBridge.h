@@ -57,7 +57,8 @@ BIRD_DART_NET_API void bird_net_register_callbacks(BirdDartNetCallFn onCall,
 // Session
 BIRD_DART_NET_API void bird_net_host(const char* name, const char* playerName,
 		const char* bindAddress, int32_t port, int32_t maxPlayers, float tickRate,
-		const char* scene, const char* password, const char* gameId, const char* identityFile);
+		const char* scene, const char* password, const char* gameId, const char* identityFile,
+		float viewDistance, float maxRewind);
 BIRD_DART_NET_API void bird_net_join(const char* host, int32_t port, const char* playerName,
 		const char* password, const char* gameId, const char* fingerprint,
 		const char* knownServersFile);
@@ -85,6 +86,16 @@ BIRD_DART_NET_API void bird_net_despawn(void* object);
 BIRD_DART_NET_API void* bird_net_find(uint32_t netId);
 /** Writes net id, owner, authority, and local ownership. @return False when not replicated. */
 BIRD_DART_NET_API bool bird_net_identity(void* object, uint32_t* out);
+
+/** @param metres 0 shows the object to everyone. */
+BIRD_DART_NET_API void bird_net_set_view_distance(void* object, float metres);
+/** @param position x, y, z, or null to look from the player's objects again. */
+BIRD_DART_NET_API void bird_net_set_viewpoint(uint32_t peerId, const double* position);
+/** Every begin that records no error needs one end. */
+BIRD_DART_NET_API void bird_net_begin_rewind(uint32_t peerId);
+BIRD_DART_NET_API void bird_net_end_rewind(void);
+BIRD_DART_NET_API void bird_net_simulate(
+		double latency, double jitter, double loss, double duplicates);
 
 // Remote calls
 BIRD_DART_NET_API void bird_net_declare_call(int32_t callIndex, const char* name,

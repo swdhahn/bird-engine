@@ -44,7 +44,7 @@ void parseAddress(const std::string& text, JoinSettings& join) {
 const char* LaunchOptions::usage() {
 	return "Usage: Bird <app_library | script.dart | script.dill> [resource_directory] "
 		   "[--server settings.json | --connect host[:port] [--name player] [--game-id id] "
-		   "[--ask-password | --password-file file]]";
+		   "[--fingerprint key] [--ask-password | --password-file file]]";
 }
 
 LaunchOptions LaunchOptions::parse(const std::vector<std::string>& arguments) {
@@ -66,7 +66,7 @@ LaunchOptions LaunchOptions::parse(const std::vector<std::string>& arguments) {
 		}
 		const bool known = argument == "--server" || argument == "--connect" ||
 						   argument == "--name" || argument == "--game-id" ||
-						   argument == "--password-file";
+						   argument == "--password-file" || argument == "--fingerprint";
 		if (!known) throw std::invalid_argument("unknown option " + argument);
 		if (index + 1 == arguments.size() || arguments[index + 1].empty()) {
 			throw std::invalid_argument(argument + " needs a value");
@@ -79,6 +79,10 @@ LaunchOptions LaunchOptions::parse(const std::vector<std::string>& arguments) {
 			connect = true;
 		} else if (argument == "--password-file") {
 			options.passwordFile = value;
+		} else if (argument == "--fingerprint") {
+			join.fingerprint = value;
+			// The invitation proves who the server is, so nothing needs remembering.
+			join.knownServersFile.clear();
 		} else {
 			(argument == "--name" ? join.playerName : join.gameId) = value;
 			describesPlayer = true;
@@ -93,6 +97,9 @@ LaunchOptions LaunchOptions::parse(const std::vector<std::string>& arguments) {
 	}
 	if (describesPlayer && !connect) {
 		throw std::invalid_argument("--name and --game-id require --connect");
+	}
+	if (!join.fingerprint.empty() && !connect) {
+		throw std::invalid_argument("--fingerprint requires --connect");
 	}
 	if ((options.askPassword || options.passwordFile) && !connect) {
 		throw std::invalid_argument("--ask-password and --password-file require --connect");

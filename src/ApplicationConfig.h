@@ -2,6 +2,7 @@
 #define BIRD_APPLICATIONCONFIG_H
 
 #include <optional>
+#include <string>
 
 #include "network/session/NetSession.h"
 #include "network/session/ServerSettings.h"
@@ -19,6 +20,9 @@ struct ApplicationConfig {
 	std::optional<ServerSettings> server;
 	/** Joins this session from the start. Excludes `server`. */
 	std::optional<JoinSettings> join;
+	/** Game library or script, as given on the command line; test players run the same. */
+	std::string application;
+	std::string resourceDirectory;
 };
 
 }  // namespace bird

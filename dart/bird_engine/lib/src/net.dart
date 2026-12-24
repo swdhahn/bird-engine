@@ -14,9 +14,9 @@ typedef _Values = ffi.Pointer<NativeNetValue>;
 
 late final _host = b.nativeLib.lookupFunction<
     ffi.Void Function(_Text, _Text, _Text, ffi.Int32, ffi.Int32, ffi.Float,
-        _Text, _Text, _Text, _Text),
+        _Text, _Text, _Text, _Text, ffi.Float, ffi.Float),
     void Function(_Text, _Text, _Text, int, int, double, _Text, _Text, _Text,
-        _Text)>('bird_net_host');
+        _Text, double, double)>('bird_net_host');
 late final _join = b.nativeLib.lookupFunction<
     ffi.Void Function(_Text, ffi.Int32, _Text, _Text, _Text, _Text, _Text),
     void Function(
@@ -61,6 +61,21 @@ late final _find = b.nativeLib
 late final _identity = b.nativeLib.lookupFunction<
     ffi.Bool Function(_Handle, ffi.Pointer<ffi.Uint32>),
     bool Function(_Handle, ffi.Pointer<ffi.Uint32>)>('bird_net_identity');
+late final _setViewDistance = b.nativeLib.lookupFunction<
+    ffi.Void Function(_Handle, ffi.Float),
+    void Function(_Handle, double)>('bird_net_set_view_distance');
+late final _setViewpoint = b.nativeLib.lookupFunction<
+    ffi.Void Function(ffi.Uint32, ffi.Pointer<ffi.Double>),
+    void Function(int, ffi.Pointer<ffi.Double>)>('bird_net_set_viewpoint');
+late final _beginRewind = b.nativeLib
+    .lookupFunction<ffi.Void Function(ffi.Uint32), void Function(int)>(
+        'bird_net_begin_rewind');
+late final _endRewind = b.nativeLib
+    .lookupFunction<ffi.Void Function(), void Function()>(
+        'bird_net_end_rewind');
+late final _simulate = b.nativeLib.lookupFunction<
+    ffi.Void Function(ffi.Double, ffi.Double, ffi.Double, ffi.Double),
+    void Function(double, double, double, double)>('bird_net_simulate');
 late final _declareCall = b.nativeLib.lookupFunction<
     ffi.Void Function(ffi.Int32, _Text, ffi.Pointer<NativeNetType>, ffi.Int32,
         ffi.Int32, ffi.Bool, ffi.Bool, ffi.Float),
@@ -186,7 +201,11 @@ abstract final class Net {
   ///
   /// The server's key is kept in [identityFile], created on first use. Players
   /// who return recognize the server by that key, so keep the file private; an
-  /// empty path makes a throwaway key. Throws a [b.BirdNativeException] when a
+  /// empty path makes a throwaway key.
+  ///
+  /// With a [viewDistance], in metres, players receive only objects that near
+  /// to one they own; see [setViewDistance]. [maxRewind] bounds [rewind], in
+  /// seconds. Throws a [b.BirdNativeException] when a
   /// session is already active, a setting is invalid, or the port is taken.
   static void host({
     String name = 'Bird Server',
@@ -199,6 +218,8 @@ abstract final class Net {
     String password = '',
     String gameId = '',
     String identityFile = 'server.key',
+    double viewDistance = 0.0,
+    double maxRewind = 0.3,
   }) {
     using((arena) => _withSecret(password, arena, (secret) {
           _Text text(String value) => value.toNativeUtf8(allocator: arena);
@@ -212,7 +233,9 @@ abstract final class Net {
               text(scene),
               secret,
               text(gameId),
-              text(identityFile)));
+              text(identityFile),
+              viewDistance,
+              maxRewind));
         }));
   }
 
@@ -310,6 +333,54 @@ abstract final class Net {
   /// Removes a spawned object everywhere. Throws on a client.
   static void despawn(WorldObject object) =>
       _checked(() => _despawn(object.handle));
+
+  /// Host only: how near a player must be to receive [object], instead of the
+  /// session's view distance. 0 shows the object to everyone, wherever they
+  /// are. The owner always receives it.
+  static void setViewDistance(WorldObject object, double metres) =>
+      _checked(() => _setViewDistance(object.handle, metres));
+
+  /// Host only: where a player looks from, such as a spectator's camera. Null
+  /// returns to the objects the player owns.
+  static void setViewpoint(int peerId, Vector3? position) => using((arena) {
+        var place = ffi.nullptr.cast<ffi.Double>();
+        if (position != null) {
+          place = arena<ffi.Double>(3);
+          place[0] = position.x;
+          place[1] = position.y;
+          place[2] = position.z;
+        }
+        _checked(() => _setViewpoint(peerId, place));
+      });
+
+  /// Host only: runs [query] while bodies and characters stand where the player
+  /// [peerId] saw them, so that a shot hits what that player aimed at:
+  ///
+  /// ```dart
+  /// final hit = Net.rewind(call.caller, () => world.raycast(from, along, 100, 0x7f));
+  /// ```
+  ///
+  /// Affects raycasts, shape casts, and overlaps only; transforms keep their
+  /// present values. The player's own objects do not move.
+  static T rewind<T>(int peerId, T Function() query) {
+    _checked(() => _beginRewind(peerId));
+    try {
+      return query();
+    } finally {
+      _checked(_endRewind);
+    }
+  }
+
+  /// Degrades what this machine sends, to rehearse a poor connection. Times are
+  /// in seconds, [loss] and [duplicates] in fractions from 0 to 1. Call without
+  /// arguments to end the rehearsal.
+  static void simulateConditions({
+    double latency = 0.0,
+    double jitter = 0.0,
+    double loss = 0.0,
+    double duplicates = 0.0,
+  }) =>
+      _checked(() => _simulate(latency, jitter, loss, duplicates));
 
   /// The live object with this [netId], or null.
   static WorldObject? find(int netId) {

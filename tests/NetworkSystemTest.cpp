@@ -4,7 +4,9 @@
 #include <string>
 #include <vector>
 
+#include "LocalPlaytest.h"
 #include "events/EventBus.h"
+#include "network/NetStatsReport.h"
 #include "network/NetworkSystem.h"
 #include "network/socket/MemoryHub.h"
 
@@ -124,4 +126,52 @@ TEST(NetworkSystem, TransmitsAtTheTickRate) {
 		pair.run(1.0 / 240.0);
 	}
 	EXPECT_NEAR(pair.host.socket.sent - before, 40, 2);
+}
+
+TEST(NetStatsReport, DescribesEveryRole) {
+	EventBus events;
+	MemoryHub hub;
+	auto socket = hub.open();
+	NetworkSystem system(events, *socket);
+	NetStatsReport report;
+	EXPECT_EQ(report.describe(system.session(), system.replication(), 0.0).front(),
+			"Network: offline");
+	system.session().host(ServerSettings());
+	system.session().setSimulatedConditions({0.05, 0.02, 0.1, 0.0});
+	const auto lines = report.describe(system.session(), system.replication(), 1.0);
+	ASSERT_EQ(lines.size(), 3u);
+	EXPECT_EQ(lines[0], "Host, players: 1, objects: 0");
+	EXPECT_EQ(lines[2], "Simulating 50 to 70 ms, 10.0% loss");
+	EXPECT_THROW(system.session().setSimulatedConditions({-1.0, 0.0, 0.0, 0.0}),
+			std::invalid_argument);
+	EXPECT_EQ(system.session().simulatedConditions().latencySeconds, 0.05);
+}
+
+TEST(LocalPlaytest, RefusesWhatCannotWork) {
+	MemoryHub hub;
+	auto socket = hub.open();
+	NetSession session(*socket);
+	ApplicationConfig config;
+	EXPECT_THROW(LocalPlaytest(session, config, 1), std::logic_error) << "nothing to start";
+	config.application = "game";
+	EXPECT_THROW(LocalPlaytest(session, config, 0), std::invalid_argument);
+	EXPECT_THROW(LocalPlaytest(session, config, 9), std::invalid_argument);
+	EXPECT_EQ(session.role(), NetRole::Offline);
+	ServerSettings settings;
+	settings.passwordHash = "any";
+	session.host(settings);
+	EXPECT_THROW(LocalPlaytest(session, config, 1), std::logic_error);
+	EXPECT_EQ(session.role(), NetRole::Host) << "not its session to end";
+}
+
+TEST(ServerSettings, ChecksVisibilityAndRewind) {
+	const ServerSettings settings =
+			ServerSettings::fromJson(R"({"viewDistance": 80, "maxRewind": 0.2})");
+	EXPECT_EQ(settings.viewDistance, 80.0f);
+	EXPECT_EQ(settings.maxRewind, 0.2f);
+	EXPECT_EQ(ServerSettings::fromJson(settings.toJson()).viewDistance, 80.0f);
+	for (const char* text : {R"({"viewDistance": -1})", R"({"maxRewind": 1.5})",
+				 R"({"maxRewind": -0.1})", R"({"maxRewind": "long"})"}) {
+		EXPECT_THROW(ServerSettings::fromJson(text), std::invalid_argument) << text;
+	}
 }

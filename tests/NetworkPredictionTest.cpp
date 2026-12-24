@@ -1,10 +1,13 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <deque>
 #include <functional>
 #include <memory>
 #include <random>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -316,6 +319,8 @@ TEST_F(NetPrediction, OnlyTheOwnerSteers) {
 	writer.bits(3, 8);	// inputs
 	writer.varU32(1);	// the first player's walker
 	writer.bits(1000000, 32);
+	writer.bits(0, 32);	 // display time
+	writer.bits(0, 32);
 	writer.bits(0, 3);
 	writer.boolean(false);
 	writer.bits(17, 9);
@@ -436,4 +441,104 @@ TEST(QuantizedRange, KeepsZeroOfASymmetricRange) {
 		const QuantizedRange range(-1.0f, 1.0f, precision);
 		EXPECT_EQ(range.decode(range.encode(0.0f)), 0.0f) << precision;
 	}
+}
+
+TEST_F(NetPrediction, RewindingHitsWhatThePlayerSaw) {
+	// Two targets run across the view, a character and a physics body.
+	WorldObject runner;
+	runner.addComponent(_own_mk<CharacterControllerComponent>());
+	PrefabManager::get()->registerPrefabFromEntity("runner", &runner);
+	RigidBodySettings carried;
+	carried.motionType = MotionType::Kinematic;
+	WorldObject crate;
+	crate.addComponent(_own_mk<RigidBodyComponent>(CollisionShape::box(Vector3(0.3f)), carried));
+	PrefabManager::get()->registerPrefabFromEntity("crate", &crate);
+	settings.maxRewind = 0.5f;
+	start(1, kBadLink);
+	keyboard = [] { return WalkInput{}; };	// reports what is on display
+
+	const uint32_t shooter = player().system.session().localPeerId();
+	const struct {
+		const char* prefab;
+		double depth;
+		float height;
+	} targets[] = {{"runner", 20.0, 0.9f}, {"crate", 40.0, 0.0f}};
+	WorldObject* real[2];
+	uint32_t ids[2];
+	for (int index = 0; index < 2; index++) {
+		real[index] = host().replication().spawn(targets[index].prefab,
+				WorldVector3(-30.0, index == 0 ? 0.05 : 0.5, targets[index].depth));
+		ids[index] = NetworkIdentityComponent::find(*real[index])->getNetId();
+	}
+	const float speed = 8.0f;
+	const double begun = now;
+	const auto drive = [&] {
+		characterOf(real[0])->setMoveVelocity(Vector3(speed, 0.0f, 0.0f));
+		real[1]->setWorldPosition(WorldVector3(-30.0 + (now - begun) * speed, 0.5, 40.0));
+	};
+	run(2.0, drive);
+
+	PhysicsWorld* world = host().scene.getPhysicsWorld();
+	int fairHits[2] = {};
+	int plainHits[2] = {};
+	int shots = 0;
+	// What was displayed at each moment: a shot arrives half a round trip later.
+	std::deque<std::array<WorldVector3, 2>> displayed;
+	const auto shoot = [&](int index, const WorldVector3& aim) {
+		const WorldVector3 from(aim.x, aim.y + targets[index].height, targets[index].depth - 5.0);
+		const auto hit = world->raycast(from, Vector3(0.0f, 0.0f, 1.0f), 10.0f);
+		return hit && hit->object == real[index];
+	};
+	run(4.0, [&] {
+		drive();
+		displayed.push_back({player().replication().find(ids[0])->getWorldPosition(),
+				player().replication().find(ids[1])->getWorldPosition()});
+		// The link takes 0.1 to 0.12 s, and transmission waits for the tick.
+		if (displayed.size() <= 8) return;
+		const auto aim = displayed.front();
+		displayed.pop_front();
+		shots++;
+		for (int index = 0; index < 2; index++) {
+			const WorldVector3 before = real[index]->getWorldPosition();
+			plainHits[index] += shoot(index, aim[static_cast<size_t>(index)]) ? 1 : 0;
+			host().replication().rewind(shooter, [&] {
+				fairHits[index] += shoot(index, aim[static_cast<size_t>(index)]) ? 1 : 0;
+				EXPECT_EQ(real[index]->getWorldPosition(), before) << "transforms stay";
+			});
+			EXPECT_FALSE(shoot(index, aim[static_cast<size_t>(index)])) << "everything returned";
+		}
+	});
+	for (int index = 0; index < 2; index++) {
+		EXPECT_EQ(plainHits[index], 0) << "the target has long moved on";
+		EXPECT_GT(fairHits[index], shots * 9 / 10) << targets[index].prefab;
+	}
+}
+
+TEST_F(NetPrediction, RewindingHasLimits) {
+	settings.maxRewind = 0.2f;
+	start(1, kBadLink);
+	keyboard = [] { return WalkInput{}; };
+	run(1.0);
+	ReplicationSystem& replication = host().replication();
+	const uint32_t shooter = player().system.session().localPeerId();
+	const double serverNow = host().system.session().serverSeconds();
+	// The true delay is about 0.3 s: more than this server grants.
+	EXPECT_NEAR(replication.viewSeconds(shooter), serverNow - 0.2, 1.0e-6);
+	EXPECT_EQ(replication.viewSeconds(kHostPeerId), serverNow);
+	EXPECT_EQ(replication.viewSeconds(99), serverNow);
+
+	replication.rewind(shooter, [&] {
+		EXPECT_THROW(replication.rewind(shooter, [] {}), std::logic_error);
+	});
+	EXPECT_THROW(replication.rewind(shooter, [] { throw std::runtime_error("query"); }),
+			std::runtime_error);
+	int runs = 0;
+	replication.rewind(shooter, [&] { runs++; });
+	player().replication().rewind(kHostPeerId, [&] { runs++; });
+	EXPECT_EQ(runs, 2);
+
+	WorldObject* removed = replication.spawn("walker", WorldVector3(5.0, 0.05, 0.0));
+	run(1.0, [&] { characterOf(removed)->setMoveVelocity(Vector3(5.0f, 0.0f, 0.0f)); });
+	replication.rewind(shooter, [&] { replication.despawn(removed); });
+	run(0.2);
 }

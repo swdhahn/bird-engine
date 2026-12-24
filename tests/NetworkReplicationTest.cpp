@@ -1,6 +1,8 @@
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <limits>
 #include <memory>
 #include <random>
@@ -9,6 +11,7 @@
 
 #include "events/EventBus.h"
 #include "network/NetworkSystem.h"
+#include "network/replication/InterestGrid.h"
 #include "network/replication/NetworkIdentityComponent.h"
 #include "network/socket/MemoryHub.h"
 #include "network/socket/NetSimulator.h"
@@ -503,6 +506,175 @@ TEST_F(NetReplication, SurvivesDamagedData) {
 		run(0.04);
 	}
 	EXPECT_GT(endings, 100);
+}
+
+TEST(InterestGrid, FindsEveryPointWithinReach) {
+	std::mt19937 random(11);
+	std::uniform_real_distribution<double> place(-500.0, 500.0);
+	std::vector<WorldVector3> points{{1.0e300, 0.0, -1.0e300}};
+	for (int index = 0; index < 2000; index++) {
+		points.emplace_back(place(random), place(random), place(random));
+	}
+	InterestGrid grid;
+	grid.rebuild(60.0, points);
+	for (int query = 0; query < 50; query++) {
+		const WorldVector3 center(place(random), place(random), place(random));
+		std::vector<int> visits(points.size());
+		size_t examined = 0;
+		grid.visitNear(center, [&](size_t index) {
+			visits[index]++;
+			examined++;
+		});
+		for (size_t index = 0; index < points.size(); index++) {
+			EXPECT_LE(visits[index], 1);
+			if (glm::length(points[index] - center) <= 60.0) EXPECT_EQ(visits[index], 1);
+		}
+		EXPECT_LT(examined, 200u) << "the grid saved nothing";
+	}
+	EXPECT_THROW(grid.rebuild(0.0, points), std::invalid_argument);
+}
+
+TEST_F(NetReplication, PlayersReceiveOnlyWhatIsNear) {
+	Machine& server = add();
+	Machine& ada = add();
+	Machine& bob = add();
+	settings.viewDistance = 50.0f;
+	host();
+	join(ada);
+	run(0.5);
+	join(bob);
+	run(0.5);
+	WorldObject* adas = server.replication().spawn("actor", WorldVector3(0.0), {1, 0, 0, 0}, 1);
+	WorldObject* treasure = server.replication().spawn("actor", WorldVector3(500.0, 0.0, 0.0));
+	WorldObject* tower = server.replication().spawn("actor", WorldVector3(-900.0, 0.0, 0.0));
+	server.replication().setViewDistance(tower, 0.0f);
+	const uint32_t treasureId = idOf(treasure);
+	run(0.5);
+	EXPECT_NE(ada.replication().find(idOf(adas)), nullptr);
+	EXPECT_NE(ada.replication().find(idOf(tower)), nullptr);
+	EXPECT_EQ(ada.replication().find(treasureId), nullptr) << "a cheat could reveal it";
+	EXPECT_EQ(bob.replication().count(), 1u) << "a player without an object sees the tower only";
+	EXPECT_EQ(server.replication().visibleCount(1), 2u);
+
+	// Enters at 50 m, leaves at 55 m, and stays between the two.
+	const auto standAt = [&](double x) {
+		adas->setWorldPosition(WorldVector3(x, 0.0, 0.0));
+		run(0.3);
+		return ada.replication().find(treasureId) != nullptr;
+	};
+	EXPECT_FALSE(standAt(448.0));
+	EXPECT_TRUE(standAt(451.0));
+	EXPECT_TRUE(standAt(447.0));
+	EXPECT_FALSE(standAt(444.0));
+
+	server.replication().setViewpoint(2, WorldVector3(500.0, 10.0, 0.0));
+	run(0.3);
+	EXPECT_NE(bob.replication().find(treasureId), nullptr);
+	server.replication().setViewpoint(2, std::nullopt);
+	run(0.3);
+	EXPECT_EQ(bob.replication().find(treasureId), nullptr);
+
+	// The last object with a view distance vanishes while a player looks around.
+	server.replication().setViewDistance(adas, 0.0f);
+	server.replication().despawn(treasure);
+	run(0.3);
+	EXPECT_EQ(ada.replication().count(), 2u);
+
+	EXPECT_THROW(server.replication().setViewDistance(tower, -1.0f), std::invalid_argument);
+	EXPECT_THROW(server.replication().setViewDistance(nullptr, 1.0f), std::invalid_argument);
+	EXPECT_THROW(server.replication().setViewpoint(1, WorldVector3(NAN)), std::invalid_argument);
+}
+
+TEST_F(NetReplication, ReturningObjectsAreCurrentDespiteLoss) {
+	Machine& server = add({0.05, 0.08, 0.25, 0.1});
+	Machine& client = add({0.05, 0.08, 0.25, 0.1});
+	settings.viewDistance = 20.0f;
+	host();
+	join(client);
+	run(5.0);
+	WorldObject* own = server.replication().spawn("actor", WorldVector3(0.0), {1, 0, 0, 0}, 1);
+	std::vector<WorldObject*> actors;
+	for (int index = 0; index < 60; index++) {
+		actors.push_back(server.replication().spawn("actor", WorldVector3(index * 3.0, 0.0, 5.0)));
+	}
+	std::mt19937 random(5);
+	// Back and forth, so that spawns, despawns, and updates overtake one another.
+	const double start = now;
+	run(20.0, [&] {
+		own->setWorldPosition(WorldVector3(90.0 + 80.0 * std::sin((now - start) * 3.0), 0.0, 0.0));
+		component<NetProbeComponent>(actors[random() % actors.size()])->health =
+				static_cast<int32_t>(random());
+	});
+	own->setWorldPosition(WorldVector3(90.0, 0.0, 0.0));
+	run(4.0);
+	EXPECT_EQ(client.ending, "");
+	size_t near = 0;
+	for (WorldObject* actor : actors) {
+		WorldObject* copy = client.replication().find(idOf(actor));
+		const double distance = glm::length(actor->getWorldPosition() - own->getWorldPosition());
+		if (distance <= 20.0) EXPECT_NE(copy, nullptr);
+		if (distance > 22.0) EXPECT_EQ(copy, nullptr);
+		if (copy == nullptr) continue;
+		near++;
+		EXPECT_EQ(component<NetProbeComponent>(copy)->health,
+				component<NetProbeComponent>(actor)->health);
+	}
+	EXPECT_GE(near, 12u);
+	EXPECT_EQ(client.replication().count(), near + 1);
+}
+
+TEST_F(NetReplication, ACrowdedServerKeepsItsTick) {
+	constexpr int kPlayers = 32;
+	constexpr int kObjects = 500;
+	Machine& server = add();
+	for (int player = 0; player < kPlayers; player++) add();
+	settings.maxPlayers = kPlayers + 1;
+	settings.viewDistance = 60.0f;
+	host();
+	for (int player = 1; player <= kPlayers; player++) join(*machines[static_cast<size_t>(player)]);
+	run(1.0);
+	ASSERT_EQ(server.system.session().roster().size(), kPlayers + 1u);
+
+	std::mt19937 random(3);
+	std::vector<WorldObject*> actors;
+	for (uint32_t index = 0; index < kObjects; index++) {
+		const uint32_t owner = index < kPlayers ? index + 1 : kHostPeerId;
+		actors.push_back(server.replication().spawn("actor",
+				WorldVector3(random() % 400, 0.0, random() % 400), {1, 0, 0, 0}, owner));
+	}
+	run(0.5);
+	const uint64_t updatesBefore = server.replication().totals().updates;
+	const uint64_t bytesBefore = server.system.session().stats(1)->bytesSent;
+	double worst = 0.0;
+	double total = 0.0;
+	int ticks = 0;
+	for (; ticks < 60; ticks++) {
+		now += 1.0 / 30.0;
+		for (WorldObject* actor : actors) {
+			actor->setWorldPosition(actor->getWorldPosition() + WorldVector3(0.02, 0.0, 0.01));
+		}
+		for (auto& machine : machines) machine->system.receive(now);
+		const auto begin = std::chrono::steady_clock::now();
+		server.system.transmit(now, now);
+		const std::chrono::duration<double, std::milli> spent =
+				std::chrono::steady_clock::now() - begin;
+		worst = std::max(worst, spent.count());
+		total += spent.count();
+		for (auto& machine : machines) {
+			if (machine.get() != &server) machine->system.transmit(now, now);
+		}
+	}
+	const double updates =
+			static_cast<double>(server.replication().totals().updates - updatesBefore);
+	const double bytes =
+			static_cast<double>(server.system.session().stats(1)->bytesSent - bytesBefore);
+	std::printf("tick mean %.2f ms, worst %.2f ms; %.0f updates per tick; %.1f KB/s per player\n",
+			total / ticks, worst, updates / ticks, bytes / 2.0 / 1024.0);
+	RecordProperty("meanTickMilliseconds", std::to_string(total / ticks));
+	// Everything in sight must fit; the time is generous for unoptimized builds.
+	EXPECT_GT(updates / ticks, 300.0);
+	EXPECT_LT(total / ticks, 25.0);
+	EXPECT_LT(bytes / 2.0, 128.0 * 1024.0);
 }
 
 TEST(SnapshotInterpolator, BlendsHoldsAndJumps) {

@@ -10,7 +10,7 @@
 
 #include "../../util/Utf8.h"
 #include "../NetErrors.h"
-#include "../socket/UdpSocket.h"
+#include "../socket/ThreadedUdpSocket.h"
 #include "../wire/NetBuffer.h"
 
 namespace bird {
@@ -39,6 +39,8 @@ constexpr size_t kLocalBudget = 64 * 1024;
 /** Bounds one poll() even when datagrams arrive faster than they are handled. */
 constexpr int kMaxDatagramsPerPoll = 8192;
 constexpr int kFarewellCopies = 3;
+/** Fixed, so that a rehearsed bad connection repeats itself. */
+constexpr uint32_t kSimulatorSeed = 1;
 /** Marks the tags of replication messages within a connection. */
 constexpr uint32_t kReplicationTag = NetSession::kMaxTag + 1u;
 
@@ -164,17 +166,25 @@ void NetSession::requireOffline() const {
 
 void NetSession::openSocket(const std::string& bindAddress, uint16_t port) {
 	if (m_injectedSocket != nullptr) {
-		m_socket = m_injectedSocket;
+		m_socket = std::make_unique<NetSimulator>(*m_injectedSocket, m_conditions, kSimulatorSeed);
 		return;
 	}
-	m_ownedSocket = std::make_unique<UdpSocket>(bindAddress, port);
-	m_socket = m_ownedSocket.get();
+	m_ownedSocket = std::make_unique<ThreadedUdpSocket>(bindAddress, port);
+	m_socket = std::make_unique<NetSimulator>(*m_ownedSocket, m_conditions, kSimulatorSeed);
+}
+
+void NetSession::setSimulatedConditions(const NetConditions& conditions) {
+	NetSimulator::requireValid(conditions);
+	m_conditions = conditions;
+	if (m_socket) m_socket->setConditions(conditions);
 }
 
 void NetSession::host(const ServerSettings& settings, const std::string& playerName) {
 	requireOffline();
 	if (!(settings.tickRate > 0.0f) || !(settings.timeoutSeconds > 0.0f) ||
-			!(settings.interpolationDelay >= 0.0f) || settings.maxPlayers == 0) {
+			!(settings.interpolationDelay >= 0.0f) || !(settings.viewDistance >= 0.0f) ||
+			!std::isfinite(settings.viewDistance) || !(settings.maxRewind >= 0.0f) ||
+			!(settings.maxRewind <= 1.0f) || settings.maxPlayers == 0) {
 		throw std::invalid_argument("NetSession: invalid server settings");
 	}
 	if (!settings.dedicated) requireName(playerName);
@@ -756,7 +766,7 @@ void NetSession::reset() {
 	m_joinStarted = false;
 	m_admitted = false;
 	m_simulationSeconds = 0.0;
-	m_socket = nullptr;
+	m_socket.reset();
 	m_ownedSocket.reset();
 }
 
