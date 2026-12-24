@@ -164,6 +164,24 @@ TEST(LocalPlaytest, RefusesWhatCannotWork) {
 	EXPECT_EQ(session.role(), NetRole::Host) << "not its session to end";
 }
 
+TEST(ServerSettings, ChecksIdentityAndReturn) {
+	const ServerSettings ordinary = ServerSettings::fromJson("{}");
+	EXPECT_EQ(ordinary.identityProviders, std::vector<std::string>{"device"});
+	EXPECT_FALSE(ordinary.allowGuests);
+	EXPECT_EQ(ordinary.reconnectSeconds, 60.0f);
+	const ServerSettings changed = ServerSettings::fromJson(ServerSettings::fromJson(
+			R"({"identityProviders": ["device", "steam"], "allowGuests": true,
+				"banFile": "b.json", "reconnectSeconds": 0})").toJson());
+	EXPECT_EQ(changed.identityProviders, (std::vector<std::string>{"device", "steam"}));
+	EXPECT_TRUE(changed.allowGuests);
+	EXPECT_EQ(changed.banFile, "b.json");
+	EXPECT_EQ(changed.reconnectSeconds, 0.0f);
+	for (const char* text : {R"({"identityProviders": "device"})", R"({"identityProviders": [1]})",
+				 R"({"allowGuests": 1})", R"({"banFile": 1})", R"({"reconnectSeconds": -1})"}) {
+		EXPECT_THROW(ServerSettings::fromJson(text), std::invalid_argument) << text;
+	}
+}
+
 TEST(ServerSettings, ChecksVisibilityAndRewind) {
 	const ServerSettings settings =
 			ServerSettings::fromJson(R"({"viewDistance": 80, "maxRewind": 0.2})");

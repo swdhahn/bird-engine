@@ -46,12 +46,20 @@ void NetworkSystem::publish(const NetSession::Event& event) {
 					std::move(payload));
 			return;
 		case Kind::PeerJoined:
-			payload.set("peerId", peerId).set("name", event.text);
+			payload.set("peerId", peerId).set("name", event.text).set("playerId", event.playerId);
 			m_events.emit("net.peer_joined", std::move(payload));
 			return;
 		case Kind::PeerLeft:
-			payload.set("peerId", peerId).set("reason", event.text);
+			payload.set("peerId", peerId).set("reason", event.text).set("playerId", event.playerId);
 			m_events.emit("net.peer_left", std::move(payload));
+			return;
+		case Kind::PeerLost:
+			payload.set("peerId", peerId).set("reason", event.text);
+			m_events.emit("net.peer_lost", std::move(payload));
+			return;
+		case Kind::PeerReturned:
+			payload.set("peerId", peerId).set("name", event.text);
+			m_events.emit("net.peer_returned", std::move(payload));
 			return;
 	}
 }

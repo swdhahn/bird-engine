@@ -296,6 +296,8 @@ void _addMenuAndCamera(Scene scene, UIManager ui) {
       }));
   menu.add(UIButton('Join')).setOnClick(() => attempt(
       () => Net.join(address.getText(), playerName: name.getText())));
+  // After a broken connection, the host still holds this player's cube.
+  menu.add(UIButton('Rejoin')).setOnClick(() => attempt(Net.rejoin));
 
   final camera = Camera(1280, 720)..addComponent(game.createComponent());
   camera.enable();

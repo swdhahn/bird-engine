@@ -264,6 +264,8 @@ class ReplicationSystem {
 		std::vector<uint32_t> netIds;
 	};
 	struct Client {
+		/** NetSession::linkNumber() to which everything below applies; 0 for none. */
+		uint32_t link = 0;
 		std::unordered_map<uint32_t, View> views;
 		std::unordered_map<uint32_t, Datagram> inFlight;  // by tag
 		/** Spawns and despawns sent so far. */

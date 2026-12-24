@@ -48,6 +48,11 @@ add_library(
   replication/PredictedMotion.cpp
   replication/ReplicationSystem.h
   replication/ReplicationSystem.cpp
+  identity/IdentityProvider.h
+  identity/DeviceIdentity.h
+  identity/DeviceIdentity.cpp
+  identity/BanList.h
+  identity/BanList.cpp
   level/LevelSystem.h
   level/LevelSystem.cpp
   rpc/CallLimiter.h

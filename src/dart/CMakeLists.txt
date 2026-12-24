@@ -237,6 +237,8 @@ add_library(bird_dart OBJECT
     DartEventBridge.cpp
     DartEventBridge.h
     DartIsolateScope.h
+    DartIdentityProvider.cpp
+    DartIdentityProvider.h
     DartNetBridge.cpp
     DartNetBridge.h
 )

@@ -14,9 +14,9 @@
 namespace bird {
 namespace {
 
-constexpr uint32_t kRecordingVersion = 1;
+constexpr uint32_t kRecordingVersion = 2;
 
-/** First byte of every entry. Values up to 5 equal RecordedEvent::Kind. */
+/** First byte of every entry, together with the values of RecordedEvent::Kind. */
 constexpr uint8_t kFrame = 0;
 constexpr uint8_t kInput = 6;
 
@@ -60,7 +60,16 @@ bool readEvent(ByteReader& reader, RecordedEvent& event, bool& late) {
 			event.bytes = remainder(reader);
 			break;
 		case RecordedEvent::Kind::Joined:
+			if (!reader.u32(event.peerId) || !reader.str16(event.text) ||
+					!reader.str16(event.playerId)) {
+				return false;
+			}
+			break;
+		case RecordedEvent::Kind::Lost:
 			if (!reader.u32(event.peerId) || !reader.str16(event.text)) return false;
+			break;
+		case RecordedEvent::Kind::Returned:
+			if (!reader.u32(event.peerId)) return false;
 			break;
 		case RecordedEvent::Kind::Left:
 			if (!reader.u32(event.peerId) || !reader.u8(flag) || !reader.str16(event.text)) {
@@ -88,6 +97,7 @@ SessionRecorder::SessionRecorder(
 	ServerSettings settings = header.settings;
 	settings.passwordHash.clear();
 	settings.identityFile.clear();
+	settings.banFile.clear();
 	settings.bindAddress.clear();
 	settings.port = std::max<uint16_t>(settings.port, 1);  // 0 chose any port
 	ByteWriter entry;
@@ -95,6 +105,7 @@ SessionRecorder::SessionRecorder(
 	entry.u32(kHandshakeVersion);
 	entry.u8(header.hosting ? 1 : 0);
 	entry.str16(header.playerName);
+	entry.str16(header.playerId);
 	entry.str16(settings.toJson());
 	store(entry.data());
 }
@@ -128,10 +139,26 @@ void SessionRecorder::message(
 	store(entry.data());
 }
 
-void SessionRecorder::joined(uint32_t peerId, const std::string& name) {
+void SessionRecorder::joined(
+		uint32_t peerId, const std::string& name, const std::string& playerId) {
 	ByteWriter entry = beginEntry(RecordedEvent::Kind::Joined);
 	entry.u32(peerId);
 	entry.str16(name);
+	entry.str16(playerId);
+	store(entry.data());
+}
+
+void SessionRecorder::lost(uint32_t peerId, const std::string& reason) {
+	m_delays.erase(peerId);
+	ByteWriter entry = beginEntry(RecordedEvent::Kind::Lost);
+	entry.u32(peerId);
+	entry.str16(reason);
+	store(entry.data());
+}
+
+void SessionRecorder::returned(uint32_t peerId) {
+	ByteWriter entry = beginEntry(RecordedEvent::Kind::Returned);
+	entry.u32(peerId);
 	store(entry.data());
 }
 
@@ -180,7 +207,8 @@ SessionReplay::SessionReplay(const std::string& path) : m_path(path), m_file(pat
 	}
 	uint8_t hosting = 0;
 	std::string settings;
-	if (!reader.u8(hosting) || !reader.str16(m_header.playerName) || !reader.str16(settings) ||
+	if (!reader.u8(hosting) || !reader.str16(m_header.playerName) ||
+			!reader.str16(m_header.playerId) || !reader.str16(settings) ||
 			!reader.exhausted()) {
 		throw NetError("SessionReplay: " + path + " is malformed");
 	}

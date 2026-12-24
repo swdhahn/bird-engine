@@ -28,6 +28,27 @@ std::string requireString(const JsonValue& object, const char* key, const std::s
 	return value->asString();
 }
 
+bool requireBool(const JsonValue& object, const char* key, bool fallback) {
+	const JsonValue* value = field(object, key);
+	if (value == nullptr) return fallback;
+	if (!value->isBool()) {
+		throw std::invalid_argument(std::string("ServerSettings: ") + key + " must be a boolean");
+	}
+	return value->asBool();
+}
+
+std::vector<std::string> requireStrings(const JsonValue& list, const char* key) {
+	const std::invalid_argument invalid(
+			std::string("ServerSettings: ") + key + " must be a list of strings");
+	if (!list.isArray()) throw invalid;
+	std::vector<std::string> texts;
+	for (const JsonValue& entry : list.asArray()) {
+		if (!entry.isString()) throw invalid;
+		texts.push_back(entry.asString());
+	}
+	return texts;
+}
+
 double requireNumber(const JsonValue& object, const char* key, double fallback) {
 	const JsonValue* value = field(object, key);
 	if (value == nullptr) return fallback;
@@ -58,11 +79,11 @@ ServerSettings ServerSettings::fromJson(const std::string& text) {
 	settings.gameId = requireString(*parsed, "gameId", settings.gameId);
 	const std::string password = requireString(*parsed, "password", "");
 	if (!password.empty()) settings.setPassword(password);
-	if (const JsonValue* dedicated = field(*parsed, "dedicated")) {
-		if (!dedicated->isBool()) {
-			throw std::invalid_argument("ServerSettings: dedicated must be a boolean");
-		}
-		settings.dedicated = dedicated->asBool();
+	settings.dedicated = requireBool(*parsed, "dedicated", settings.dedicated);
+	settings.allowGuests = requireBool(*parsed, "allowGuests", settings.allowGuests);
+	settings.banFile = requireString(*parsed, "banFile", settings.banFile);
+	if (const JsonValue* providers = field(*parsed, "identityProviders")) {
+		settings.identityProviders = requireStrings(*providers, "identityProviders");
 	}
 
 	const double port = requireNumber(*parsed, "port", settings.port);
@@ -108,6 +129,11 @@ ServerSettings ServerSettings::fromJson(const std::string& text) {
 	if (!(settings.loadSeconds > 0.0f) || !std::isfinite(settings.loadSeconds)) {
 		throw std::invalid_argument("ServerSettings: loadSeconds must be positive");
 	}
+	settings.reconnectSeconds = static_cast<float>(
+			requireNumber(*parsed, "reconnectSeconds", settings.reconnectSeconds));
+	if (!(settings.reconnectSeconds >= 0.0f) || !std::isfinite(settings.reconnectSeconds)) {
+		throw std::invalid_argument("ServerSettings: reconnectSeconds must be >= 0");
+	}
 	return settings;
 }
 
@@ -128,6 +154,12 @@ std::string ServerSettings::toJson() const {
 	object.set("viewDistance", static_cast<double>(viewDistance));
 	object.set("maxRewind", static_cast<double>(maxRewind));
 	object.set("loadSeconds", static_cast<double>(loadSeconds));
+	JsonValue providers = JsonValue::array();
+	for (const std::string& provider : identityProviders) providers.pushBack(provider);
+	object.set("identityProviders", std::move(providers));
+	object.set("allowGuests", allowGuests);
+	object.set("banFile", banFile);
+	object.set("reconnectSeconds", static_cast<double>(reconnectSeconds));
 	return object.dump(2);
 }
 
@@ -139,6 +171,9 @@ ServerSettings ServerSettings::loadFile(const std::string& path) {
 	ServerSettings settings = fromJson(buffer.str());
 	if (settings.identityFile.empty()) {
 		settings.identityFile = std::filesystem::path(path).replace_extension(".key").string();
+	}
+	if (settings.banFile.empty()) {
+		settings.banFile = std::filesystem::path(path).replace_extension(".bans.json").string();
 	}
 	return settings;
 }

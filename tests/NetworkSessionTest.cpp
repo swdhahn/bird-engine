@@ -189,7 +189,7 @@ TEST(NetSession, BothSidesNoticeSilence) {
 	world.host().simulator.setConditions(severed);
 	world.run(2.0);
 	EXPECT_TRUE(client.saw(Kind::Disconnected, "timeout"));
-	EXPECT_TRUE(world.host().saw(Kind::PeerLeft, "timeout"));
+	EXPECT_TRUE(world.host().saw(Kind::PeerLost, "timeout")) << "the place is held";
 }
 
 TEST(NetSession, RefusesFullServersAndOtherGames) {

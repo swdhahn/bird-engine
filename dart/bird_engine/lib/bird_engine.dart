@@ -8,6 +8,7 @@ export 'src/generated/generated.dart';
 export 'src/bird_diagnostics.dart';
 export 'src/bird_script.dart';
 export 'src/events.dart';
+export 'src/identity_provider.dart';
 export 'src/net.dart'
     hide NetScriptPort, netScriptPorts, registerNetCallbacks;
 export 'src/net_types.dart'

@@ -9,6 +9,7 @@ Bird Engine hosts sessions in which one machine, the host, simulates the world a
 | Socket | `NetSocket` | UDP datagrams, received on a thread of their own; `MemoryHub` replaces them in tests |
 | Connection | `NetConnection` | Encryption, acknowledgement, reliable stream, congestion |
 | Session | `NetSession` | Hosting, joining, passwords, players, clock |
+| Identity | `IdentityProvider`, `BanList` | Who a player is, and who may not enter |
 | Replication | `ReplicationSystem` | Spawned objects, their fields, player input, prediction |
 | Calls | `RemoteCalls` | Named functions run on other machines |
 | Levels | `LevelSystem` | Moves all players to another level |
@@ -22,11 +23,26 @@ In C++, `Application` provides `getNetSession()`, `getReplication()`, `getRemote
 - **Channel:** a post-quantum hybrid key exchange (X-Wing), then XChaCha20-Poly1305 for every packet, with protection against replay.
 - **Server identity:** an Ed25519 key in a private file. Clients pin the key on their first visit, or verify a fingerprint from an invitation.
 - **Passwords:** sent only inside the encrypted channel and stored as Argon2id hashes. The command line accepts a prompt or a file, never the password itself.
+- **Player identity:** each player proves who they are; see [Identity](#identity-bans-and-returning-players).
 - **Authority:** clients send controls and requests, never results. The host stamps the origin of every call.
 - **Hostile data:** each decoder rejects whatever its encoder cannot produce, and the offender is removed. This includes player names in malformed UTF-8.
 - **Faults:** an exception provoked by a client's input or call removes that client; the server continues.
 
 No outside party has audited this design. The engine cannot judge the rules of a game: a handler must verify whether a permitted request makes sense.
+
+## Identity, Bans, and Returning Players
+
+A server admits a player after five checks, in this order: game version, password, identity, ban, and capacity.
+
+**Identity.** An `IdentityProvider` proves who a player is. Its client half answers a challenge that belongs to one connection alone; its host half verifies the answer and returns a stable id. Both halves answer through a future, because external services take time; the host waits at most ten seconds. `ServerSettings::identityProviders` lists the names a server accepts, and `allowGuests` admits players without any.
+
+**The device key.** The engine supplies the provider `device`, which requires no account. A random secret rests in a private file of the current account (`%LOCALAPPDATA%\BirdEngine\device.key` on Windows). For each server, the engine derives a separate Ed25519 key from that secret and the server's public key, so two servers cannot recognize a common player by comparing ids. Servers that should share their players must therefore share one `identityFile`. A proof signs a value derived from the encrypted handshake, and is worthless on any other connection.
+
+**Player id.** `NetSession::playerId(peerId)`, available on the host alone, returns `provider:id`. Store progress under that text, never under a name, which anybody may choose.
+
+**Returning.** When a link fails, the host keeps the player's place, peer id, and objects for `reconnectSeconds`, 60 by default, while the controls rest. The same identity resumes that place, on the same or on another computer, and receives the world afresh. Leaving deliberately, or removal by the host, ends the place at once. A second arrival of one identity replaces the first.
+
+**Bans.** `NetSession::ban()` names an identity and, on request, a network address, with a reason and a duration. The list is a private file, `server.bans.json` beside `server.json`, and applies from the next arrival. Edit that file only while the server is stopped. A player can delete a device key and return as a stranger; only a ban by address or an external provider hinders that. An IPv6 ban covers the whole `/64` network, since one household commands all of its addresses.
 
 ## Replicated Fields
 
@@ -101,7 +117,7 @@ Dart describes types (`NetInt`, `NetVector3`, and so forth), while `NetValueType
 
 ## Trying a Game
 
-- **Test players:** `Application::startPlaytest(n)` starts copies of the running game that join by themselves, on this computer only. The level editor offers the same under *Simulation*, *Play With 2 Clients*. The copies know the server's key through `--fingerprint` and end with their host.
+- **Test players:** `Application::startPlaytest(n)` starts copies of the running game that join by themselves, on this computer only. The level editor offers the same under *Simulation*, *Play With 2 Clients*. The copies know the server's key through `--fingerprint`, receive temporary identities, and end with their host.
 - **Statistics:** `Application::setNetworkStatsVisible(true)` shows delays, losses, traffic, and how many objects each player sees.
 - **Poor connections:** `NetSession::setSimulatedConditions()` adds delay, jitter, loss, and duplicates to whatever this machine sends. Set both ends to degrade both directions.
 
@@ -112,7 +128,7 @@ Dart describes types (`NetInt`, `NetVector3`, and so forth), while `NetValueType
 **A recording contains private data: player names, chat, and every other message.** Therefore:
 
 - Only the command line starts one. Scripts have no access, and the log announces each recording.
-- Logins, passwords, password hashes, keys, and network addresses are never stored.
+- Logins, proofs of identity, passwords, password hashes, keys, bans, and network addresses are never stored. Player ids are.
 - The file is encrypted (XChaCha20-Poly1305) under a key of its own, stored beside it as `fault.birdrec.key`. Only the account that made the recording can open either file; on Windows, administrators can still take possession of them. A drive that ignores access rules, such as a FAT memory stick, is refused. Whoever receives both files can read everything, so send them separately, and delete the key once the fault is solved.
 - An existing file is never replaced, and a recording ends at 256 MiB, while the session continues. Every frame takes about 30 bytes, so a window without a frame limit may fill the file within an hour; vertical synchronization prevents that.
 

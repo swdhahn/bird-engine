@@ -103,10 +103,12 @@ class LevelSystem {
 	};
 	/** What one client was told and has answered, by number of the change. */
 	struct Peer {
+		/** NetSession::linkNumber() to which the values below apply. */
+		uint32_t link = 0;
 		uint32_t announced = 0;
 		uint32_t started = 0;
 		uint32_t loaded = 0;
-		/** The change for which `net.player_ready` was sent. */
+		/** The change for which `net.player_ready` was sent; outlasts a lost link. */
 		uint32_t reported = 0;
 		std::optional<double> deadline;
 	};

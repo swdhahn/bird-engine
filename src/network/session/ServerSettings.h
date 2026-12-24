@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace bird {
 
@@ -51,6 +52,21 @@ struct ServerSettings {
 	/** Most seconds a player may take to load a level. */
 	float loadSeconds = 60.0f;
 
+	/**
+	 * Names of the identity providers whose players may join; see
+	 * NetSession::registerIdentityProvider().
+	 */
+	std::vector<std::string> identityProviders{"device"};
+	/** Whether players may join without any identity. */
+	bool allowGuests = false;
+	/** File of bans; empty keeps them for the session. loadFile() never leaves this empty. */
+	std::string banFile;
+	/**
+	 * Seconds for which a player whose link failed keeps their place, objects,
+	 * and peer id; 0 ends all three at once. Guests are never recognized.
+	 */
+	float reconnectSeconds = 60.0f;
+
 	/** Replaces the password. Empty removes the password. Takes tens of milliseconds. */
 	void setPassword(const std::string& password);
 
@@ -62,7 +78,8 @@ struct ServerSettings {
 
 	/**
 	 * Reads a settings file. Without an `identityFile`, the key is kept beside
-	 * the settings: `server.json` uses `server.key`.
+	 * the settings: `server.json` uses `server.key`. Likewise, bans without a
+	 * `banFile` go to `server.bans.json`.
 	 * @throws std::runtime_error when the file cannot be read.
 	 * @throws std::invalid_argument when the document is invalid.
 	 */

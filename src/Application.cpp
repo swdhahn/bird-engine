@@ -17,7 +17,9 @@
 #include "events/EventBus.h"
 #include "LocalPlaytest.h"
 #include "NetworkStatsPanel.h"
+#include "network/NetErrors.h"
 #include "network/NetworkSystem.h"
+#include "network/identity/DeviceIdentity.h"
 #include "platform/Clock.h"
 #include "platform/Log.h"
 #include "renders/Window.h"
@@ -49,12 +51,12 @@ Application::Application(ApplicationConfig config)
 
 Application::~Application() {}
 
-void Application::init(Script<Scene>* script) {
+void Application::init(ScriptComponent* script) {
 	start(script);
 	run();
 }
 
-void Application::start(Script<Scene>* script) {
+void Application::start(ScriptComponent* script) {
 	if (!diag::Logger::get().isInitialized()) {
 		diag::Logger::get().init();
 	}
@@ -109,11 +111,18 @@ void Application::start(Script<Scene>* script) {
 
 	// Before the scene, so scripts see their role, and a taken port fails early.
 	m_networkSystem = _own_mk<NetworkSystem>(*EVENT_BUS);
+	try {
+		m_networkSystem->session().registerIdentityProvider(
+				std::make_shared<DeviceIdentity>(DeviceIdentity::defaultPath()));
+	} catch (const NetError& error) {
+		platform::log(platform::LogLevel::Warning,
+				std::string("Servers will not recognize this player again: ") + error.what());
+	}
 	openConfiguredSession();
 
 	m_scene = new Scene();
 	m_networkSystem->setScene(m_scene);
-	m_scene->addComponent(std::unique_ptr<Script<Scene>>(script));
+	m_scene->addComponent(std::unique_ptr<ScriptComponent>(script));
 	stage("loading scene");
 	m_scene->init(nullptr);
 	stage("scene ready");

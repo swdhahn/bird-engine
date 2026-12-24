@@ -147,7 +147,7 @@ TEST_F(NetSessionRecording, GroupsEntriesByFrame) {
 		header.settings.identityFile = "server.key";
 		SessionRecorder recorder(path, header);
 		recorder.frame(1.0);
-		recorder.joined(1, "Ada");
+		recorder.joined(1, "Ada", "device:17");
 		recorder.delay(1, 0.25);
 		recorder.delay(1, 0.25);
 		recorder.message(1, NetChannel::Reliable, 0, data, 3);

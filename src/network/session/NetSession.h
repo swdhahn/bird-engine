@@ -14,6 +14,8 @@
 #include "../connection/NetConnection.h"
 #include "../crypto/Handshake.h"
 #include "../crypto/SecretString.h"
+#include "../identity/BanList.h"
+#include "../identity/IdentityProvider.h"
 #include "../recording/SessionRecording.h"
 #include "../socket/NetSimulator.h"
 #include "../socket/NetSocket.h"
@@ -41,6 +43,10 @@ struct JoinSettings {
 	std::string fingerprint;
 	/** File of pinned keys. Empty pins for the lifetime of the session object. */
 	std::string knownServersFile;
+	/** Registered provider that proves who this player is. Empty joins as a guest. */
+	std::string identityProvider = "device";
+	/** Replaces the device's key by a random one, so that this computer can play several people. */
+	bool temporaryIdentity = false;
 	float timeoutSeconds = 10.0f;
 };
 
@@ -67,10 +73,16 @@ class NetSession {
 			PeerJoined,
 			/** Another player left. `text` is the reason. */
 			PeerLeft,
+			/** The link to a player failed; the place is held. `text` is the reason. */
+			PeerLost,
+			/** A lost player is back, under the same id. `text` is the name. */
+			PeerReturned,
 		};
 		Kind kind = Kind::Disconnected;
 		uint32_t peerId = 0;
 		std::string text;
+		/** Host, PeerJoined and PeerLeft: see playerId(). */
+		std::string playerId;
 	};
 
 	/** Receives game messages. `data` is valid only during the call. */
@@ -115,6 +127,56 @@ class NetSession {
 	 * @throws NetError when no socket is available or the pinned-key file is malformed.
 	 */
 	void join(const JoinSettings& settings);
+
+	/**
+	 * Joins the server of the latest join() again. Within the server's
+	 * ServerSettings::reconnectSeconds, the same identity resumes its place.
+	 * @param password Required again, because passwords are not retained.
+	 * @throws std::logic_error when a session is active, or none was ever joined.
+	 */
+	void rejoin(SecretString password = {});
+
+	/**
+	 * Offers a way of proving identities, to join and to host alike. Replaces a
+	 * provider of the same name. A `device` provider with a temporary key
+	 * exists from the start.
+	 * @throws std::invalid_argument for null or an invalid name.
+	 */
+	void registerIdentityProvider(std::shared_ptr<IdentityProvider> provider);
+
+	/**
+	 * Host only: stable text that identifies a player on every visit, in the
+	 * form `provider:id`, under which a game can store progress. Empty for
+	 * guests, for the absent, and on clients.
+	 */
+	std::string playerId(uint32_t peerId) const;
+
+	/**
+	 * Host only: removes a player and refuses them from now on.
+	 * @param reason Shown to the player.
+	 * @param seconds Length of the ban; 0 is forever.
+	 * @param address Also bans the network address. Always so for guests.
+	 * @throws std::logic_error unless hosting.
+	 * @throws std::invalid_argument for an absent player or a negative length.
+	 * @throws NetError when the list cannot be saved. The ban applies regardless.
+	 */
+	void ban(uint32_t peerId, const std::string& reason, int64_t seconds = 0,
+			bool address = false);
+	/**
+	 * Host only: lifts every ban of a player id or address.
+	 * @return False when there was none.
+	 * @throws std::logic_error unless hosting.
+	 * @throws NetError when the list cannot be saved.
+	 */
+	bool unban(const std::string& playerIdOrAddress);
+	/** Host only: everyone banned. @throws std::logic_error unless hosting. */
+	const std::vector<Ban>& bans() const;
+
+	/**
+	 * Host only: number of this player's current connection, which rises when
+	 * the player returns; 0 while there is none.
+	 */
+	uint32_t linkNumber(uint32_t peerId) const;
 
 	/**
 	 * Records what this session receives; see SessionRecorder. Call directly
@@ -258,7 +320,16 @@ class NetSession {
 	std::string serverFingerprint() const;
 
    private:
-	enum class PeerState { AwaitingLogin, AwaitingPassword, Joined, Closing };
+	/** In order of appearance; `Away` alternates with `Joined`. */
+	enum class PeerState {
+		AwaitingLogin,
+		AwaitingPassword,
+		AwaitingIdentity,
+		Joined,
+		/** The link failed; the place is held until the deadline. */
+		Away,
+		Closing
+	};
 
 	struct Peer {
 		uint32_t id = 0;
@@ -268,12 +339,20 @@ class NetSession {
 		std::string name;
 		/** Held only until its verification begins. */
 		SecretString password;
+		/** What the login said about identity, until its verification begins. */
+		std::string provider;
+		std::vector<uint8_t> proof;
+		SecretBytes<32> challenge;
+		std::future<std::string> identification;
+		/** Verified identity; empty for a guest. */
+		std::string playerId;
+		uint32_t linkNumber = 0;
 		/** Decided fates not yet taken. */
 		std::vector<NetConnection::Outcome> gameOutcomes;
 		std::vector<NetConnection::Outcome> replicationOutcomes;
 		/** Round trip according to the recording being repeated. */
 		double recordedDelay = 0.0;
-		/** Login or closing deadline. */
+		/** Login, return, or closing deadline. */
 		double deadline = 0.0;
 	};
 	struct LocalMessage {
@@ -304,7 +383,27 @@ class NetSession {
 			size_t size, double nowSeconds);
 	void receiveLogin(Peer& peer, const uint8_t* data, size_t size, double nowSeconds);
 	void advanceVerification(double nowSeconds);
+	/** Begins and completes the verification of identities. */
+	void advanceIdentification(double nowSeconds);
+	void beginIdentification(Peer& peer, double nowSeconds);
+	/** Applies bans, then admits the player or restores their place. */
+	void enter(Peer& peer, double nowSeconds);
 	void admit(Peer& peer, double nowSeconds);
+	void welcome(Peer& peer);
+	/** Hands the connection of `arriving` to the player whose place was held. */
+	void resume(Peer& held, Peer& arriving, double nowSeconds);
+	/** Reports that a player is back. */
+	void announceReturn(Peer& peer);
+	/**
+	 * Keeps the place of a player whose link failed.
+	 * @return False when the place is not held: the player has left.
+	 */
+	bool hold(Peer& peer, const std::string& reason, double nowSeconds);
+	/** Forgets which peer an address belongs to, unless another took it over. */
+	void releaseEndpoint(const Peer& peer);
+	void requireHosting() const;
+	/** Queues a message for every joined player except one. */
+	void tellOthers(uint32_t exceptPeerId, const std::vector<uint8_t>& message);
 	void beginClosing(Peer& peer, const std::string& reason, double nowSeconds);
 	void removeDeparted(double nowSeconds);
 	void announceDeparture(const Peer& peer, const std::string& reason);
@@ -314,6 +413,10 @@ class NetSession {
 	void deliverLocalMessages();
 	void advanceJoin(double nowSeconds);
 	void finishHandshake(double nowSeconds);
+	/** Begins to prove the local identity. */
+	void beginProof(const SessionKeys& keys);
+	/** Sends the login once the proof is there. */
+	void advanceLogin();
 	void pingClock(double nowSeconds);
 	void endClientSession(const std::string& reason);
 	void sendFarewells();
@@ -326,6 +429,7 @@ class NetSession {
 	NetConditions m_conditions;
 	MessageHandler m_handler;
 	ReplicationHandler m_replicationHandler;
+	std::map<std::string, std::shared_ptr<IdentityProvider>> m_providers;
 
 	NetRole m_role = NetRole::Offline;
 	uint32_t m_epoch = 0;
@@ -349,6 +453,9 @@ class NetSession {
 	std::unordered_map<NetEndpoint, uint32_t> m_peerByEndpoint;
 	uint32_t m_nextPeerId = 1;
 	std::optional<Verification> m_verification;
+	std::unique_ptr<BanList> m_bans;
+	/** Identity of the host's own player. */
+	std::string m_hostPlayerId;
 	std::vector<LocalMessage> m_localMessages;
 
 	// Client
@@ -359,6 +466,8 @@ class NetSession {
 	std::future<NetEndpoint> m_resolution;
 	NetEndpoint m_serverEndpoint;
 	std::unique_ptr<ClientHandshake> m_clientHandshake;
+	std::future<std::vector<uint8_t>> m_proof;
+	std::shared_ptr<IdentityProvider> m_temporaryIdentity;
 	std::unique_ptr<KnownServers> m_knownServers;
 	std::string m_knownServersFile;
 	ServerPublicKey m_serverKey{};

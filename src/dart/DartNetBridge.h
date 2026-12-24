@@ -51,20 +51,30 @@ typedef bool (*BirdDartNetSampleFn)(void* component, BirdNetValue* out);
 typedef bool (*BirdDartNetSimulateFn)(void* component, const BirdNetValue* input, float fixedDelta);
 /** Fills the scene of a declared level. @return False when Dart threw. */
 typedef bool (*BirdDartNetLevelFn)(int32_t levelIndex, void* scene);
+/**
+ * Asks a provider for a proof, or to verify one. The answer follows through
+ * bird_net_answer_identity(). Keys and challenge hold 32 bytes; every pointer
+ * is borrowed for the duration of the call.
+ */
+typedef void (*BirdDartNetIdentityFn)(int32_t providerIndex, int32_t ticket, bool proving,
+		const uint8_t* challenge, const uint8_t* serverKey, const uint8_t* proof, int32_t size);
 
 /** Call once per isolate, before any other function that calls back. */
 BIRD_DART_NET_API void bird_net_register_callbacks(BirdDartNetCallFn onCall,
 		BirdDartNetFieldFn onField, BirdDartNetSampleFn onSample, BirdDartNetSimulateFn onSimulate,
-		BirdDartNetLevelFn onLevel);
+		BirdDartNetLevelFn onLevel, BirdDartNetIdentityFn onIdentity);
 
 // Session
+/** `identityProviders` holds one name per line. */
 BIRD_DART_NET_API void bird_net_host(const char* name, const char* playerName,
 		const char* bindAddress, int32_t port, int32_t maxPlayers, float tickRate,
 		const char* scene, const char* password, const char* gameId, const char* identityFile,
-		float viewDistance, float maxRewind);
+		float viewDistance, float maxRewind, const char* identityProviders, bool allowGuests,
+		const char* banFile, float reconnectSeconds);
 BIRD_DART_NET_API void bird_net_join(const char* host, int32_t port, const char* playerName,
 		const char* password, const char* gameId, const char* fingerprint,
-		const char* knownServersFile);
+		const char* knownServersFile, const char* identityProvider);
+BIRD_DART_NET_API void bird_net_rejoin(const char* password);
 BIRD_DART_NET_API void bird_net_leave(void);
 /** 0 offline, 1 client, 2 host. */
 BIRD_DART_NET_API int32_t bird_net_role(void);
@@ -72,6 +82,16 @@ BIRD_DART_NET_API bool bird_net_active(void);
 BIRD_DART_NET_API uint32_t bird_net_local_peer(void);
 BIRD_DART_NET_API double bird_net_server_seconds(void);
 BIRD_DART_NET_API void bird_net_kick(uint32_t peerId, const char* reason);
+BIRD_DART_NET_API void bird_net_ban(
+		uint32_t peerId, const char* reason, int64_t seconds, bool address);
+/** @return False when nobody was banned under that id or address. */
+BIRD_DART_NET_API bool bird_net_unban(const char* playerIdOrAddress);
+/** Valid until the next call. */
+BIRD_DART_NET_API const char* bird_net_player_id(uint32_t peerId);
+BIRD_DART_NET_API void bird_net_register_identity(int32_t providerIndex, const char* name);
+/** @param error Null on success; `data` is then the proof, or the player's id as UTF-8. */
+BIRD_DART_NET_API void bird_net_answer_identity(
+		int32_t ticket, const uint8_t* data, int32_t size, const char* error);
 /** Key fingerprint for invitations. Valid until the next call. */
 BIRD_DART_NET_API const char* bird_net_fingerprint(void);
 /** Smallest id of a present player that is at least `from`, or -1. */
@@ -138,6 +158,7 @@ struct DartNetCallbacks {
 	BirdDartNetSampleFn sample = nullptr;
 	BirdDartNetSimulateFn simulate = nullptr;
 	BirdDartNetLevelFn level = nullptr;
+	BirdDartNetIdentityFn identity = nullptr;
 };
 
 const DartNetCallbacks& dartNetCallbacks();

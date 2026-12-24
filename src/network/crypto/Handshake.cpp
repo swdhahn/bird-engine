@@ -80,6 +80,7 @@ SessionKeys deriveKeys(const SecretBytes<32>& shared, const Digest& transcript, 
 	SecretBytes<32>& serverToClient = isServer ? keys.send : keys.receive;
 	crypto_kdf_derive_from_key(clientToServer.data(), 32, 1, kContext, root.data());
 	crypto_kdf_derive_from_key(serverToClient.data(), 32, 2, kContext, root.data());
+	crypto_kdf_derive_from_key(keys.identityChallenge.data(), 32, 3, kContext, root.data());
 	return keys;
 }
 

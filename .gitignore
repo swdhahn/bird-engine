@@ -68,3 +68,6 @@ known_servers.txt
 
 # Private keys: of recordings, and of servers beside their settings files
 *.key
+
+# Players banned from a server
+*.bans.json

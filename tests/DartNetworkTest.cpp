@@ -1,8 +1,10 @@
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <thread>
 
 #include "dart/DartNetBridge.h"
 #include "dart/DartRuntime.h"
@@ -21,8 +23,10 @@ struct Machine {
 	explicit Machine(MemoryHub& hub) : socket(hub.open()), system(events, *socket) {
 		scene.init(nullptr);
 		system.setScene(&scene);
-		events.subscribe("net.disconnected",
-				[this](const EventPayload& payload) { ending = payload.getString("reason"); });
+		for (const char* name : {"net.disconnected", "net.failed"}) {
+			events.subscribe(name,
+					[this](const EventPayload& payload) { ending = payload.getString("reason"); });
+		}
 	}
 	EventBus events;
 	std::unique_ptr<NetSocket> socket;
@@ -57,12 +61,13 @@ class DartNetwork : public ::testing::Test {
 		_setDartNetwork(&machine.system);
 		ASSERT_TRUE(dart.invokeTopLevelVoid(function)) << function << ": " << dart.lastError();
 	}
-	void join() {
+	void join(const std::string& provider = "device") {
 		const std::string text = host->socket->localEndpoint().toString();
 		JoinSettings settings;
 		settings.host = text.substr(1, text.find(']') - 1);
 		settings.port = host->socket->localEndpoint().port;
 		settings.playerName = "Ada";
+		settings.identityProvider = provider;
 		client->system.session().join(settings);
 		run(1.0);
 		ASSERT_TRUE(client->system.session().active());
@@ -78,6 +83,8 @@ class DartNetwork : public ::testing::Test {
 				machine->events.dispatchQueued();
 				machine->system.transmit(now, now);
 			}
+			dart.pumpMessages();
+			if (pause.count() > 0) std::this_thread::sleep_for(pause);
 		}
 	}
 
@@ -86,6 +93,8 @@ class DartNetwork : public ::testing::Test {
 	std::unique_ptr<Machine> host;
 	std::unique_ptr<Machine> client;
 	double now = 1000.0;
+	/** Real time for each frame, when a script waits for the clock. */
+	std::chrono::milliseconds pause{0};
 };
 
 }  // namespace
@@ -130,4 +139,28 @@ TEST_F(DartNetwork, ScriptsShareAWorld) {
 	on(*host, "hostOwnsBrokenPlayer");
 	EXPECT_NO_THROW(run(0.5));
 	EXPECT_EQ(host->system.session().role(), NetRole::Host);
+}
+
+TEST_F(DartNetwork, ScriptsEstablishIdentities) {
+	pause = std::chrono::milliseconds(2);
+	on(*host, "provideIdentity");
+	on(*client, "provideIdentity");
+	ServerSettings settings;
+	settings.identityProviders = {"accounts"};
+	host->system.session().host(settings);
+	join("accounts");
+	on(*host, "banAda");
+	run(0.5);
+	EXPECT_EQ(client->ending, "banned: rude");
+	on(*host, "unbanAda");
+	client->ending.clear();
+	on(*client, "returnToHost");
+	run(1.0);
+	EXPECT_TRUE(client->system.session().active());
+
+	client->system.session().close();
+	on(*host, "breakIdentity");
+	on(*client, "returnToHost");
+	run(1.0);
+	EXPECT_EQ(client->ending, "identity not verified");
 }

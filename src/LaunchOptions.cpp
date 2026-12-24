@@ -44,7 +44,7 @@ void parseAddress(const std::string& text, JoinSettings& join) {
 const char* LaunchOptions::usage() {
 	return "Usage: Bird <app_library | script.dart | script.dill> [resource_directory] "
 		   "[--server settings.json | --connect host[:port] [--name player] [--game-id id] "
-		   "[--fingerprint key] [--ask-password | --password-file file] | "
+		   "[--fingerprint key] [--temporary-identity] [--ask-password | --password-file file] | "
 		   "--replay recording] [--record recording]";
 }
 
@@ -63,6 +63,10 @@ LaunchOptions LaunchOptions::parse(const std::vector<std::string>& arguments) {
 		}
 		if (argument == "--ask-password") {
 			options.askPassword = true;
+			continue;
+		}
+		if (argument == "--temporary-identity") {
+			join.temporaryIdentity = true;
 			continue;
 		}
 		const bool known = argument == "--server" || argument == "--connect" ||
@@ -113,6 +117,9 @@ LaunchOptions LaunchOptions::parse(const std::vector<std::string>& arguments) {
 	}
 	if (!join.fingerprint.empty() && !connect) {
 		throw std::invalid_argument("--fingerprint requires --connect");
+	}
+	if (join.temporaryIdentity && !connect) {
+		throw std::invalid_argument("--temporary-identity requires --connect");
 	}
 	if ((options.askPassword || options.passwordFile) && !connect) {
 		throw std::invalid_argument("--ask-password and --password-file require --connect");

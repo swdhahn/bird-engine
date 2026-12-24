@@ -23,6 +23,8 @@ A dedicated server has no window. Describe one in a `server.json`:
 ./build/Bird test/multiplayer.dart "" --connect 127.0.0.1 --name Ada --ask-password
 ```
 
+The server recognizes a computer by its key, so a second player on the same computer needs `--temporary-identity`.
+
 Players on other networks reach the host only when its router forwards the UDP port.
 
 ---
@@ -271,6 +273,24 @@ definePrefab('knight', WorldObject()
 - On the host, call `play`, `crossFade`, `setFloat`, and `setTrigger` as usual. Every machine follows, and a late arrival joins the clip midway.
 - The clip is always shared; parameters, triggers, and layer weights only after their declaration.
 - `setOwnerDrives(true)` makes the owning player's machine ignore the host's animation. Animate from `simulate()`, which runs on both machines, and that player sees no delay.
+
+## Step 14: Recognize Players
+
+```dart
+Events.subscribe('net.peer_joined', (event) {
+  final progress = loadProgress(event['playerId']); // the same text on every visit
+});
+Events.subscribe('net.peer_lost', (event) => showWaiting(event['peerId']));
+Events.subscribe('net.peer_returned', (event) => hideWaiting(event['peerId']));
+
+Net.ban(peerId, 'cheating', duration: const Duration(days: 7));
+Net.unban(playerId);
+```
+
+- `playerId` is known to the host alone. Names prove nothing; anybody may choose any.
+- A player whose link fails keeps their objects for `reconnectSeconds`. Remove those objects on `net.peer_left`, not on `net.peer_lost`.
+- After `net.disconnected`, `Net.rejoin()` returns to the same place, provided that time remains.
+- For accounts elsewhere, implement `IdentityProvider`, register one instance on clients and servers alike through `Net.registerIdentityProvider`, and name the provider in `identityProviders` and `Net.join`. Read the warning about tokens in its documentation first.
 
 ## Further Reading
 

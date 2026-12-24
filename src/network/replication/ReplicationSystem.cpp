@@ -241,7 +241,8 @@ void ReplicationSystem::_forget(uint32_t netId, const NetworkIdentityComponent& 
 
 bool ReplicationSystem::_knows(uint32_t peerId, uint32_t netId) const {
 	const auto client = m_clients.find(peerId);
-	return client != m_clients.end() && client->second.views.count(netId) != 0;
+	return client != m_clients.end() && client->second.link == m_session.linkNumber(peerId) &&
+		   client->second.views.count(netId) != 0;
 }
 
 size_t ReplicationSystem::visibleCount(uint32_t peerId) const {
@@ -405,20 +406,35 @@ void ReplicationSystem::replicate(double nowSeconds, double tickSeconds) {
 	locateObjects();
 	for (auto& [peerId, client] : m_clients) {
 		settleDatagrams(peerId, client);
-		if (!accepts(peerId)) continue;
+		if (client.link == 0 || !accepts(peerId)) continue;
 		updateViews(peerId, client);
 		sendUpdates(peerId, client, nowSeconds);
 	}
 	for (const uint32_t netId : m_steered) {
 		Hosted& entity = m_hosted.at(netId);
-		if (entity.ownerPeerId != kHostPeerId && accepts(entity.ownerPeerId)) sendResult(entity.ownerPeerId, netId, entity);
+		const uint32_t owner = entity.ownerPeerId;
+		if (owner == kHostPeerId || m_session.linkNumber(owner) == 0 || !accepts(owner)) continue;
+		sendResult(owner, netId, entity);
 	}
 }
 
 void ReplicationSystem::updateClients() {
 	const auto& roster = m_session.roster();
 	for (const auto& [peerId, name] : roster) {
-		if (peerId != kHostPeerId) m_clients.try_emplace(peerId);
+		if (peerId == kHostPeerId) continue;
+		Client& client = m_clients[peerId];
+		const uint32_t link = m_session.linkNumber(peerId);
+		if (client.link == link) continue;
+		// A returning player starts afresh: nothing displayed, input numbered from 1.
+		client = Client();
+		client.link = link;
+		for (const uint32_t netId : m_steered) {
+			Hosted& entity = m_hosted.at(netId);
+			if (entity.ownerPeerId != peerId) continue;
+			entity.inputs = InputQueue();
+			entity.newestInput = 0;
+			entity.reported = {0, 0};
+		}
 	}
 	for (auto client = m_clients.begin(); client != m_clients.end();) {
 		if (roster.count(client->first) != 0) {
@@ -574,6 +590,8 @@ void ReplicationSystem::announce(
 
 void ReplicationSystem::conceal(uint32_t peerId, Client& client, uint32_t netId) {
 	if (client.views.erase(netId) == 0) return;
+	// A player who has just returned displays nothing yet.
+	if (client.link != m_session.linkNumber(peerId)) return;
 	client.structure++;
 	ByteWriter message;
 	message.u8(static_cast<uint8_t>(Message::Despawn));

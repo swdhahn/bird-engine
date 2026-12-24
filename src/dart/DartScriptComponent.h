@@ -200,13 +200,14 @@ class DartScriptComponent : public ProcessScriptComponent,
  * Entrypoint Script<Scene> used by `Bird <script.dart>` to boot a Dart
  * application inside Application::init().
  */
-class DartAppScript : public Script<Scene> {
+class DartAppScript : public ProcessScript<Scene> {
    public:
 	explicit DartAppScript(DartRuntime* runtime);
 	~DartAppScript() override = default;
 
 	void init() override;
 	void deinit() override;
+	void process(float delta) override;
 
    private:
 	DartRuntime* m_runtime;

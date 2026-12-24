@@ -218,6 +218,10 @@ void DartAppScript::init() {
 								 /*optional=*/false);
 }
 
+void DartAppScript::process(float) {
+	if (m_runtime) m_runtime->pumpMessages();
+}
+
 void DartAppScript::deinit() {
 	if (!m_runtime) return;
 	m_runtime->invokeTopLevelVoid("appDeinit", /*optional=*/true);

@@ -25,9 +25,8 @@ static_assert(crypto_aead_xchacha20poly1305_ietf_KEYBYTES == 32 &&
  * Creates `path` exclusively and writes `text`.
  * @return False when the file already exists.
  */
-bool createPrivateFile(const std::string& path, const std::string& text) {
-	std::optional<PrivateFile> file =
-			PrivateFile::create(path, PrivateAccess::OwnerAndAdministrators);
+bool createPrivateFile(const std::string& path, const std::string& text, PrivateAccess access) {
+	std::optional<PrivateFile> file = PrivateFile::create(path, access);
 	if (!file) return false;
 	try {
 		file->write(text.data(), text.size());
@@ -77,21 +76,29 @@ ServerIdentity ServerIdentity::generate() {
 	return ServerIdentity(seed);
 }
 
+ServerIdentity ServerIdentity::fromSeed(const SecretBytes<32>& seed) {
+	return ServerIdentity(seed);
+}
+
 ServerIdentity ServerIdentity::loadOrCreate(const std::string& path) {
+	return ServerIdentity(loadOrCreateSecret(path, PrivateAccess::OwnerAndAdministrators));
+}
+
+SecretBytes<32> loadOrCreateSecret(const std::string& path, PrivateAccess access) {
 	SecretBytes<32> seed;
 	randomBytes(seed.data(), seed.size());
 	std::string text = toHex(seed.data(), seed.size());
-	const bool created = createPrivateFile(path, text);
+	const bool created = createPrivateFile(path, text, access);
 	if (!created) {
 		std::ifstream input(path);
 		text.clear();
 		if (!(input >> text) || !fromHex(text, seed.data(), seed.size())) {
 			wipeMemory(text.data(), text.size());
-			throw NetCryptoError("ServerIdentity: malformed identity file " + path);
+			throw NetCryptoError("loadOrCreateSecret: malformed key file " + path);
 		}
 	}
 	wipeMemory(text.data(), text.size());
-	return ServerIdentity(seed);
+	return seed;
 }
 
 ServerSignature ServerIdentity::sign(const uint8_t* message, size_t size) const {

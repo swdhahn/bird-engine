@@ -4,13 +4,16 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <ctime>
 #include <iterator>
 #include <stdexcept>
 #include <thread>
 #include <utility>
 
+#include "../../platform/Log.h"
 #include "../../util/Utf8.h"
 #include "../NetErrors.h"
+#include "../identity/DeviceIdentity.h"
 #include "../socket/ThreadedUdpSocket.h"
 #include "../wire/NetBuffer.h"
 
@@ -28,13 +31,16 @@ enum class Envelope : uint8_t {
 	ClockPing = 6,
 	ClockPong = 7,
 	Replication = 8,
+	PeerLost = 9,
+	PeerReturned = 10,
 };
 
 constexpr double kLoginSeconds = 10.0;
 constexpr double kClosingSeconds = 1.0;
 constexpr double kClockPingSeconds = 0.2;
 constexpr size_t kMaxNameBytes = 32;
-constexpr size_t kMaxLoginBytes = 2048;
+/** Room for an identity proof, since external services issue long tokens. */
+constexpr size_t kMaxLoginBytes = 16 * 1024;
 constexpr size_t kMaxLoginsPending = 64;
 constexpr size_t kLocalBudget = 64 * 1024;
 /** Bounds one poll() even when datagrams arrive faster than they are handled. */
@@ -54,6 +60,8 @@ bool recordable(NetRole role, uint8_t kind) {
 		case Envelope::Welcome:
 		case Envelope::PeerJoined:
 		case Envelope::PeerLeft:
+		case Envelope::PeerLost:
+		case Envelope::PeerReturned:
 		case Envelope::Disconnect:
 		case Envelope::ClockPong:
 			return role == NetRole::Client;
@@ -62,6 +70,15 @@ bool recordable(NetRole role, uint8_t kind) {
 			break;
 	}
 	return false;
+}
+
+constexpr const char* kUnidentified = "identity not verified";
+constexpr const char* kUnproven = "cannot prove the player's identity";
+/** A thousand years, so that no sum overflows. */
+constexpr int64_t kLongestBanSeconds = 1000ll * 366 * 24 * 3600;
+
+std::string bannedText(const Ban& ban) {
+	return ban.reason.empty() ? "banned" : "banned: " + ban.reason;
 }
 
 void requireSendable(NetChannel channel, const uint8_t* data, size_t size, uint32_t tag) {
@@ -107,8 +124,8 @@ double fromBits(uint64_t bits) {
 	return value;
 }
 
-bool validName(const std::string& name) {
-	return !name.empty() && name.size() <= kMaxNameBytes && utf8::isValid(name) &&
+bool validName(const std::string& name, size_t maxBytes = kMaxNameBytes) {
+	return !name.empty() && name.size() <= maxBytes && utf8::isValid(name) &&
 		   std::none_of(name.begin(), name.end(), [](char character) {
 			   const auto byte = static_cast<unsigned char>(character);
 			   return byte < 0x20 || byte == 0x7f;
@@ -169,9 +186,13 @@ bool ready(const std::future<T>& future) {
 
 }  // namespace
 
-NetSession::NetSession() = default;
+NetSession::NetSession() {
+	registerIdentityProvider(std::make_shared<DeviceIdentity>());
+}
 
-NetSession::NetSession(NetSocket& socket) : m_injectedSocket(&socket) {}
+NetSession::NetSession(NetSocket& socket) : NetSession() {
+	m_injectedSocket = &socket;
+}
 
 NetSession::~NetSession() {
 	m_dispatching = false;
@@ -207,22 +228,38 @@ void NetSession::host(const ServerSettings& settings, const std::string& playerN
 			!(settings.interpolationDelay >= 0.0f) || !(settings.viewDistance >= 0.0f) ||
 			!std::isfinite(settings.viewDistance) || !(settings.maxRewind >= 0.0f) ||
 			!(settings.maxRewind <= 1.0f) || !(settings.loadSeconds > 0.0f) ||
-			!std::isfinite(settings.loadSeconds) || settings.maxPlayers == 0) {
+			!std::isfinite(settings.loadSeconds) || settings.maxPlayers == 0 ||
+			!(settings.reconnectSeconds >= 0.0f) || !std::isfinite(settings.reconnectSeconds) ||
+			(settings.identityProviders.empty() && !settings.allowGuests)) {
 		throw std::invalid_argument("NetSession: invalid server settings");
 	}
 	if (!settings.dedicated) requireName(playerName);
 	auto identity = std::make_unique<ServerIdentity>(
 			settings.identityFile.empty() ? ServerIdentity::generate()
 										  : ServerIdentity::loadOrCreate(settings.identityFile));
+	auto bans = std::make_unique<BanList>(settings.banFile);
 	openSocket(settings.bindAddress, settings.port);
 	m_identity = std::move(identity);
+	m_bans = std::move(bans);
 	m_serverHandshake = std::make_unique<ServerHandshake>(*m_identity);
 	m_serverKey = m_identity->publicKey();
 	m_settings = settings;
 	m_role = NetRole::Host;
 	m_epoch++;
 	m_localPeerId = kHostPeerId;
-	if (!settings.dedicated) m_roster[kHostPeerId] = playerName;
+	if (settings.dedicated) return;
+	m_roster[kHostPeerId] = playerName;
+	const auto device = std::dynamic_pointer_cast<DeviceIdentity>(
+			m_providers.at(DeviceIdentity::kName));
+	const auto& accepted = settings.identityProviders;
+	if (device && std::count(accepted.begin(), accepted.end(), DeviceIdentity::kName) > 0) {
+		try {
+			m_hostPlayerId = std::string(DeviceIdentity::kName) + ":" + device->idFor(m_serverKey);
+		} catch (const NetCryptoError& error) {
+			// Players can still join; only the host's own progress has no name.
+			platform::log(platform::LogLevel::Warning, error.what());
+		}
+	}
 }
 
 void NetSession::join(const JoinSettings& settings) {
@@ -232,6 +269,10 @@ void NetSession::join(const JoinSettings& settings) {
 		throw std::invalid_argument("NetSession: invalid join settings");
 	}
 	if (!settings.fingerprint.empty()) parseFingerprint(settings.fingerprint);
+	if (!settings.identityProvider.empty() && m_providers.count(settings.identityProvider) == 0) {
+		throw std::invalid_argument(
+				"NetSession: unknown identity provider '" + settings.identityProvider + "'");
+	}
 	if (!m_knownServers || m_knownServersFile != settings.knownServersFile) {
 		m_knownServers = std::make_unique<KnownServers>(settings.knownServersFile);
 		m_knownServersFile = settings.knownServersFile;
@@ -241,6 +282,69 @@ void NetSession::join(const JoinSettings& settings) {
 	m_role = NetRole::Client;
 	m_epoch++;
 	m_resolution = resolveLater(settings.host, settings.port);
+}
+
+void NetSession::rejoin(SecretString password) {
+	requireOffline();
+	if (m_join.host.empty()) throw std::logic_error("NetSession: no server to return to");
+	JoinSettings settings = m_join;
+	settings.password = std::move(password);
+	join(settings);
+}
+
+void NetSession::registerIdentityProvider(std::shared_ptr<IdentityProvider> provider) {
+	if (!provider || !validName(provider->name())) {
+		throw std::invalid_argument("NetSession: an identity provider needs a valid name");
+	}
+	m_providers[provider->name()] = std::move(provider);
+}
+
+void NetSession::requireHosting() const {
+	if (m_role != NetRole::Host) throw std::logic_error("NetSession: only a host keeps bans");
+}
+
+std::string NetSession::playerId(uint32_t peerId) const {
+	if (m_role != NetRole::Host) return "";
+	if (peerId == kHostPeerId) return m_hostPlayerId;
+	const auto peer = m_peers.find(peerId);
+	return peer != m_peers.end() && m_roster.count(peerId) != 0 ? peer->second->playerId : "";
+}
+
+void NetSession::ban(
+		uint32_t peerId, const std::string& reason, int64_t seconds, bool address) {
+	requireHosting();
+	const auto entry = m_peers.find(peerId);
+	if (entry == m_peers.end() || m_roster.count(peerId) == 0) {
+		throw std::invalid_argument("NetSession: no such player to ban");
+	}
+	if (seconds < 0) throw std::invalid_argument("NetSession: a ban cannot last less than 0 s");
+	const Peer& peer = *entry->second;
+	const auto now = static_cast<int64_t>(std::time(nullptr));
+	Ban ban;
+	ban.playerId = peer.playerId;
+	if (address || peer.playerId.empty()) ban.address = BanList::addressOf(peer.endpoint);
+	ban.name = peer.name;
+	ban.reason = reason;
+	ban.until = seconds == 0 ? 0 : now + std::min(seconds, kLongestBanSeconds);
+	kick(peerId, bannedText(ban));
+	m_bans->add(ban, now);
+}
+
+bool NetSession::unban(const std::string& playerIdOrAddress) {
+	requireHosting();
+	return m_bans->remove(playerIdOrAddress);
+}
+
+const std::vector<Ban>& NetSession::bans() const {
+	requireHosting();
+	return m_bans->entries();
+}
+
+uint32_t NetSession::linkNumber(uint32_t peerId) const {
+	const auto peer = m_peers.find(peerId);
+	return peer != m_peers.end() && peer->second->state == PeerState::Joined
+				   ? peer->second->linkNumber
+				   : 0;
 }
 
 void NetSession::record(const std::string& path) {
@@ -253,6 +357,7 @@ void NetSession::record(const std::string& path) {
 		header.settings = m_settings;
 		const auto local = m_roster.find(kHostPeerId);
 		if (local != m_roster.end()) header.playerName = local->second;
+		header.playerId = m_hostPlayerId;
 	} else {
 		header.settings.port = m_join.port;
 		header.settings.gameId = m_join.gameId;
@@ -270,6 +375,8 @@ void NetSession::replay(std::unique_ptr<SessionReplay> recording) {
 	if (header.hosting) {
 		m_role = NetRole::Host;
 		if (!m_settings.dedicated) m_roster[kHostPeerId] = header.playerName;
+		m_hostPlayerId = header.playerId;
+		m_bans = std::make_unique<BanList>();
 	} else {
 		m_role = NetRole::Client;
 		m_join = JoinSettings();
@@ -299,6 +406,7 @@ NetSession::Peer& NetSession::addPeer(
 	peer->id = id;
 	peer->endpoint = endpoint;
 	peer->deadline = nowSeconds + kLoginSeconds;
+	peer->challenge = keys.identityChallenge;
 	peer->connection = std::make_unique<NetConnection>(
 			keys, nowSeconds, settings, [this, endpoint](const uint8_t* data, size_t size) {
 				if (m_socket) m_socket->send(endpoint, data, size);	 // none in a replay
@@ -340,6 +448,10 @@ void NetSession::poll(double nowSeconds) {
 			receiveDatagrams(nowSeconds);
 		}
 		deliverLocalMessages();
+		if (m_role == NetRole::Host && !m_replay && !m_pendingEnd.has_value()) {
+			advanceVerification(nowSeconds);
+			advanceIdentification(nowSeconds);
+		}
 	}
 	if (m_pendingEnd.has_value()) {
 		const std::string reason = *m_pendingEnd;
@@ -350,7 +462,6 @@ void NetSession::poll(double nowSeconds) {
 		}
 		return;
 	}
-	if (m_role == NetRole::Host) advanceVerification(nowSeconds);
 	removeDeparted(nowSeconds);
 	for (const auto& [id, peer] : m_peers) recordDelay(*peer);
 }
@@ -366,6 +477,7 @@ void NetSession::receiveRecorded(double nowSeconds) {
 				m_peers.count(event.peerId) == 0) {
 			Peer& peer = addPeer(event.peerId, NetEndpoint(), SessionKeys(), nowSeconds);
 			peer.name = event.text;
+			peer.playerId = event.playerId;
 			admit(peer, nowSeconds);
 			continue;
 		}
@@ -377,6 +489,10 @@ void NetSession::receiveRecorded(double nowSeconds) {
 		} else if (event.kind == RecordedEvent::Kind::Left) {
 			announceDeparture(peer, event.text);
 			peer.state = PeerState::Closing;
+		} else if (event.kind == RecordedEvent::Kind::Lost) {
+			hold(peer, event.text, nowSeconds);
+		} else if (event.kind == RecordedEvent::Kind::Returned) {
+			if (peer.state == PeerState::Away) announceReturn(peer);
 		} else if (event.kind == RecordedEvent::Kind::Message &&
 				   recordable(m_role, event.envelope)) {
 			std::vector<uint8_t> message{event.envelope};
@@ -411,12 +527,17 @@ void NetSession::receiveDatagrams(double nowSeconds) {
 			if (previous != m_peerByEndpoint.end()) {
 				// The program behind this address restarted.
 				const auto peer = m_peers.find(previous->second);
-				announceDeparture(*peer->second, "reconnected");
-				m_peers.erase(peer);
-				m_peerByEndpoint.erase(previous);
+				if (!hold(*peer->second, "reconnected", nowSeconds)) {
+					announceDeparture(*peer->second, "reconnected");
+					m_peerByEndpoint.erase(previous);
+					m_peers.erase(peer);
+				}
 			}
-			const auto waiting = std::count_if(m_peers.begin(), m_peers.end(),
-					[](const auto& entry) { return entry.second->state != PeerState::Joined; });
+			const auto waiting =
+					std::count_if(m_peers.begin(), m_peers.end(), [](const auto& entry) {
+						return entry.second->state != PeerState::Joined &&
+							   entry.second->state != PeerState::Away;
+					});
 			if (static_cast<size_t>(waiting) >= kMaxLoginsPending) continue;
 			const uint32_t id = m_nextPeerId++;
 			addPeer(id, from, *keys, nowSeconds);
@@ -495,8 +616,12 @@ void NetSession::receiveLogin(Peer& peer, const uint8_t* data, size_t size, doub
 	ByteReader reader(data, size);
 	SecretString password;
 	std::string gameId;
+	std::string proof;
 	if (size > kMaxLoginBytes || !reader.str16(peer.name) || !readSecret(reader, password) ||
-			!reader.str16(gameId) || !reader.exhausted() || !validName(peer.name)) {
+			!reader.str16(gameId) || !reader.str16(peer.provider) || !reader.str16(proof) ||
+			!reader.exhausted() || !validName(peer.name) ||
+			!(peer.provider.empty() ? proof.empty() : validName(peer.provider)) ||
+			proof.size() > IdentityProvider::kMaxProofBytes) {
 		beginClosing(peer, "invalid login", nowSeconds);
 		return;
 	}
@@ -504,8 +629,9 @@ void NetSession::receiveLogin(Peer& peer, const uint8_t* data, size_t size, doub
 		beginClosing(peer, "different game version", nowSeconds);
 		return;
 	}
+	peer.proof.assign(proof.begin(), proof.end());
 	if (m_settings.passwordHash.empty()) {
-		admit(peer, nowSeconds);
+		peer.state = PeerState::AwaitingIdentity;
 		return;
 	}
 	peer.password = std::move(password);
@@ -524,7 +650,7 @@ void NetSession::advanceVerification(double nowSeconds) {
 		m_verification.reset();
 		if (peer != m_peers.end() && peer->second->state == PeerState::AwaitingPassword) {
 			if (correct) {
-				admit(*peer->second, nowSeconds);
+				peer->second->state = PeerState::AwaitingIdentity;
 			} else {
 				beginClosing(*peer->second, "wrong password", nowSeconds);
 			}
@@ -540,22 +666,164 @@ void NetSession::advanceVerification(double nowSeconds) {
 	}
 }
 
+void NetSession::advanceIdentification(double nowSeconds) {
+	// Admission calls game code of the provider and may alter other peers.
+	std::vector<uint32_t> waiting;
+	for (const auto& [id, peer] : m_peers) {
+		if (peer->state == PeerState::AwaitingIdentity) waiting.push_back(id);
+	}
+	for (const uint32_t id : waiting) {
+		Peer& peer = *m_peers.at(id);
+		if (!peer.identification.valid()) beginIdentification(peer, nowSeconds);
+		if (peer.state != PeerState::AwaitingIdentity) continue;
+		if (peer.identification.valid()) {
+			if (!ready(peer.identification)) {
+				if (nowSeconds >= peer.deadline) beginClosing(peer, kUnidentified, nowSeconds);
+				continue;
+			}
+			try {
+				const std::string identity = peer.identification.get();
+				if (!validName(identity, IdentityProvider::kMaxIdBytes)) {
+					throw NetError("the provider returned an invalid id");
+				}
+				peer.playerId = peer.provider + ":" + identity;
+			} catch (const std::exception& error) {
+				platform::log(platform::LogLevel::Info,
+						"Refused the identity of '" + peer.name + "': " + error.what());
+				beginClosing(peer, kUnidentified, nowSeconds);
+				continue;
+			}
+		}
+		enter(peer, nowSeconds);
+	}
+}
+
+void NetSession::beginIdentification(Peer& peer, double nowSeconds) {
+	if (peer.provider.empty()) {
+		if (!m_settings.allowGuests) beginClosing(peer, "identity required", nowSeconds);
+		return;
+	}
+	const auto& accepted = m_settings.identityProviders;
+	const auto provider = m_providers.find(peer.provider);
+	if (std::find(accepted.begin(), accepted.end(), peer.provider) == accepted.end() ||
+			provider == m_providers.end()) {
+		beginClosing(peer, "identity provider not accepted", nowSeconds);
+		return;
+	}
+	peer.deadline = nowSeconds + kLoginSeconds;
+	try {
+		peer.identification = provider->second->verify(
+				{peer.challenge, m_serverKey}, std::exchange(peer.proof, {}));
+	} catch (const std::exception& error) {
+		platform::log(platform::LogLevel::Error,
+				"Identity provider '" + peer.provider + "': " + error.what());
+	}
+	if (!peer.identification.valid()) beginClosing(peer, kUnidentified, nowSeconds);
+}
+
+void NetSession::enter(Peer& peer, double nowSeconds) {
+	const auto today = static_cast<int64_t>(std::time(nullptr));
+	if (const auto ban = m_bans->find(peer.playerId, peer.endpoint, today)) {
+		beginClosing(peer, bannedText(*ban), nowSeconds);
+		return;
+	}
+	const auto held = std::find_if(m_peers.begin(), m_peers.end(), [&](const auto& entry) {
+		const Peer& other = *entry.second;
+		return !peer.playerId.empty() && other.playerId == peer.playerId &&
+			   (other.state == PeerState::Joined || other.state == PeerState::Away);
+	});
+	if (held != m_peers.end()) {
+		resume(*held->second, peer, nowSeconds);
+	} else {
+		admit(peer, nowSeconds);
+	}
+}
+
+void NetSession::resume(Peer& held, Peer& arriving, double nowSeconds) {
+	constexpr const char* kReplaced = "joined from elsewhere";
+	const bool linked = held.state == PeerState::Joined;
+	if (linked && !hold(held, kReplaced, nowSeconds)) {
+		// Places are not held here, so the earlier visit ends and a new one begins.
+		beginClosing(held, kReplaced, nowSeconds);
+		admit(arriving, nowSeconds);
+		return;
+	}
+	std::swap(held.connection, arriving.connection);
+	std::swap(held.endpoint, arriving.endpoint);
+	m_peerByEndpoint[held.endpoint] = held.id;
+	held.gameOutcomes.clear();
+	held.replicationOutcomes.clear();
+	announceReturn(held);
+	welcome(held);
+	arriving.playerId.clear();
+	if (linked) {
+		// The former connection takes its leave under the unused id.
+		m_peerByEndpoint[arriving.endpoint] = arriving.id;
+		beginClosing(arriving, kReplaced, nowSeconds);
+	} else {
+		arriving.state = PeerState::Closing;
+		arriving.deadline = nowSeconds;
+	}
+}
+
+void NetSession::announceReturn(Peer& peer) {
+	peer.state = PeerState::Joined;
+	peer.linkNumber++;
+	if (m_recorder) m_recorder->returned(peer.id);
+	ByteWriter returned = beginMessage(Envelope::PeerReturned);
+	returned.u32(peer.id);
+	tellOthers(peer.id, returned.data());
+	m_events.push_back({Event::Kind::PeerReturned, peer.id, peer.name, ""});
+}
+
+bool NetSession::hold(Peer& peer, const std::string& reason, double nowSeconds) {
+	if (peer.state != PeerState::Joined || peer.playerId.empty() ||
+			!(m_settings.reconnectSeconds > 0.0f)) {
+		return false;
+	}
+	peer.state = PeerState::Away;
+	peer.deadline = nowSeconds + m_settings.reconnectSeconds;
+	releaseEndpoint(peer);
+	if (m_recorder) m_recorder->lost(peer.id, reason);
+	ByteWriter lost = beginMessage(Envelope::PeerLost);
+	lost.u32(peer.id);
+	lost.str16(reason);
+	tellOthers(peer.id, lost.data());
+	m_events.push_back({Event::Kind::PeerLost, peer.id, reason, ""});
+	return true;
+}
+
+void NetSession::releaseEndpoint(const Peer& peer) {
+	const auto entry = m_peerByEndpoint.find(peer.endpoint);
+	if (entry != m_peerByEndpoint.end() && entry->second == peer.id) m_peerByEndpoint.erase(entry);
+}
+
+void NetSession::tellOthers(uint32_t exceptPeerId, const std::vector<uint8_t>& message) {
+	for (auto& [id, other] : m_peers) {
+		if (id != exceptPeerId && other->state == PeerState::Joined) {
+			other->connection->sendReliable(message.data(), message.size());
+		}
+	}
+}
+
 void NetSession::admit(Peer& peer, double nowSeconds) {
 	if (m_roster.size() >= m_settings.maxPlayers) {
 		beginClosing(peer, "server full", nowSeconds);
 		return;
 	}
-	for (auto& [id, other] : m_peers) {
-		if (other->state != PeerState::Joined) continue;
-		ByteWriter joined = beginMessage(Envelope::PeerJoined);
-		joined.u32(peer.id);
-		joined.str16(peer.name);
-		sendReliable(*other->connection, joined);
-	}
+	ByteWriter joined = beginMessage(Envelope::PeerJoined);
+	joined.u32(peer.id);
+	joined.str16(peer.name);
+	tellOthers(peer.id, joined.data());
 	peer.state = PeerState::Joined;
+	peer.linkNumber = 1;
 	m_roster[peer.id] = peer.name;
-	if (m_recorder) m_recorder->joined(peer.id, peer.name);
+	if (m_recorder) m_recorder->joined(peer.id, peer.name, peer.playerId);
+	welcome(peer);
+	m_events.push_back({Event::Kind::PeerJoined, peer.id, peer.name, peer.playerId});
+}
 
+void NetSession::welcome(Peer& peer) {
 	ByteWriter welcome = beginMessage(Envelope::Welcome);
 	welcome.u32(peer.id);
 	welcome.f32(m_settings.tickRate);
@@ -570,7 +838,6 @@ void NetSession::admit(Peer& peer, double nowSeconds) {
 		welcome.str16(name);
 	}
 	sendReliable(*peer.connection, welcome);
-	m_events.push_back({Event::Kind::PeerJoined, peer.id, peer.name});
 }
 
 void NetSession::dispatchOnClient(Peer& peer, uint8_t kind, NetChannel channel, const uint8_t* data,
@@ -615,17 +882,25 @@ void NetSession::dispatchOnClient(Peer& peer, uint8_t kind, NetChannel channel, 
 			m_admitted = true;
 			m_nextClockPing = nowSeconds;
 			peer.state = PeerState::Joined;
-			m_events.push_back({Event::Kind::Connected, id, m_settings.scene});
+			m_events.push_back({Event::Kind::Connected, id, m_settings.scene, ""});
 			return;
 		}
 		case Envelope::PeerJoined:
 			if (!reader.u32(id) || !reader.str16(text) || !reader.exhausted()) return;
 			m_roster[id] = text;
-			m_events.push_back({Event::Kind::PeerJoined, id, text});
+			m_events.push_back({Event::Kind::PeerJoined, id, text, ""});
 			return;
 		case Envelope::PeerLeft:
 			if (!reader.u32(id) || !reader.str16(text) || !reader.exhausted()) return;
-			if (m_roster.erase(id) > 0) m_events.push_back({Event::Kind::PeerLeft, id, text});
+			if (m_roster.erase(id) > 0) m_events.push_back({Event::Kind::PeerLeft, id, text, ""});
+			return;
+		case Envelope::PeerLost:
+			if (!reader.u32(id) || !reader.str16(text) || !reader.exhausted()) return;
+			if (m_roster.count(id) > 0) m_events.push_back({Event::Kind::PeerLost, id, text, ""});
+			return;
+		case Envelope::PeerReturned:
+			if (!reader.u32(id) || !reader.exhausted() || m_roster.count(id) == 0) return;
+			m_events.push_back({Event::Kind::PeerReturned, id, m_roster[id], ""});
 			return;
 		case Envelope::Disconnect:
 			m_pendingEnd = reader.str16(text) && !text.empty() ? text : "disconnected";
@@ -673,6 +948,7 @@ void NetSession::advanceJoin(double nowSeconds) {
 		m_clientHandshake = std::make_unique<ClientHandshake>(
 				nowSeconds, m_joinDeadline - nowSeconds, expected);
 	}
+	if (m_proof.valid()) advanceLogin();
 	if (m_clientHandshake) {
 		m_clientHandshake->update(nowSeconds, [this](const uint8_t* data, size_t size) {
 			m_socket->send(m_serverEndpoint, data, size);
@@ -710,16 +986,56 @@ void NetSession::finishHandshake(double nowSeconds) {
 			return;
 		}
 	}
-	Peer& server = addPeer(kHostPeerId, m_serverEndpoint, m_clientHandshake->keys(), nowSeconds);
+	const SessionKeys keys = m_clientHandshake->keys();
+	addPeer(kHostPeerId, m_serverEndpoint, keys, nowSeconds);
 	m_clientHandshake.reset();
+	beginProof(keys);
+	advanceLogin();
+}
+
+void NetSession::beginProof(const SessionKeys& keys) {
+	if (m_join.identityProvider.empty()) {
+		std::promise<std::vector<uint8_t>> nothing;
+		nothing.set_value({});
+		m_proof = nothing.get_future();
+		return;
+	}
+	std::shared_ptr<IdentityProvider> provider = m_providers.at(m_join.identityProvider);
+	if (m_join.temporaryIdentity) {
+		if (!m_temporaryIdentity) m_temporaryIdentity = std::make_shared<DeviceIdentity>();
+		provider = m_temporaryIdentity;
+	}
+	try {
+		m_proof = provider->prove({keys.identityChallenge, m_serverKey});
+	} catch (const std::exception& error) {
+		platform::log(platform::LogLevel::Error,
+				"Identity provider '" + m_join.identityProvider + "': " + error.what());
+	}
+	if (!m_proof.valid()) m_pendingEnd = kUnproven;
+}
+
+void NetSession::advanceLogin() {
+	if (m_pendingEnd.has_value() || !ready(m_proof)) return;
+	std::vector<uint8_t> proof;
+	try {
+		proof = m_proof.get();
+		if (proof.size() > IdentityProvider::kMaxProofBytes) throw NetError("the proof is too long");
+	} catch (const std::exception& error) {
+		platform::log(platform::LogLevel::Error,
+				"Identity provider '" + m_join.identityProvider + "': " + error.what());
+		m_pendingEnd = kUnproven;
+		return;
+	}
 	ByteWriter login = beginMessage(Envelope::Login);
 	// In one piece: growing would leave a copy of the password on the heap.
-	login.reserve(7 + m_join.playerName.size() + m_join.password.text().size() +
-				  m_join.gameId.size());
+	login.reserve(11 + m_join.playerName.size() + m_join.password.text().size() +
+				  m_join.gameId.size() + m_join.identityProvider.size() + proof.size());
 	login.str16(m_join.playerName);
 	login.str16(m_join.password.text());
 	login.str16(m_join.gameId);
-	sendReliable(*server.connection, login);
+	login.str16(m_join.identityProvider);
+	login.str16({reinterpret_cast<const char*>(proof.data()), proof.size()});
+	sendReliable(*m_peers.at(kHostPeerId)->connection, login);
 	std::vector<uint8_t> bytes = login.take();
 	wipeMemory(bytes.data(), bytes.size());
 	m_join.password.clear();
@@ -736,7 +1052,9 @@ void NetSession::pingClock(double nowSeconds) {
 void NetSession::flush(double nowSeconds) {
 	if (m_role == NetRole::Offline || m_replay) return;
 	if (m_role == NetRole::Client) pingClock(nowSeconds);
-	for (auto& [id, peer] : m_peers) peer->connection->flush(nowSeconds);
+	for (auto& [id, peer] : m_peers) {
+		if (peer->state != PeerState::Away) peer->connection->flush(nowSeconds);
+	}
 }
 
 void NetSession::send(
@@ -791,27 +1109,26 @@ void NetSession::kick(uint32_t peerId, const std::string& reason) {
 }
 
 void NetSession::beginClosing(Peer& peer, const std::string& reason, double nowSeconds) {
+	const bool reachable = peer.state != PeerState::Away;
 	announceDeparture(peer, reason);
 	peer.password.clear();
 	peer.state = PeerState::Closing;
-	peer.deadline = nowSeconds + kClosingSeconds;
+	peer.deadline = nowSeconds + (reachable ? kClosingSeconds : 0.0);
+	if (!reachable) return;
 	ByteWriter farewell = beginMessage(Envelope::Disconnect);
 	farewell.str16(reason);
 	sendReliable(*peer.connection, farewell);
 }
 
 void NetSession::announceDeparture(const Peer& peer, const std::string& reason) {
-	if (peer.state != PeerState::Joined) return;
+	if (peer.state != PeerState::Joined && peer.state != PeerState::Away) return;
 	if (m_recorder) m_recorder->left(peer.id, reason, !m_polling);
 	m_roster.erase(peer.id);
-	m_events.push_back({Event::Kind::PeerLeft, peer.id, reason});
-	for (auto& [id, other] : m_peers) {
-		if (id == peer.id || other->state != PeerState::Joined) continue;
-		ByteWriter left = beginMessage(Envelope::PeerLeft);
-		left.u32(peer.id);
-		left.str16(reason);
-		sendReliable(*other->connection, left);
-	}
+	m_events.push_back({Event::Kind::PeerLeft, peer.id, reason, peer.playerId});
+	ByteWriter left = beginMessage(Envelope::PeerLeft);
+	left.u32(peer.id);
+	left.str16(reason);
+	tellOthers(peer.id, left.data());
 }
 
 void NetSession::removeDeparted(double nowSeconds) {
@@ -831,17 +1148,21 @@ void NetSession::removeDeparted(double nowSeconds) {
 	m_serverHandshake->expire(nowSeconds);
 	for (auto entry = m_peers.begin(); entry != m_peers.end();) {
 		Peer& peer = *entry->second;
-		const std::string failure = peer.connection->failureReason(nowSeconds);
 		const bool expired = nowSeconds >= peer.deadline;
+		const bool away = peer.state == PeerState::Away;
+		const std::string failure = !away	  ? peer.connection->failureReason(nowSeconds)
+									: expired ? "timeout"
+											  : "";
 		const bool closed =
 				peer.state == PeerState::Closing && (expired || peer.connection->reliableIdle());
 		const bool neverLoggedIn = peer.state == PeerState::AwaitingLogin && expired;
-		if (failure.empty() && !closed && !neverLoggedIn) {
+		if ((failure.empty() && !closed && !neverLoggedIn) ||
+				(!failure.empty() && hold(peer, failure, nowSeconds))) {
 			++entry;
 			continue;
 		}
 		announceDeparture(peer, failure);
-		m_peerByEndpoint.erase(peer.endpoint);
+		releaseEndpoint(peer);
 		entry = m_peers.erase(entry);
 	}
 }
@@ -850,6 +1171,7 @@ void NetSession::sendFarewells() {
 	ByteWriter farewell = beginMessage(Envelope::Disconnect);
 	farewell.str16(m_role == NetRole::Host ? "server closed" : "left");
 	for (auto& [id, peer] : m_peers) {
+		if (peer->state == PeerState::Away) continue;
 		// Nobody will be here to retransmit, so repetition stands in for reliability.
 		for (int copy = 0; copy < kFarewellCopies; copy++) {
 			sendUnreliable(*peer->connection, farewell);
@@ -891,7 +1213,7 @@ void NetSession::endClientSession(const std::string& reason) {
 	const uint32_t heldId = m_localPeerId;	// reset() clears it
 	if (m_recorder) m_recorder->ended(reason);
 	reset();
-	m_events.push_back({Event::Kind::Disconnected, heldId, reason});
+	m_events.push_back({Event::Kind::Disconnected, heldId, reason, ""});
 }
 
 void NetSession::reset() {
@@ -903,7 +1225,10 @@ void NetSession::reset() {
 	m_verification.reset();
 	m_serverHandshake.reset();
 	m_identity.reset();
+	m_bans.reset();
+	m_hostPlayerId.clear();
 	m_clientHandshake.reset();
+	m_proof = {};
 	m_resolution = {};
 	m_clock.reset();
 	m_pendingEnd.reset();
@@ -921,7 +1246,7 @@ void NetSession::reset() {
 
 std::optional<NetStats> NetSession::stats(uint32_t peerId) const {
 	const auto peer = m_peers.find(peerId);
-	if (peer == m_peers.end()) return std::nullopt;
+	if (peer == m_peers.end() || peer->second->state == PeerState::Away) return std::nullopt;
 	NetStats stats = peer->second->connection->stats();
 	if (m_replay) stats.rttSeconds = peer->second->recordedDelay;
 	return stats;

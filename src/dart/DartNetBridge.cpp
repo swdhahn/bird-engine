@@ -6,15 +6,18 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "../Application.h"
 #include "../network/NetworkSystem.h"
 #include "../network/replication/NetworkIdentityComponent.h"
 #include "../scene/Scene.h"
 #include "../scene/WorldObject.h"
+#include "DartIdentityProvider.h"
 #include "DartIsolateScope.h"
 #include "DartScriptComponent.h"
 #include "c_wrapper.h"
@@ -59,6 +62,13 @@ auto guarded(Body body) -> decltype(body()) {
 
 std::string textOf(const char* text) {
 	return text == nullptr ? std::string() : std::string(text);
+}
+
+std::vector<std::string> linesOf(const std::string& text) {
+	std::vector<std::string> lines;
+	std::istringstream stream(text);
+	for (std::string line; std::getline(stream, line);) lines.push_back(line);
+	return lines;
 }
 
 uint16_t checkedUint16(int32_t value, const char* what) {
@@ -147,6 +157,7 @@ const DartNetCallbacks& dartNetCallbacks() {
 void resetDartNetCallbacks() {
 	callbacks = {};
 	callSchemas.clear();
+	DartIdentityProvider::abandonAll();
 }
 
 BirdNetValue toDartValue(const NetValue& value) {
@@ -169,13 +180,15 @@ extern "C" {
 
 void bird_net_register_callbacks(BirdDartNetCallFn onCall, BirdDartNetFieldFn onField,
 		BirdDartNetSampleFn onSample, BirdDartNetSimulateFn onSimulate,
-		BirdDartNetLevelFn onLevel) {
-	callbacks = {Dart_CurrentIsolate(), onCall, onField, onSample, onSimulate, onLevel};
+		BirdDartNetLevelFn onLevel, BirdDartNetIdentityFn onIdentity) {
+	callbacks = {Dart_CurrentIsolate(), onCall, onField, onSample, onSimulate, onLevel, onIdentity};
 }
 
 void bird_net_host(const char* name, const char* playerName, const char* bindAddress, int32_t port,
 		int32_t maxPlayers, float tickRate, const char* scene, const char* password,
-		const char* gameId, const char* identityFile, float viewDistance, float maxRewind) {
+		const char* gameId, const char* identityFile, float viewDistance, float maxRewind,
+		const char* identityProviders, bool allowGuests, const char* banFile,
+		float reconnectSeconds) {
 	guarded([&] {
 		ServerSettings settings;
 		settings.name = textOf(name);
@@ -188,6 +201,10 @@ void bird_net_host(const char* name, const char* playerName, const char* bindAdd
 		settings.identityFile = textOf(identityFile);
 		settings.viewDistance = viewDistance;
 		settings.maxRewind = maxRewind;
+		settings.identityProviders = linesOf(textOf(identityProviders));
+		settings.allowGuests = allowGuests;
+		settings.banFile = textOf(banFile);
+		settings.reconnectSeconds = reconnectSeconds;
 		const SecretString secret(password);
 		settings.setPassword(secret.text());
 		session().host(settings, textOf(playerName));
@@ -195,7 +212,8 @@ void bird_net_host(const char* name, const char* playerName, const char* bindAdd
 }
 
 void bird_net_join(const char* host, int32_t port, const char* playerName, const char* password,
-		const char* gameId, const char* fingerprint, const char* knownServersFile) {
+		const char* gameId, const char* fingerprint, const char* knownServersFile,
+		const char* identityProvider) {
 	guarded([&] {
 		JoinSettings settings;
 		settings.host = textOf(host);
@@ -205,8 +223,13 @@ void bird_net_join(const char* host, int32_t port, const char* playerName, const
 		settings.gameId = textOf(gameId);
 		settings.fingerprint = textOf(fingerprint);
 		settings.knownServersFile = textOf(knownServersFile);
+		settings.identityProvider = textOf(identityProvider);
 		session().join(settings);
 	});
+}
+
+void bird_net_rejoin(const char* password) {
+	guarded([&] { session().rejoin(SecretString(password)); });
 }
 
 void bird_net_leave(void) {
@@ -231,6 +254,40 @@ double bird_net_server_seconds(void) {
 
 void bird_net_kick(uint32_t peerId, const char* reason) {
 	guarded([&] { session().kick(peerId, textOf(reason)); });
+}
+
+void bird_net_ban(uint32_t peerId, const char* reason, int64_t seconds, bool address) {
+	guarded([&] { session().ban(peerId, textOf(reason), seconds, address); });
+}
+
+bool bird_net_unban(const char* playerIdOrAddress) {
+	return guarded([&] { return session().unban(textOf(playerIdOrAddress)); });
+}
+
+const char* bird_net_player_id(uint32_t peerId) {
+	static std::string id;
+	return guarded([&]() -> const char* {
+		id = session().playerId(peerId);
+		return id.c_str();
+	});
+}
+
+void bird_net_register_identity(int32_t providerIndex, const char* name) {
+	guarded([&] {
+		session().registerIdentityProvider(
+				std::make_shared<DartIdentityProvider>(providerIndex, textOf(name)));
+	});
+}
+
+void bird_net_answer_identity(
+		int32_t ticket, const uint8_t* data, int32_t size, const char* error) {
+	guarded([&] {
+		if (error != nullptr) {
+			DartIdentityProvider::fail(ticket, textOf(error));
+		} else {
+			DartIdentityProvider::answer(ticket, std::vector<uint8_t>(data, data + size));
+		}
+	});
 }
 
 const char* bird_net_fingerprint(void) {

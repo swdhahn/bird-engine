@@ -51,7 +51,9 @@ LocalPlaytest::LocalPlaytest(NetSession& session, const ApplicationConfig& confi
 			std::vector<std::string> arguments{config.application, config.resourceDirectory,
 					"--connect", addressOf(session.localEndpoint()), "--name",
 					"Tester " + std::to_string(player), "--fingerprint",
-					session.serverFingerprint()};
+					session.serverFingerprint(),
+					// With this device's own key, each copy would replace the one before.
+					"--temporary-identity"};
 			if (!session.settings().gameId.empty()) {
 				arguments.insert(arguments.end(), {"--game-id", session.settings().gameId});
 			}

@@ -24,6 +24,8 @@ struct RecordingHeader {
 	bool hosting = false;
 	/** The host's own player; empty on a dedicated server. */
 	std::string playerName;
+	/** The host's own identity; see NetSession::playerId(). */
+	std::string playerId;
 	/** Without password hash, key file, and address, which are never recorded. */
 	ServerSettings settings;
 };
@@ -33,7 +35,7 @@ struct RecordedEvent {
 	enum class Kind : uint8_t {
 		/** A message from a peer: `envelope`, `channel`, `bytes`. */
 		Message = 1,
-		/** Host: a player named `text` was admitted. */
+		/** Host: a player named `text` was admitted, identified as `playerId`. */
 		Joined = 2,
 		/** Host: a player left, because of `text`. */
 		Left = 3,
@@ -41,6 +43,10 @@ struct RecordedEvent {
 		Delay = 4,
 		/** Client: the session ended, because of `text`. */
 		Ended = 5,
+		/** Host: the link to a player failed, because of `text`; the place is held. */
+		Lost = 7,
+		/** Host: a lost player is back. */
+		Returned = 8,
 	};
 	Kind kind = Kind::Message;
 	uint32_t peerId = 0;
@@ -48,6 +54,7 @@ struct RecordedEvent {
 	uint8_t envelope = 0;
 	std::vector<uint8_t> bytes;
 	std::string text;
+	std::string playerId;
 	double seconds = 0.0;
 };
 
@@ -61,8 +68,8 @@ struct RecordedInput {
 /**
  * Writes what a session receives into an encrypted file, for diagnosis.
  *
- * The file holds decrypted game traffic, player names included, but never a
- * login, a password, or a key: the session offers only game messages. Each
+ * The file holds decrypted game traffic, names and ids of players included, but
+ * never a login, a proof of identity, a password, or a key: the session offers only game messages. Each
  * entry is stored before the engine acts upon it, so the file contains the
  * message that caused a crash. A full file or disk ends the recording, never
  * the session.
@@ -76,7 +83,9 @@ class SessionRecorder {
 	void frame(double seconds);
 	void message(uint32_t peerId, NetChannel channel, uint8_t envelope, const uint8_t* data,
 			size_t size);
-	void joined(uint32_t peerId, const std::string& name);
+	void joined(uint32_t peerId, const std::string& name, const std::string& playerId);
+	void lost(uint32_t peerId, const std::string& reason);
+	void returned(uint32_t peerId);
 	/** @param afterReceiving The player left while the frame was simulated. */
 	void left(uint32_t peerId, const std::string& reason, bool afterReceiving);
 	/** Stores the round trip when it differs from the one known. */

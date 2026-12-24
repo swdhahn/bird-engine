@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <string>
 
+#include "PrivateFile.h"
 #include "ReplayWindow.h"
 
 namespace bird {
@@ -41,6 +42,12 @@ class SecretBytes {
 /** Fills `data` from the operating system's cryptographic generator. */
 void randomBytes(void* data, size_t size);
 
+/**
+ * Loads the secret stored at `path`, creating a random one on first use.
+ * @throws NetCryptoError when the file is malformed or cannot be accessed.
+ */
+SecretBytes<32> loadOrCreateSecret(const std::string& path, PrivateAccess access);
+
 /** Ed25519 public key that identifies a server. */
 using ServerPublicKey = std::array<uint8_t, 32>;
 using ServerSignature = std::array<uint8_t, 64>;
@@ -51,11 +58,13 @@ std::string toFingerprint(const ServerPublicKey& key);
 /** @throws std::invalid_argument when `text` is not 64 hexadecimal digits. */
 ServerPublicKey parseFingerprint(const std::string& text);
 
-/** Long-term server key pair. */
+/** Long-term key pair of a server, or of a player toward one server. */
 class ServerIdentity {
    public:
 	/** Creates a random identity. */
 	static ServerIdentity generate();
+	/** The identity that follows from a secret. */
+	static ServerIdentity fromSeed(const SecretBytes<32>& seed);
 
 	/**
 	 * Loads the identity stored at `path`, creating the file on first use. New
@@ -94,6 +103,8 @@ bool verifyPassword(const std::string& hash, const std::string& password);
 struct SessionKeys {
 	SecretBytes<32> send;
 	SecretBytes<32> receive;
+	/** Equal on both ends and on no other connection; see IdentityRequest. */
+	SecretBytes<32> identityChallenge;
 };
 
 /**

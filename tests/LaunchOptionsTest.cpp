@@ -76,6 +76,15 @@ TEST(LaunchOptions, RejectsMistakes) {
 	}
 }
 
+TEST(LaunchOptions, ATemporaryIdentityConcernsPlayersOnly) {
+	EXPECT_FALSE(LaunchOptions::parse({"game", "--connect", "host"}).join->temporaryIdentity);
+	EXPECT_TRUE(LaunchOptions::parse({"game", "--temporary-identity", "--connect", "host"})
+						.join->temporaryIdentity);
+	EXPECT_THROW(LaunchOptions::parse({"game", "--temporary-identity"}), std::invalid_argument);
+	EXPECT_THROW(LaunchOptions::parse({"game", "--server", "s.json", "--temporary-identity"}),
+			std::invalid_argument);
+}
+
 TEST(LaunchOptions, AFingerprintReplacesRememberedServers) {
 	const auto options = LaunchOptions::parse({"game", "--connect", "host", "--fingerprint", "ab"});
 	EXPECT_EQ(options.join->fingerprint, "ab");

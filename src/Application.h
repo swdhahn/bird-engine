@@ -68,7 +68,7 @@ class Application {
 	 * @param script User application entry script; ownership is transferred
 	 *               to the root Scene.
 	 */
-	void init(Script<Scene>* script);
+	void init(ScriptComponent* script);
 
 	/**
 	 * Initializes every engine system and the root scene like init(), but
@@ -78,7 +78,7 @@ class Application {
 	 * @param script User application entry script; ownership is transferred
 	 *               to the root Scene.
 	 */
-	void start(Script<Scene>* script);
+	void start(ScriptComponent* script);
 
 	/**
 	 * Tears down engine systems and releases allocated resources.

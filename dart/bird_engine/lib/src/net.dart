@@ -1,4 +1,7 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:ffi' as ffi;
+import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 
@@ -7,21 +10,43 @@ import 'generated/bindings.dart' as b;
 import 'generated/math.dart';
 import 'generated/scene.dart';
 import 'generated/world_object.dart';
+import 'identity_provider.dart';
 import 'net_types.dart';
 
 typedef _Handle = ffi.Pointer<ffi.Void>;
 typedef _Text = ffi.Pointer<Utf8>;
+typedef _Bytes = ffi.Pointer<ffi.Uint8>;
 typedef _Values = ffi.Pointer<NativeNetValue>;
 
 late final _host = b.nativeLib.lookupFunction<
     ffi.Void Function(_Text, _Text, _Text, ffi.Int32, ffi.Int32, ffi.Float,
-        _Text, _Text, _Text, _Text, ffi.Float, ffi.Float),
+        _Text, _Text, _Text, _Text, ffi.Float, ffi.Float, _Text, ffi.Bool,
+        _Text, ffi.Float),
     void Function(_Text, _Text, _Text, int, int, double, _Text, _Text, _Text,
-        _Text, double, double)>('bird_net_host');
+        _Text, double, double, _Text, bool, _Text, double)>('bird_net_host');
 late final _join = b.nativeLib.lookupFunction<
-    ffi.Void Function(_Text, ffi.Int32, _Text, _Text, _Text, _Text, _Text),
-    void Function(
-        _Text, int, _Text, _Text, _Text, _Text, _Text)>('bird_net_join');
+    ffi.Void Function(
+        _Text, ffi.Int32, _Text, _Text, _Text, _Text, _Text, _Text),
+    void Function(_Text, int, _Text, _Text, _Text, _Text, _Text,
+        _Text)>('bird_net_join');
+late final _rejoin = b.nativeLib
+    .lookupFunction<ffi.Void Function(_Text), void Function(_Text)>(
+        'bird_net_rejoin');
+late final _ban = b.nativeLib.lookupFunction<
+    ffi.Void Function(ffi.Uint32, _Text, ffi.Int64, ffi.Bool),
+    void Function(int, _Text, int, bool)>('bird_net_ban');
+late final _unban = b.nativeLib
+    .lookupFunction<ffi.Bool Function(_Text), bool Function(_Text)>(
+        'bird_net_unban');
+late final _playerId = b.nativeLib
+    .lookupFunction<_Text Function(ffi.Uint32), _Text Function(int)>(
+        'bird_net_player_id');
+late final _registerIdentity = b.nativeLib.lookupFunction<
+    ffi.Void Function(ffi.Int32, _Text),
+    void Function(int, _Text)>('bird_net_register_identity');
+late final _answerIdentity = b.nativeLib.lookupFunction<
+    ffi.Void Function(ffi.Int32, _Bytes, ffi.Int32, _Text),
+    void Function(int, _Bytes, int, _Text)>('bird_net_answer_identity');
 late final _leave = b.nativeLib
     .lookupFunction<ffi.Void Function(), void Function()>('bird_net_leave');
 late final _role = b.nativeLib
@@ -211,10 +236,14 @@ class NetCall {
 ///
 /// Progress arrives through `Events`: `net.connected` (`peerId`, `scene`),
 /// `net.disconnected` (`reason`), `net.failed` (`reason`), `net.peer_joined`
-/// (`peerId`, `name`), and `net.peer_left` (`peerId`, `reason`).
+/// (`peerId`, `name`, `playerId`), and `net.peer_left` (`peerId`, `reason`,
+/// `playerId`). When a link fails, `net.peer_lost` (`peerId`, `reason`) occurs
+/// instead, followed by `net.peer_returned` (`peerId`, `name`) or, once the
+/// time to return is over, by `net.peer_left`.
 abstract final class Net {
   static final List<NetCall> _calls = [];
   static final List<void Function(Scene level)> _levels = [];
+  static final List<IdentityProvider> _identityProviders = [];
 
   /// Accepts players on UDP [port]. This machine becomes peer 0.
   ///
@@ -226,6 +255,13 @@ abstract final class Net {
   /// to one they own; see [setViewDistance]. [maxRewind] bounds [rewind], in
   /// seconds. Throws a [b.BirdNativeException] when a
   /// session is already active, a setting is invalid, or the port is taken.
+  ///
+  /// Players prove who they are through one of the [identityProviders]; see
+  /// [registerIdentityProvider]. [allowGuests] also admits players who do not.
+  /// Bans are kept in [banFile]; an empty path keeps them for the session.
+  ///
+  /// A player whose link fails keeps their place, objects, and peer id for
+  /// [reconnectSeconds]; 0 ends all three at once.
   static void host({
     String name = 'Bird Server',
     String playerName = 'Host',
@@ -239,6 +275,10 @@ abstract final class Net {
     String identityFile = 'server.key',
     double viewDistance = 0.0,
     double maxRewind = 0.3,
+    List<String> identityProviders = const ['device'],
+    bool allowGuests = false,
+    String banFile = 'server.bans.json',
+    double reconnectSeconds = 60.0,
   }) {
     using((arena) => _withSecret(password, arena, (secret) {
           _Text text(String value) => value.toNativeUtf8(allocator: arena);
@@ -254,7 +294,11 @@ abstract final class Net {
               text(gameId),
               text(identityFile),
               viewDistance,
-              maxRewind));
+              maxRewind,
+              text(identityProviders.join('\n')),
+              allowGuests,
+              text(banFile),
+              reconnectSeconds));
         }));
   }
 
@@ -264,6 +308,10 @@ abstract final class Net {
   /// [fingerprint] comes with an invitation and proves the server's identity.
   /// Without one, the key seen on the first visit is remembered in
   /// [knownServersFile] and required from then on.
+  ///
+  /// [identityProvider] proves who this player is. The default needs no
+  /// account: the engine keeps a secret on this device and derives a separate
+  /// key for each server. An empty text joins as a guest.
   static void join(
     String address, {
     int port = 7777,
@@ -272,13 +320,37 @@ abstract final class Net {
     String gameId = '',
     String fingerprint = '',
     String knownServersFile = 'known_servers.txt',
+    String identityProvider = 'device',
   }) {
     using((arena) => _withSecret(password, arena, (secret) {
           _Text text(String value) => value.toNativeUtf8(allocator: arena);
           _checked(() => _join(text(address), port, text(playerName), secret,
-              text(gameId), text(fingerprint), text(knownServersFile)));
+              text(gameId), text(fingerprint), text(knownServersFile),
+              text(identityProvider)));
         }));
   }
+
+  /// Joins the latest server again, after `net.disconnected`. While the server
+  /// still holds this player's place, everything continues where it stopped.
+  ///
+  /// The [password] is required again, because the engine does not retain it.
+  static void rejoin({String password = ''}) =>
+      using((arena) => _withSecret(
+          password, arena, (secret) => _checked(() => _rejoin(secret))));
+
+  /// Offers a way of proving identities, to [join] and to [host] alike.
+  static void registerIdentityProvider(IdentityProvider provider) {
+    registerNetCallbacks();
+    using((arena) => _checked(() => _registerIdentity(_identityProviders.length,
+        provider.name.toNativeUtf8(allocator: arena))));
+    _identityProviders.add(provider);
+  }
+
+  /// Host only: a stable text that identifies a player on every visit, under
+  /// which a game can store progress. Empty for guests, for the absent, and on
+  /// clients.
+  static String playerId(int peerId) =>
+      _checked(() => _playerId(peerId)).toDartString();
 
   /// Ends the session, telling every peer. Emits no event.
   static void leave() => _checked(_leave);
@@ -314,6 +386,25 @@ abstract final class Net {
   /// Host only: removes a player, who is shown the [reason].
   static void kick(int peerId, String reason) => using((arena) =>
       _checked(() => _kick(peerId, reason.toNativeUtf8(allocator: arena))));
+
+  /// Host only: removes a player and refuses them from now on, or until
+  /// [duration] has passed.
+  ///
+  /// A player can delete a device key and return as somebody else. [address]
+  /// therefore also bans the network address, which a household shares and
+  /// which may change hands. Guests are always banned by address.
+  static void ban(int peerId, String reason,
+          {Duration? duration, bool address = false}) =>
+      using((arena) => _checked(() => _ban(
+          peerId,
+          reason.toNativeUtf8(allocator: arena),
+          duration?.inSeconds ?? 0,
+          address)));
+
+  /// Host only: lifts every ban of a player id or address. Returns false when
+  /// there was none.
+  static bool unban(String playerIdOrAddress) => using((arena) => _checked(
+      () => _unban(playerIdOrAddress.toNativeUtf8(allocator: arena))));
 
   /// Measurements of the link to [peerId], or null when there is none. A
   /// client has one link: to the host, 0.
@@ -495,6 +586,37 @@ abstract final class Net {
     return call;
   }
 
+  static void _identify(int index, int ticket, bool proving, _Bytes challenge,
+      _Bytes serverKey, _Bytes proof, int size) {
+    // Copies: the native memory ends with this call, the answer may take longer.
+    final request = IdentityRequest(
+        Uint8List.fromList(challenge.asTypedList(32)),
+        Uint8List.fromList(serverKey.asTypedList(32)));
+    final given =
+        size == 0 ? Uint8List(0) : Uint8List.fromList(proof.asTypedList(size));
+    unawaited(_answer(_identityProviders[index], ticket, proving, request, given));
+  }
+
+  static Future<void> _answer(IdentityProvider provider, int ticket,
+      bool proving, IdentityRequest request, Uint8List proof) async {
+    try {
+      final answer = proving
+          ? await provider.prove(request)
+          : utf8.encode(await provider.verify(request, proof));
+      using((arena) {
+        final bytes = arena<ffi.Uint8>(answer.length + 1);
+        bytes.asTypedList(answer.length).setAll(0, answer);
+        _checked(() =>
+            _answerIdentity(ticket, bytes, answer.length, ffi.nullptr));
+      });
+    } catch (error, stackTrace) {
+      BirdLog.warn('Net', "Identity provider '${provider.name}': "
+          '$error\n$stackTrace');
+      using((arena) => _checked(() => _answerIdentity(ticket, ffi.nullptr, 0,
+          '$error'.toNativeUtf8(allocator: arena))));
+    }
+  }
+
   static bool _buildLevel(int index, _Handle scene) {
     try {
       _levels[index](Scene.fromHandle(scene));
@@ -540,6 +662,8 @@ typedef _FieldNative = ffi.Void Function(_Handle, ffi.Int32, _Values);
 typedef _SampleNative = ffi.Bool Function(_Handle, _Values);
 typedef _SimulateNative = ffi.Bool Function(_Handle, _Values, ffi.Float);
 typedef _LevelNative = ffi.Bool Function(ffi.Int32, _Handle);
+typedef _IdentityNative = ffi.Void Function(
+    ffi.Int32, ffi.Int32, ffi.Bool, _Bytes, _Bytes, _Bytes, ffi.Int32);
 
 ffi.NativeCallable<_CallNative>? _onCall;
 
@@ -566,20 +690,24 @@ void registerNetCallbacks() {
   final onLevel = ffi.NativeCallable<_LevelNative>.isolateLocal(
       Net._buildLevel,
       exceptionalReturn: false);
+  final onIdentity =
+      ffi.NativeCallable<_IdentityNative>.isolateLocal(Net._identify);
   b.nativeLib.lookupFunction<
           ffi.Void Function(
               ffi.Pointer<ffi.NativeFunction<_CallNative>>,
               ffi.Pointer<ffi.NativeFunction<_FieldNative>>,
               ffi.Pointer<ffi.NativeFunction<_SampleNative>>,
               ffi.Pointer<ffi.NativeFunction<_SimulateNative>>,
-              ffi.Pointer<ffi.NativeFunction<_LevelNative>>),
+              ffi.Pointer<ffi.NativeFunction<_LevelNative>>,
+              ffi.Pointer<ffi.NativeFunction<_IdentityNative>>),
           void Function(
               ffi.Pointer<ffi.NativeFunction<_CallNative>>,
               ffi.Pointer<ffi.NativeFunction<_FieldNative>>,
               ffi.Pointer<ffi.NativeFunction<_SampleNative>>,
               ffi.Pointer<ffi.NativeFunction<_SimulateNative>>,
-              ffi.Pointer<ffi.NativeFunction<_LevelNative>>)>(
+              ffi.Pointer<ffi.NativeFunction<_LevelNative>>,
+              ffi.Pointer<ffi.NativeFunction<_IdentityNative>>)>(
       'bird_net_register_callbacks')(onCall.nativeFunction,
       onField.nativeFunction, onSample.nativeFunction, onSimulate.nativeFunction,
-      onLevel.nativeFunction);
+      onLevel.nativeFunction, onIdentity.nativeFunction);
 }

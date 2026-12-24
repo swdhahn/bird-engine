@@ -58,9 +58,11 @@ class DartRuntime {
 	bool invokeTopLevelVoid(const std::string& fnName, bool optional = false);
 
 	/**
-	 * Drains the isolate's microtask queue.
+	 * Completes whatever became due since the last call: timers, input and
+	 * output, and futures. Call once per frame, on the thread that runs
+	 * scripts; nothing asynchronous proceeds otherwise.
 	 */
-	bool drainMicrotasks();
+	void pumpMessages();
 
 	/**
 	 * Notifies the active Dart isolate that a script hot-reload has occurred by

@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:bird_engine/bird_engine.dart';
 
 void main() {}
@@ -296,3 +299,48 @@ void levelChanged() {
   _expect(Net.find(1) != null, 'the persistent player remains');
   if (Net.hasAuthority) _expectLog(['built', 'built']);
 }
+
+/// An account service that needs time and seals its token with the challenge.
+class Accounts implements IdentityProvider {
+  @override
+  String get name => 'accounts';
+
+  @override
+  Future<Uint8List> prove(IdentityRequest request) async {
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    return Uint8List.fromList([...request.challenge, ...utf8.encode('ada')]);
+  }
+
+  @override
+  Future<String> verify(IdentityRequest request, Uint8List proof) async {
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    if (_hostThrows) throw StateError('service unavailable');
+    final expected = base64.encode(request.challenge);
+    if (base64.encode(proof.sublist(0, 32)) != expected) {
+      throw const FormatException('foreign token');
+    }
+    return utf8.decode(proof.sublist(32));
+  }
+}
+
+/// On each machine.
+@pragma('vm:entry-point')
+void provideIdentity() => Net.registerIdentityProvider(Accounts());
+
+@pragma('vm:entry-point')
+void banAda() {
+  _expect(Net.playerId(1) == 'accounts:ada', 'identity ${Net.playerId(1)}');
+  _expectThrows('std::invalid_argument', () => Net.ban(9, 'absent'));
+  Net.ban(1, 'rude', duration: const Duration(hours: 1));
+}
+
+@pragma('vm:entry-point')
+void unbanAda() {
+  _expect(Net.unban('accounts:ada'), 'was banned');
+  _expect(!Net.unban('accounts:ada'), 'no longer banned');
+}
+
+@pragma('vm:entry-point')
+void returnToHost() => Net.rejoin();
+@pragma('vm:entry-point')
+void breakIdentity() => _hostThrows = true;

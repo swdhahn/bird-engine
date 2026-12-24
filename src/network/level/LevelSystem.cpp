@@ -174,6 +174,14 @@ void LevelSystem::informPeers(double nowSeconds) {
 	for (const auto& [peerId, name] : roster) {
 		if (peerId == kHostPeerId) continue;
 		Peer& peer = m_peers[peerId];
+		const uint32_t link = m_session.linkNumber(peerId);
+		if (peer.link != link) {
+			const uint32_t reported = peer.reported;
+			peer = Peer{};
+			peer.link = link;
+			peer.reported = reported;
+		}
+		if (link == 0) continue;  // the link failed; the player may return
 		if (peer.announced != m_serial) {
 			peer.announced = m_serial;
 			peer.deadline.reset();
