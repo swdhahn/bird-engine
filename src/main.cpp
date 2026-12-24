@@ -235,7 +235,7 @@ int main(int argc, char** argv) {
 		return EXIT_FAILURE;
 	}
 
-	LIB_CLOSE(app_handle);
+	// The library stays loaded: registries that outlive main() hold its functions.
 	bird::diag::Logger::get().shutdown();
 
 	return 0;  //*/
