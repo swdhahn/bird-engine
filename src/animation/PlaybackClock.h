@@ -70,6 +70,11 @@ class PlaybackClock {
 
 	/** Jumps to a cycle-local time, clearing the finished state. */
 	void seek(float time);
+	/**
+	 * Jumps to a position reported by getPhase(), clearing the finished state.
+	 * @throws std::invalid_argument when not finite.
+	 */
+	void seekPhase(float phase);
 	/** Rewinds to the start, restoring the full delay. */
 	void restart();
 	void pause() { m_paused = true; }
@@ -81,6 +86,8 @@ class PlaybackClock {
 
 	/** Current time inside one cycle, in [0, duration]. */
 	float getTime() const;
+	/** getTime(), counted onward to twice the duration while a ping-pong clock returns. */
+	float getPhase() const;
 	/** getTime() / duration, or 1 for a zero-duration clock. */
 	float getNormalizedTime() const;
 	/** Completed cycles (loops) since the last restart. */

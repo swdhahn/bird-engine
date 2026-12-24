@@ -1,6 +1,8 @@
 add_library(
   scene OBJECT
   Object.h
+  RemovalBan.h
+  RemovalBan.cpp
   Scene.cpp
   Scene.h
   SpatialPartition.cpp

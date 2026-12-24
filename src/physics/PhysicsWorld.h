@@ -191,6 +191,18 @@ class PhysicsWorld {
 	void interpolate(float alpha);
 	/** The alpha last passed to interpolate() (1 before any). */
 	float getInterpolationAlpha() const;
+	/** Sets the blend that interpolated positions use, without drawing anything. */
+	void _setInterpolationAlpha(float alpha);
+
+	/**
+	 * Engine-internal: moves what queries hit of a RigidBodyComponent or
+	 * CharacterControllerComponent, and nothing else. Undo before the next
+	 * step by calling this again with the values received.
+	 * @param position In: where to. Out: where from. Likewise `rotation`,
+	 *        which characters ignore.
+	 * @throws std::logic_error during step().
+	 */
+	void _displace(const Component& collider, WorldVector3& position, Quaternion& rotation);
 
 	/** Engine-internal. */
 	PhysicsWorldImpl& _impl() { return *m_impl; }

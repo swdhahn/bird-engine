@@ -245,6 +245,10 @@ class SkeletalAnimator {
 	bool isFading() const { return m_previous.has_value(); }
 	/** Active direct clip, or nullptr. */
 	BIRD_NO_EXPORT const SkeletalClip* getCurrentClip() const;
+	/** Number of clips started so far by play() and crossFade(). */
+	uint32_t getPlayCount() const { return m_playCount; }
+	/** Length of the fade that began the active direct clip; 0 for a cut. */
+	float getFadeSeconds() const { return m_fadeDuration; }
 	/** Clock of the active direct clip, or nullptr. */
 	BIRD_NO_EXPORT PlaybackClock* getClock();
 
@@ -297,6 +301,7 @@ class SkeletalAnimator {
 	std::optional<Layer> m_previous;
 	float m_fadeDuration = 0.0f;
 	float m_fadeElapsed = 0.0f;
+	uint32_t m_playCount = 0;
 	bool m_paused = false;
 	std::function<void()> m_onFinished;
 

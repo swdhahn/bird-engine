@@ -216,6 +216,7 @@ PhysicsWorld::PhysicsWorld(PhysicsServer& server, const PhysicsWorldSettings& se
 PhysicsWorld::~PhysicsWorld() {
 	m_impl->joints.clear();	 // removes constraints while the system lives
 	// Bodies are freed with the PhysicsSystem; components just let go.
+	for (VehicleComponent* vehicle : m_impl->vehicles) vehicle->_forgetWorld();
 	for (RigidBodyComponent* body : m_impl->bodies) body->_forgetWorld();
 	// Characters release their CharacterVirtual (and inner body) now, while
 	// the PhysicsSystem still exists.
@@ -236,15 +237,11 @@ void PhysicsWorld::step(float fixedDelta) {
 	PhysicsWorldImpl& impl = *m_impl;
 
 	for (RigidBodyComponent* body : impl.bodies) body->_preStep(fixedDelta);
-	impl.interpolants.clear();
+	for (VehicleComponent* vehicle : impl.vehicles) vehicle->_preStep();
+	impl.moved.clear();
+	impl.stepCount++;
 	for (CharacterControllerComponent* character : impl.characters) {
-		WorldObject* object = character->world_object();
-		const WorldVector3 before = object->getWorldPosition();
-		const Quaternion rotation = object->getWorldRotation();
 		character->_step(fixedDelta);
-		impl.interpolants.push_back({character->_innerBodyId(), before,
-									 object->getWorldPosition(), rotation, rotation,
-									 object->getTransformRevision()});
 	}
 
 	const JPH::EPhysicsUpdateError error =
@@ -264,13 +261,8 @@ void PhysicsWorld::step(float fixedDelta) {
 		JPH::RVec3 position;
 		JPH::Quat rotation;
 		bodies.GetPositionAndRotation(id, position, rotation);
-		WorldObject* object = body->world_object();
-		const WorldVector3 before = object->getWorldPosition();
-		const Quaternion beforeRotation = object->getWorldRotation();
 		body->_writeBack(toBirdWorld(position), toBird(rotation));
-		impl.interpolants.push_back({id.GetIndexAndSequenceNumber(), before,
-									 object->getWorldPosition(), beforeRotation,
-									 object->getWorldRotation(), object->getTransformRevision()});
+		impl.moved.push_back(id.GetIndexAndSequenceNumber());
 	}
 
 	m_stepping = false;
@@ -386,6 +378,22 @@ void PhysicsWorld::_removeCharacter(CharacterControllerComponent* character, boo
 		impl.characters[index]->_setIndex(index);
 		impl.characters.pop_back();
 	}
+}
+
+void PhysicsWorld::_displace(
+		const Component& collider, WorldVector3& position, Quaternion& rotation) {
+	if (m_stepping) throw std::logic_error("PhysicsWorld: bodies cannot be displaced in a step");
+	const JPH::BodyID id = ignoredBody(&collider);
+	if (id.IsInvalid()) return;
+	JPH::BodyInterface& bodies = m_impl->system.GetBodyInterface();
+	JPH::RVec3 previousPosition;
+	JPH::Quat previousRotation;
+	bodies.GetPositionAndRotation(id, previousPosition, previousRotation);
+	const bool upright = dynamic_cast<const CharacterControllerComponent*>(&collider) != nullptr;
+	bodies.SetPositionAndRotation(id, toJolt(position),
+			upright ? previousRotation : toJolt(rotation), JPH::EActivation::DontActivate);
+	position = toBirdWorld(previousPosition);
+	rotation = toBird(previousRotation);
 }
 
 void PhysicsWorld::_beginTeardown() {
@@ -664,18 +672,15 @@ void PhysicsWorld::debugDraw(DebugDrawList& out, const PhysicsDebugSettings& set
 
 void PhysicsWorld::interpolate(float alpha) {
 	PhysicsWorldImpl& impl = *m_impl;
-	impl.alpha = glm::clamp(alpha, 0.0f, 1.0f);
-	for (const auto& pose : impl.interpolants) {
-		const Endpoint endpoint = resolve(impl, pose.id);
-		if (!endpoint) continue;
-		WorldObject* object = endpoint.object();
-		if (object->getTransformRevision() != pose.revision) continue;	// moved by the game
-		const WorldVector3 position = glm::mix(pose.previousPosition, pose.position, impl.alpha) +
-									  object->getLocalPosition();
-		const Quaternion rotation =
-			glm::slerp(pose.previousRotation, pose.rotation, impl.alpha) * object->getLocalRotation();
-		object->_setRenderPose(position, rotation);
+	_setInterpolationAlpha(alpha);
+	for (CharacterControllerComponent* character : impl.characters) character->_interpolate();
+	for (const uint32_t id : impl.moved) {
+		if (RigidBodyComponent* body = lookup(impl, id)) body->_interpolate();
 	}
+}
+
+void PhysicsWorld::_setInterpolationAlpha(float alpha) {
+	m_impl->alpha = glm::clamp(alpha, 0.0f, 1.0f);
 }
 
 float PhysicsWorld::getInterpolationAlpha() const {

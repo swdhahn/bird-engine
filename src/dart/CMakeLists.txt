@@ -30,6 +30,7 @@ set(BIRD_SCRIPT_HEADERS
     ${CMAKE_SOURCE_DIR}/src/physics/PhysicsServer.h
     ${CMAKE_SOURCE_DIR}/src/physics/RigidBodyComponent.h
     ${CMAKE_SOURCE_DIR}/src/physics/CharacterControllerComponent.h
+    ${CMAKE_SOURCE_DIR}/src/physics/VehicleComponent.h
     ${CMAKE_SOURCE_DIR}/src/navigation/NavTypes.h
     ${CMAKE_SOURCE_DIR}/src/navigation/NavMesh.h
     ${CMAKE_SOURCE_DIR}/src/navigation/NavServer.h
@@ -100,6 +101,7 @@ set(BIRD_SCRIPT_HEADERS
     ${CMAKE_SOURCE_DIR}/src/animation/skeletal/SkeletalAnimationComponent.h
     ${CMAKE_SOURCE_DIR}/src/animation/skeletal/SkinnedMeshArrays.h
     ${CMAKE_SOURCE_DIR}/src/animation/skeletal/BoneAttachmentComponent.h
+    ${CMAKE_SOURCE_DIR}/src/network/replication/NetworkAnimationComponent.h
     ${CMAKE_SOURCE_DIR}/src/serialization/PrefabManager.h
     ${CMAKE_SOURCE_DIR}/src/serialization/SceneSerializer.h
     ${CMAKE_SOURCE_DIR}/src/serialization/SaveGame.h
@@ -235,6 +237,11 @@ add_library(bird_dart OBJECT
     DartScriptComponent.h
     DartEventBridge.cpp
     DartEventBridge.h
+    DartIsolateScope.h
+    DartIdentityProvider.cpp
+    DartIdentityProvider.h
+    DartNetBridge.cpp
+    DartNetBridge.h
 )
 add_dependencies(bird_dart GenerateDartBindings)
 target_compile_definitions(bird_dart PRIVATE BIRD_ENABLE_DART)

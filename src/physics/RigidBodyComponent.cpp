@@ -7,6 +7,7 @@
 #include "../scene/components/Script.h"
 #include "PhysicsInternal.h"
 #include "PhysicsWorld.h"
+#include "VehicleComponent.h"
 
 namespace bird {
 
@@ -127,9 +128,23 @@ void RigidBodyComponent::createBody() {
 	m_world->_addBody(this);
 }
 
+void RigidBodyComponent::applyShape() {
+	const JPH::BodyID id(m_bodyId);
+	const JPH::RefConst<JPH::Shape> shape = scaled(m_shape, world_object()->getScale());
+	bodyInterface(m_world).SetShape(
+			id, shape, m_settings.motionType == MotionType::Dynamic, JPH::EActivation::Activate);
+	if (m_settings.motionType != MotionType::Dynamic || m_settings.mass <= 0.0f) return;
+	// Jolt has just derived the mass from the volume.
+	JPH::MassProperties properties = shape->GetMassProperties();
+	properties.ScaleToMass(m_settings.mass);
+	JPH::BodyLockWrite lock(m_world->_impl().system.GetBodyLockInterface(), id);
+	lock.GetBody().GetMotionProperties()->SetMassProperties(JPH::EAllowedDOFs::All, properties);
+}
+
 void RigidBodyComponent::destroyBody(bool notify) {
 	if (m_world == nullptr || m_removing) return;
 	m_removing = true;
+	if (m_vehicle != nullptr) m_vehicle->_detach();
 	m_world->_removeBody(this, notify);  // ends contacts while both bodies resolve
 	JPH::BodyInterface& bodies = bodyInterface(m_world);
 	const JPH::BodyID id(m_bodyId);
@@ -171,8 +186,7 @@ void RigidBodyComponent::_preStep(float fixedDelta) {
 
 	const bool dynamic = m_settings.motionType == MotionType::Dynamic;
 	if (object->getScale() != m_syncedScale) {
-		bodies.SetShape(id, scaled(m_shape, object->getScale()), dynamic,
-						JPH::EActivation::Activate);
+		applyShape();
 		m_syncedScale = object->getScale();
 	}
 	const JPH::RVec3 position = bird::toJolt(object->getWorldPosition());
@@ -192,9 +206,86 @@ void RigidBodyComponent::_preStep(float fixedDelta) {
 void RigidBodyComponent::_writeBack(const WorldVector3& position, const Quaternion& rotation) {
 	if (m_settings.motionType != MotionType::Dynamic) return;
 	WorldObject* object = world_object();
+	m_previousPosition = object->getWorldPosition();
+	m_previousRotation = object->getWorldRotation();
+	m_movedStep = m_world->_impl().stepCount;
 	object->setWorldPosition(position);
 	object->setWorldRotation(rotation);
 	m_syncedRevision = object->getTransformRevision();	// not a game edit
+}
+
+bool RigidBodyComponent::isBetweenSteps() const {
+	return m_world != nullptr && m_movedStep != 0 &&
+		   m_movedStep == m_world->_impl().stepCount &&
+		   m_object->getTransformRevision() == m_syncedRevision;
+}
+
+WorldVector3 RigidBodyComponent::getInterpolatedPosition() const {
+	const WorldVector3 position = m_object->getWorldPosition();
+	if (!isBetweenSteps()) return position;
+	const auto alpha = static_cast<double>(m_world->getInterpolationAlpha());
+	return glm::mix(m_previousPosition, position, alpha) + m_visualOffset;
+}
+
+Quaternion RigidBodyComponent::getInterpolatedRotation() const {
+	const Quaternion rotation = m_object->getWorldRotation();
+	if (!isBetweenSteps()) return rotation;
+	return m_visualTurn *
+		   glm::slerp(m_previousRotation, rotation, m_world->getInterpolationAlpha());
+}
+
+void RigidBodyComponent::_interpolate() {
+	if (!isBetweenSteps()) return;
+	WorldObject* object = world_object();
+	object->_setRenderPose(getInterpolatedPosition() + WorldVector3(object->getLocalPosition()),
+			getInterpolatedRotation() * object->getLocalRotation());
+}
+
+BodyState RigidBodyComponent::_saveState() const {
+	requireWorld("_saveState");
+	BodyState state;
+	StateMemory memory;
+	{
+		JPH::BodyLockRead lock(
+				m_world->_impl().system.GetBodyLockInterface(), JPH::BodyID(m_bodyId));
+		const JPH::Body& body = lock.GetBody();
+		state.position = toBirdWorld(body.GetPosition());
+		state.rotation = toBird(body.GetRotation());
+		state.linearVelocity = toBird(body.GetLinearVelocity());
+		state.angularVelocity = toBird(body.GetAngularVelocity());
+		body.SaveState(memory);
+	}
+	if (m_vehicle != nullptr) {
+		state.drive = m_vehicle->_saveDrive();
+		if (state.drive) m_vehicle->_native()->constraint->SaveState(memory);
+	}
+	state.memory = memory.take();
+	return state;
+}
+
+void RigidBodyComponent::_restoreState(
+		const BodyState& state, const std::vector<uint8_t>& memory) {
+	requireWorld("_restoreState");
+	PhysicsWorldImpl& impl = m_world->_impl();
+	const JPH::BodyID id(m_bodyId);
+	const bool drives = m_vehicle != nullptr && m_vehicle->_native() != nullptr;
+	if (!memory.empty()) {
+		StateMemory saved(memory);
+		{
+			JPH::BodyLockWrite lock(impl.system.GetBodyLockInterface(), id);
+			lock.GetBody().RestoreState(saved);
+		}
+		if (drives) m_vehicle->_native()->constraint->RestoreState(saved);
+	}
+	JPH::BodyInterface& bodies = impl.system.GetBodyInterface();
+	bodies.SetPositionAndRotation(id, bird::toJolt(state.position), bird::toJolt(state.rotation),
+			JPH::EActivation::Activate);
+	bodies.SetLinearAndAngularVelocity(
+			id, bird::toJolt(state.linearVelocity), bird::toJolt(state.angularVelocity));
+	if (drives && state.drive) m_vehicle->_restoreDrive(*state.drive);
+	_writeBack(state.position, state.rotation);
+	m_previousPosition = state.position;
+	m_previousRotation = state.rotation;
 }
 
 std::vector<ContactCallbackFn> collectContactReceivers(WorldObject* object,
@@ -241,15 +332,22 @@ std::vector<RigidBodyComponent::ContactCallback> RigidBodyComponent::_receivers(
 
 // ---------------------------------------------------------------- runtime
 
+void RigidBodyComponent::setMotionType(MotionType type) {
+	if (m_world != nullptr) {
+		throw std::logic_error("RigidBodyComponent::setMotionType: the body already exists");
+	}
+	RigidBodySettings next = m_settings;
+	next.motionType = type;
+	validate(m_shape, next);
+	m_settings = next;
+}
+
 void RigidBodyComponent::setShape(CollisionShape shape) {
 	validate(shape, m_settings);
 	m_shape = std::move(shape);
 	if (m_world == nullptr) return;
 	if (m_settings.motionType == MotionType::Static) m_world->_staticGeometryChanged();
-	bodyInterface(m_world).SetShape(JPH::BodyID(m_bodyId),
-									scaled(m_shape, world_object()->getScale()),
-									m_settings.motionType == MotionType::Dynamic,
-									JPH::EActivation::Activate);
+	applyShape();
 }
 
 Vector3 RigidBodyComponent::getLinearVelocity() const {

@@ -115,6 +115,8 @@ An uncaught `BirdNativeException` inside a `BirdScript` lifecycle method is hand
 > [!NOTE]
 > Field getters and setters, shared-ref helpers and destructors are not wrapped; they do not throw. The flag is reached through its address rather than an exported variable, because with `-Bsymbolic` copy relocation an executable would read its own duplicate. Error state is process-global, which assumes engine calls come from one isolate thread, as they do today.
 
+Handwritten wrappers share this mechanism: call `bird_record_current_error()` in the `catch (...)` block and `checkNativeError()` after the call in Dart.
+
 ---
 
 ## Memory & Ownership Across C++ and Dart
@@ -132,6 +134,8 @@ All generated proxy classes inherit from `BirdNativeObject`:
 - **`libdart_dll`**: Provided by [`fuzzybinary/dart_shared_library`](https://github.com/fuzzybinary/dart_shared_library) (v0.2.0, Dart **3.8.2**), fetched automatically by `libs/CMakeLists.txt` (`DART_SHARED_LIB`).
 - **`DartRuntime`**: Initializes the embedded VM (`DartDll_Initialize`), auto-discovers `.dart_tool/package_config.json` by walking upward from the script path, loads `.dart` source files or `.dill` kernel snapshots (`DartDll_LoadScript`), and invokes `@pragma('vm:entry-point')` functions.
 - **`DartScriptComponent`**: Subclasses `ProcessScriptComponent` and bridges `init()`, `process(delta)`, `physicsProcess(fixedDelta)`, and `deinit()` directly into Dart `NativeCallable.isolateLocal` callbacks, automatically entering/exiting the Dart isolate when called from C++'s main loop.
+- **`registerScript` / `definePrefab`**: Let prefabs and saved scenes create live Dart scripts by class name. `scriptOf<T>(object)` and `object.findComponent(X.fromHandle)` find the scripts and components of such objects.
+- **`DartNetBridge`**: Multiplayer for scripts (`Net`, `NetworkScript`, `NetVar`); see [Networking](networking.md).
 - **`DartAppScript`**: Used by `src/main.cpp` when `./build/Bird` is passed a `.dart` or `.dill` file. Invokes `appEntry(int sceneAddr)` during `Application::init()` and `appDeinit()` during teardown.
 
 ---

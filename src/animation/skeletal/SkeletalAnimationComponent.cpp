@@ -44,7 +44,9 @@ std::shared_ptr<const SkeletalAsset> SkeletalAnimationComponent::requireAsset(
 
 SkeletalAnimationComponent::SkeletalAnimationComponent(
 	const std::string& modelPath)
-	: SkeletalAnimationComponent(loadFromResources(modelPath)) {}
+	: SkeletalAnimationComponent(loadFromResources(modelPath)) {
+	m_modelPath = modelPath;
+}
 
 namespace {
 

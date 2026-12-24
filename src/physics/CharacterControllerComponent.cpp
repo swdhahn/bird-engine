@@ -128,12 +128,27 @@ void CharacterControllerComponent::requireWorld(const char* what) const {
 // ------------------------------------------------------------------- step
 
 void CharacterControllerComponent::_step(float fixedDelta) {
+	advance(fixedDelta);
+	if (m_simulated) diffTouches();
+}
+
+void CharacterControllerComponent::_resimulate(float fixedDelta) {
+	requireWorld("_resimulate");
+	advance(fixedDelta);
+}
+
+void CharacterControllerComponent::advance(float fixedDelta) {
 	WorldObject* object = world_object();
 	JPH::CharacterVirtual& character = *m_native->character;
 	PhysicsWorldImpl& impl = m_world->_impl();
 
 	if (object->getTransformRevision() != m_syncedRevision) {
 		character.SetPosition(bird::toJolt(object->getWorldPosition()));  // game moved it
+	}
+	if (!m_simulated) {
+		m_syncedRevision = object->getTransformRevision();
+		m_previousPosition = object->getWorldPosition();
+		return;
 	}
 
 	m_previousPosition = toBirdWorld(character.GetPosition());
@@ -175,7 +190,6 @@ void CharacterControllerComponent::_step(float fixedDelta) {
 							 impl.system.GetDefaultLayerFilter(m_native->layer),
 							 impl.innerBodyFilter, JPH::ShapeFilter(),
 							 *impl.server->tempAllocator);
-	diffTouches();
 
 	// Walls absorb knockback: keep at most the speed actually travelled
 	// along it (measured by displacement, which excludes the solver's
@@ -325,7 +339,39 @@ std::vector<RigidBodyComponent*> CharacterControllerComponent::getTouchingBodies
 WorldVector3 CharacterControllerComponent::getInterpolatedPosition() const {
 	requireWorld("getInterpolatedPosition");
 	return glm::mix(m_previousPosition, toBirdWorld(m_native->character->GetPosition()),
-			m_world->getInterpolationAlpha());
+				   static_cast<double>(m_world->getInterpolationAlpha())) +
+		   m_visualOffset;
+}
+
+void CharacterControllerComponent::_interpolate() {
+	WorldObject* object = world_object();
+	if (object->getTransformRevision() != m_syncedRevision) return;
+	object->_setRenderPose(getInterpolatedPosition() + WorldVector3(object->getLocalPosition()),
+						   object->getWorldRotation() * object->getLocalRotation());
+}
+
+CharacterState CharacterControllerComponent::saveState() const {
+	requireWorld("saveState");
+	return {toBirdWorld(m_native->character->GetPosition()), m_object->getWorldRotation(),
+			getVelocity(), m_knockback};
+}
+
+void CharacterControllerComponent::restoreState(const CharacterState& state) {
+	teleport(state.position);
+	world_object()->setWorldRotation(state.rotation);
+	m_syncedRevision = world_object()->getTransformRevision();
+	m_knockback = state.knockback;
+	m_pendingImpulse = Vector3(0.0f);
+	m_jumpRequested = false;
+	m_hasVelocityOverride = false;
+	JPH::CharacterVirtual& character = *m_native->character;
+	character.SetLinearVelocity(bird::toJolt(state.velocity));
+	// Whether the character stands on something follows from its position.
+	PhysicsWorldImpl& impl = m_world->_impl();
+	character.RefreshContacts(impl.system.GetDefaultBroadPhaseLayerFilter(m_native->layer),
+							  impl.system.GetDefaultLayerFilter(m_native->layer),
+							  impl.innerBodyFilter, JPH::ShapeFilter(),
+							  *impl.server->tempAllocator);
 }
 
 void CharacterControllerComponent::teleport(const WorldVector3& position) {

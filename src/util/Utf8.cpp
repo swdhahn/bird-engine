@@ -53,6 +53,15 @@ uint32_t decode(const std::string& text, size_t& index) {
 	return codepoint;
 }
 
+bool isValid(const std::string& text) {
+	for (size_t index = 0; index < text.size();) {
+		const size_t start = index;
+		// A genuine U+FFFD spans three bytes; a malformed one advances by one.
+		if (decode(text, index) == kReplacementCharacter && index == start + 1) return false;
+	}
+	return true;
+}
+
 void append(std::string& out, uint32_t codepoint) {
 	if (codepoint > 0x10FFFF || (codepoint >= 0xD800 && codepoint <= 0xDFFF)) {
 		codepoint = kReplacementCharacter;
@@ -100,6 +109,20 @@ size_t previous(const std::string& text, size_t index) {
 	size_t probe = start;
 	decode(text, probe);
 	return probe == index ? start : index - 1;
+}
+
+bool isPrintable(const std::string& text, size_t maxBytes) {
+	if (text.empty() || text.size() > maxBytes || !isValid(text)) return false;
+	for (size_t index = 0; index < text.size();) {
+		const uint32_t character = decode(text, index);
+		// Terminals obey the controls above 0x7f as well.
+		const bool control = character < 0x20 || (character >= 0x7f && character < 0xa0);
+		const bool separator = character == 0x2028 || character == 0x2029;
+		const bool reordering = (character >= 0x202a && character <= 0x202e) ||
+								(character >= 0x2066 && character <= 0x2069);
+		if (control || separator || reordering) return false;
+	}
+	return true;
 }
 
 size_t truncationPoint(const std::string& text, size_t maxBytes) {

@@ -63,6 +63,7 @@ class Scene : public WorldObject {
 	 * @param worldObject Raw pointer to a direct child of this scene.
 	 * @return The detached object.
 	 * @throws std::invalid_argument when worldObject is not a direct child.
+	 * @throws std::logic_error while a multiplayer correction repeats past steps.
 	 */
 	_own<WorldObject> detachChild(WorldObject* worldObject);
 

@@ -1,8 +1,21 @@
+#include <atomic>
+#include <csignal>
 #include <iostream>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
 
 #include "Application.h"
+#include "ApplicationConfig.h"
+#include "LaunchOptions.h"
+#include "PasswordInput.h"
 #include "diagnostics/CrashHandler.h"
 #include "diagnostics/Logger.h"
+#include "network/discovery/DirectoryProtocol.h"
+#include "network/discovery/ServerDirectory.h"
+#include "platform/Clock.h"
+#include "platform/Log.h"
 #include "scene/Scene.h"
 #include "scene/components/Script.h"
 #include "util/ResourceManager.h"
@@ -96,16 +109,89 @@ static bool hasSuffix(const std::string& str, const std::string& suffix) {
 		   str.compare(str.size() - suffix.size(), suffix.size(), suffix) == 0;
 }
 
-int main(int argc, char** argv) {
-	if (argc < 2) {
-		std::cerr << "Usage: Bird <app_library | script.dart | script.dill> "
-					 "[resource_directory]"
-				  << std::endl;
-		exit(1);
+namespace {
+
+std::atomic<bird::Application*> runningServer{nullptr};
+std::atomic<bool> directoryStopping{false};
+
+void stopServer(int) {
+	if (bird::Application* server = runningServer.load()) server->requestQuit();
+}
+
+/** Lets Ctrl+C and service managers end a dedicated server cleanly. */
+class ServerSignalScope {
+   public:
+	explicit ServerSignalScope(bird::Application& app) {
+		if (!app.isHeadless()) return;
+		runningServer = &app;
+		std::signal(SIGINT, stopServer);
+		std::signal(SIGTERM, stopServer);
 	}
-	std::string directory_path("");
-	if (argc > 2) directory_path = std::string(argv[2]);
-	std::string inputPath(argv[1]);
+	~ServerSignalScope() {
+		runningServer = nullptr;
+	}
+	ServerSignalScope(const ServerSignalScope&) = delete;
+	ServerSignalScope& operator=(const ServerSignalScope&) = delete;
+};
+
+bird::ApplicationConfig configure(const bird::LaunchOptions& options) {
+	bird::ApplicationConfig config;
+	config.join = options.join;
+	config.application = options.application;
+	config.resourceDirectory = options.resourceDirectory;
+	config.recordingFile = options.recordingFile;
+	config.replayFile = options.replayFile;
+	if (!config.replayFile.empty()) {
+		config.headless = bird::SessionReplay(config.replayFile).header().settings.dedicated;
+	}
+	if (options.passwordFile) {
+		config.join->password = bird::readPasswordFile(*options.passwordFile);
+	} else if (options.askPassword) {
+		config.join->password = bird::promptPassword("Password for " + config.join->host + ": ");
+	}
+	if (options.serverSettingsFile) {
+		config.server = bird::ServerSettings::loadFile(*options.serverSettingsFile);
+		config.server->dedicated = true;
+		config.headless = true;
+	}
+	return config;
+}
+
+/** Runs the list service until the terminal or a service manager ends it. */
+void runDirectory(const std::string& settingsFile) {
+	bird::ServerDirectory directory(
+			bird::ServerSettings::loadFile(settingsFile, bird::directory::kDefaultPort));
+	bird::platform::log(bird::platform::LogLevel::Info,
+			"Directory at " + directory.localEndpoint().toString() + ", key " +
+					directory.fingerprint());
+	const auto stop = [](int) { directoryStopping = true; };
+	std::signal(SIGINT, stop);
+	std::signal(SIGTERM, stop);
+	while (!directoryStopping) {
+		directory.update(bird::platform::now());
+		bird::platform::sleep(0.01);
+	}
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+	bird::LaunchOptions options;
+	bird::ApplicationConfig config;
+	try {
+		options = bird::LaunchOptions::parse(std::vector<std::string>(argv + 1, argv + argc));
+		if (options.directorySettingsFile) {
+			runDirectory(*options.directorySettingsFile);
+			return 0;
+		}
+		config = configure(options);
+	} catch (const std::exception& e) {
+		std::cerr << "Bird: " << e.what() << std::endl
+				  << bird::LaunchOptions::usage() << std::endl;
+		return EXIT_FAILURE;
+	}
+	const std::string& directory_path = options.resourceDirectory;
+	const std::string& inputPath = options.application;
 
 	bird::diag::LoggerConfig logConfig;
 	logConfig.logFilePath = "logs/bird.log";
@@ -127,7 +213,8 @@ int main(int argc, char** argv) {
 		}
 
 		auto* dartScript = new bird::DartAppScript(&dartRuntime);
-		bird::Application app;
+		bird::Application app(std::move(config));
+		const ServerSignalScope signals(app);
 		bird::ResourceManager::RESOURCE_PATH = directory_path;
 
 		try {
@@ -168,7 +255,8 @@ int main(int argc, char** argv) {
 	}
 	bird::Script<bird::Scene>* script = app_entry();
 
-	bird::Application app;
+	bird::Application app(std::move(config));
+	const ServerSignalScope signals(app);
 	bird::ResourceManager::RESOURCE_PATH = directory_path;
 
 	try {
@@ -179,7 +267,7 @@ int main(int argc, char** argv) {
 		return EXIT_FAILURE;
 	}
 
-	LIB_CLOSE(app_handle);
+	// The library stays loaded: registries that outlive main() hold its functions.
 	bird::diag::Logger::get().shutdown();
 
 	return 0;  //*/

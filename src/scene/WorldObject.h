@@ -244,6 +244,7 @@ class WorldObject : public Object {
 
 	/**
 	 * Deinitializes and removes an attached component.
+	 * @throws std::logic_error while a multiplayer correction repeats past steps.
 	 */
 	void removeComponent(Component* component);
 

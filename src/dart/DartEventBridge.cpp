@@ -7,23 +7,9 @@
 
 #include "../events/EventBus.h"
 #include "../events/EventPayload.h"
+#include "DartIsolateScope.h"
 
 namespace {
-
-struct ScopedIsolateEntry {
-	bool entered = false;
-	explicit ScopedIsolateEntry(Dart_Isolate isolate) {
-		if (isolate && Dart_CurrentIsolate() == nullptr) {
-			Dart_EnterIsolate(isolate);
-			entered = true;
-		}
-	}
-	~ScopedIsolateEntry() {
-		if (entered) {
-			Dart_ExitIsolate();
-		}
-	}
-};
 
 struct DartEventBridgeState {
 	Dart_Isolate isolate = nullptr;
@@ -48,7 +34,7 @@ void ensureUnsubscribeHookInstalled(bird::EventBus* bus) {
 		if (it == st.dartSubscriptions.end()) return;
 		st.dartSubscriptions.erase(it);
 		if (st.onUnsubscribe && st.isolate) {
-			ScopedIsolateEntry guard(st.isolate);
+			bird::DartIsolateScope guard(st.isolate);
 			st.onUnsubscribe(id);
 		}
 	});
@@ -315,7 +301,7 @@ BIRD_DART_EVENT_API uint64_t bird_events_subscribe(const char* eventName,
 		[idBox](const bird::EventPayload& payload) {
 			auto& st = bridgeState();
 			if (!st.onDispatch || !st.isolate) return;
-			ScopedIsolateEntry guard(st.isolate);
+			bird::DartIsolateScope guard(st.isolate);
 			st.onDispatch(*idBox, static_cast<const void*>(&payload));
 		},
 		ownerEntityId);

@@ -30,7 +30,8 @@ enum class EditorMode : uint8_t {
  * Provides:
  * - Application UIMenuBar (`File`: Save/Load Scene; `Edit`: Undo/Redo,
  *   Create/Delete Entity; `Gizmo`: Translate/Rotate/Scale, World/Local;
- *   `Simulation`: Play/Pause/Stop, Toggle Editor Mode).
+ *   `Simulation`: Play, Play Networked, Pause, Stop,
+ *   Toggle Editor Mode).
  * - Compact center transport pill with Play, Pause, Stop, Gizmo mode buttons
  *   (W / E / R), Space toggle, Undo/Redo buttons, Save/Load buttons, and a
  *   live mode/status badge.
@@ -40,6 +41,7 @@ class EditorToolbar {
 	/** Callbacks wired by LevelEditor to respond to toolbar & menu actions. */
 	struct Callbacks {
 		std::function<void()> onPlay;
+		std::function<void()> onPlayNetworked;
 		std::function<void()> onPause;
 		std::function<void()> onStop;
 		std::function<void()> onToggleEditor;

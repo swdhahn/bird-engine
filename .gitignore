@@ -59,3 +59,15 @@ crashes/
 
 # Impostor atlases baked at runtime (debug builds cache them beside models)
 *.impostor.*.bird
+
+# Server keys pinned by `Bird --connect`
+known_servers.txt*
+
+# Session recordings (`Bird --record`) hold decrypted traffic
+*.birdrec
+
+# Private keys: of recordings, and of servers beside their settings files
+*.key
+
+# Players banned from a server
+*.bans.json

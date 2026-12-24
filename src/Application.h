@@ -6,7 +6,9 @@
 #define BIRD_APPLICATION_H
 
 #include <algorithm>
+#include <atomic>
 #include <functional>
+#include <optional>
 #include <vector>
 
 #include "navigation/NavServer.h"
@@ -29,6 +31,15 @@ namespace bird {
 
 class UIManager;
 class AudioSystem;
+class LevelSystem;
+class NetSession;
+class RemoteCalls;
+class ReplicationSystem;
+class LocalPlaytest;
+class NetworkStatsPanel;
+class NetworkSystem;
+class ServerConsole;
+struct ApplicationConfig;
 
 /**
  * Central engine orchestrator.
@@ -41,6 +52,11 @@ class AudioSystem;
 class Application {
    public:
 	Application();
+	/**
+	 * @param config Headless mode and an initial network session.
+	 * @throws std::invalid_argument when the config both hosts and joins.
+	 */
+	BIRD_NO_EXPORT explicit Application(ApplicationConfig config);
 	~Application();
 
 	/**
@@ -53,7 +69,7 @@ class Application {
 	 * @param script User application entry script; ownership is transferred
 	 *               to the root Scene.
 	 */
-	void init(Script<Scene>* script);
+	void init(ScriptComponent* script);
 
 	/**
 	 * Initializes every engine system and the root scene like init(), but
@@ -63,7 +79,7 @@ class Application {
 	 * @param script User application entry script; ownership is transferred
 	 *               to the root Scene.
 	 */
-	void start(Script<Scene>* script);
+	void start(ScriptComponent* script);
 
 	/**
 	 * Tears down engine systems and releases allocated resources.
@@ -71,9 +87,49 @@ class Application {
 	void deinit();
 
 	/**
-	 * Runs tick() until the window asks to close, then calls deinit().
+	 * Runs tick() until the window asks to close or requestQuit() is called,
+	 * then calls deinit(). A headless application sleeps between fixed steps.
 	 */
 	void run();
+
+	/** Ends run() after the current frame. Safe from any thread and from signal handlers. */
+	void requestQuit() { m_quitRequested = true; }
+
+	/** True without a window, renderer, or UI, as on a dedicated server. */
+	bool isHeadless() const;
+
+	/** The multiplayer system, which holds everything below. @throws std::logic_error before start(). */
+	NetworkSystem& getNetworkSystem();
+
+	/** The multiplayer session; offline until it hosts or joins. Valid after start(). */
+	BIRD_NO_EXPORT NetSession& getNetSession();
+
+	/** Spawns objects that exist on every machine of the session. Valid after start(). */
+	BIRD_NO_EXPORT ReplicationSystem& getReplication();
+
+	/** Changes the level for every player. Valid after start(). */
+	BIRD_NO_EXPORT LevelSystem& getLevels();
+
+	/** Functions that machines of the session run on one another. Valid after start(). */
+	BIRD_NO_EXPORT RemoteCalls& getRemoteCalls();
+
+	/**
+	 * Starts further copies of this game that join as players, to try
+	 * multiplayer on one computer. Hosts for this computer only, unless a
+	 * session is already hosted. Copies load saved files, not unsaved edits.
+	 * Replaces an earlier playtest. Valid after start().
+	 * @param players Copies to start, 1 to 8.
+	 * @throws std::invalid_argument for another number.
+	 * @throws std::logic_error on a client, or when the session has a password.
+	 * @throws std::runtime_error when a copy cannot start.
+	 */
+	void startPlaytest(int players);
+	/** Ends the copies, and the session if startPlaytest() began it. */
+	void stopPlaytest();
+
+	/** Shows or hides players, delays, losses, and traffic. No effect when headless. */
+	void setNetworkStatsVisible(bool visible);
+	bool isNetworkStatsVisible() const { return m_networkStats != nullptr; }
 
 	/**
 	 * Advances the engine by exactly one frame. run() calls this in a loop
@@ -83,10 +139,12 @@ class Application {
 	 * Each frame:
 	 * 1. Computes delta time from the platform clock.
 	 * 2. Updates camera matrices if dirty.
-	 * 3. Steps physics at its fixed rate.
+	 * 3. Receives network messages, even while the simulation is paused, then
+	 *    steps physics at its fixed rate.
 	 * 4. Dispatches queued events on EVENT_BUS.
 	 * 5. Ticks UIManager layout, animations, and modals.
 	 * 6. Calls process(delta) on all registered ProcessScript instances.
+	 *    Queued network messages leave afterwards.
 	 * 7. Recomputes the matrix of every object whose transform changed.
 	 * 8. Renders the active scene and overlays UI via the graphics pipeline.
 	 * 9. Ticks input, presents the frame, and polls platform window events.
@@ -121,6 +179,7 @@ class Application {
 	void setCamera(Camera* camera);
 	Camera* getCamera();
 
+	/** @return The renderer, or nullptr when headless; likewise the camera and UI. */
 	GraphicsPipeline* getGraphicsPipeline();
 	/**
 	 * Renderer counters of the last completed frame plus its duration:
@@ -185,8 +244,23 @@ class Application {
 	/** Propagates a window size change to the renderer, camera and UI. */
 	void handleResize();
 
-	GraphicsPipeline* m_graphicsPipeline;
-	UIManager* m_uiManager;
+	bool shouldQuit() const;
+	/** Sleeps until the next fixed step is due. */
+	void waitForNextStep() const;
+	/** Hosts or joins the session named by the configuration. */
+	void openConfiguredSession();
+	/** Time of the frame about to begin. @return Empty once a replay is over. */
+	std::optional<double> beginFrame();
+
+	_own<ApplicationConfig> m_config;
+	std::atomic<bool> m_quitRequested{false};
+	GraphicsPipeline* m_graphicsPipeline = nullptr;	 // null when headless
+	UIManager* m_uiManager = nullptr;				 // null when headless
+	_own<NetworkSystem> m_networkSystem;
+	_own<LocalPlaytest> m_playtest;
+	_own<NetworkStatsPanel> m_networkStats;
+	/** Dedicated servers only. */
+	_own<ServerConsole> m_console;
 	_own<PhysicsServer> m_physicsServer;
 	_own<NavServer> m_navServer;
 	FixedStepClock m_physicsClock;
@@ -196,12 +270,16 @@ class Application {
 	PhysicsDebugSettings m_physicsDebugSettings;
 	bool m_navDebugDraw = false;
 	NavDebugSettings m_navDebugSettings;
-	Scene* m_scene;
+	Scene* m_scene = nullptr;
 	std::function<void(float)> m_editorTickCallback;
 
 	/** Tolerates scripts adding or removing scripts (their own included) mid-loop. */
 	IterationSafeList<ProcessScriptComponent> m_processableScripts;
 	double m_startTime = 0.0;
+	/** False until the first frame of a recorded or replayed session. */
+	bool m_recordedFrames = false;
+	/** Difference between the clocks of this machine and the recorded one. */
+	double m_replayOffset = 0.0;
 	float m_lastDelta = 0.0f;
 
 	double m_lastFrameTime = 0.0;	// platform::now() at the previous tick

@@ -93,6 +93,11 @@ class LevelEditor {
 
 	/** Convenience helpers for transport controls. */
 	void play();
+	/**
+	 * Plays as the host while further copies of the game join as clients. The
+	 * copies run the game as saved on disk. stop() ends them. Failures appear in the toolbar.
+	 */
+	void playNetworked(int clients = 2);
 	void pause();
 	void stop();
 	/** Toggles directly between Edit Mode and Play Mode (F1). */

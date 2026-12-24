@@ -41,6 +41,8 @@ void SkeletalAnimator::play(std::shared_ptr<const SkeletalClip> clip,
 	m_rootNode.reset();
 	m_current = makeLayer(std::move(clip), loop);
 	m_previous.reset();
+	m_fadeDuration = 0.0f;
+	m_playCount++;
 	m_rootMotion.reset();
 }
 
@@ -52,9 +54,11 @@ void SkeletalAnimator::crossFade(std::shared_ptr<const SkeletalClip> clip,
 	}
 	m_rootNode.reset();
 	Layer next = makeLayer(std::move(clip), loop);
+	m_playCount++;
 	if (!m_current || fadeSeconds == 0.0f) {
 		m_current = std::move(next);
 		m_previous.reset();
+		m_fadeDuration = 0.0f;
 		m_rootMotion.reset();
 		return;
 	}

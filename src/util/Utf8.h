@@ -18,6 +18,15 @@ constexpr uint32_t kReplacementCharacter = 0xFFFD;
  */
 uint32_t decode(const std::string& text, size_t& index);
 
+/** True when `text` holds no malformed sequence. O(n). */
+bool isValid(const std::string& text);
+
+/**
+ * True for well-formed text of 1 to `maxBytes` bytes without control characters,
+ * line separators, or marks that reorder text, which is therefore safe to print.
+ */
+bool isPrintable(const std::string& text, size_t maxBytes);
+
 /** Appends the UTF-8 encoding of a codepoint (invalid ones as U+FFFD). */
 void append(std::string& out, uint32_t codepoint);
 

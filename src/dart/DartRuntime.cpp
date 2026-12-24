@@ -3,15 +3,37 @@
 #include <dart_api.h>
 #include <dart_dll.h>
 
+#include <atomic>
 #include <filesystem>
 #include <iostream>
 
 #include "DartEventBridge.h"
+#include "DartNetBridge.h"
+#include "DartScriptComponent.h"
 #include "../diagnostics/Logger.h"
 
 namespace fs = std::filesystem;
 
 namespace bird {
+
+namespace {
+
+/** Messages for the isolate that pumpMessages() has yet to handle. */
+std::atomic<int> waitingMessages{0};
+
+/** Called on arbitrary threads. */
+void noteMessage(Dart_Isolate) {
+	waitingMessages.fetch_add(1);
+}
+
+/** Drops every pointer into an isolate that is about to end. */
+void releaseCallbacks() {
+	bird_events_unregister_callbacks();
+	bird_DartScript_setFactory(nullptr);
+	resetDartNetCallbacks();
+}
+
+}  // namespace
 
 DartRuntime::~DartRuntime() {
 	shutdown();
@@ -22,7 +44,9 @@ bool DartRuntime::init(bool startServiceIsolate, int servicePort) {
 
 	DartDllConfig config;
 	config.start_service_isolate = startServiceIsolate;
-	config.service_port = servicePort;
+	// The library starts the service whatever the flag says; only a negative
+	// port keeps that service from listening.
+	config.service_port = startServiceIsolate ? servicePort : -1;
 
 	if (!DartDll_Initialize(config)) {
 		m_lastError = "DartDll_Initialize failed";
@@ -90,7 +114,7 @@ bool DartRuntime::loadScript(const std::string& scriptPath,
 	if (!m_vmInitialized && !init()) return false;
 
 	if (m_isolate != nullptr) {
-		bird_events_unregister_callbacks();
+		releaseCallbacks();
 		Dart_EnterIsolate(m_isolate);
 		if (m_rootLibrary != nullptr) {
 			Dart_DeletePersistentHandle(m_rootLibrary);
@@ -113,6 +137,9 @@ bool DartRuntime::loadScript(const std::string& scriptPath,
 	}
 
 	Dart_EnterIsolate(m_isolate);
+	// Otherwise a thread of the virtual machine would run script code beside this one.
+	waitingMessages = 0;
+	Dart_SetMessageNotifyCallback(noteMessage);
 	Dart_EnterScope();
 	Dart_Handle rootLib = Dart_RootLibrary();
 	bool ok = checkHandleError(rootLib, "Dart_RootLibrary");
@@ -210,15 +237,17 @@ bool DartRuntime::invokeTopLevelVoid(const std::string& fnName, bool optional) {
 	return ok;
 }
 
-bool DartRuntime::drainMicrotasks() {
-	if (!m_isolate) return false;
+void DartRuntime::pumpMessages() {
+	if (!m_isolate) return;
 	Dart_EnterIsolate(m_isolate);
 	Dart_EnterScope();
-	Dart_Handle res = DartDll_DrainMicrotaskQueue();
-	bool ok = checkHandleError(res, "DartDll_DrainMicrotaskQueue");
+	// Messages that arrive meanwhile wait for the next frame, so none can stall this one.
+	for (int count = waitingMessages.exchange(0); count > 0; count--) {
+		checkHandleError(Dart_HandleMessage(), "Asynchronous code");
+	}
+	checkHandleError(DartDll_DrainMicrotaskQueue(), "Asynchronous code");
 	Dart_ExitScope();
 	Dart_ExitIsolate();
-	return ok;
 }
 
 bool DartRuntime::notifyHotReload() {
@@ -227,7 +256,7 @@ bool DartRuntime::notifyHotReload() {
 
 void DartRuntime::shutdown() {
 	if (m_isolate != nullptr) {
-		bird_events_unregister_callbacks();
+		releaseCallbacks();
 		Dart_EnterIsolate(m_isolate);
 		if (m_rootLibrary != nullptr) {
 			Dart_DeletePersistentHandle(m_rootLibrary);

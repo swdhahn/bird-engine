@@ -16,6 +16,15 @@ namespace bird {
 class PhysicsWorld;
 class RigidBodyComponent;
 
+/** Everything that decides how a character continues, for prediction and replays. */
+struct CharacterState {
+	WorldVector3 position{0.0};
+	/** Of the object; the capsule itself never tilts. */
+	Quaternion rotation{1.0f, 0.0f, 0.0f, 0.0f};
+	Vector3 velocity{0.0f};
+	Vector3 knockback{0.0f};
+};
+
 /** Where the character stands after the last step. */
 enum class GroundState : uint8_t {
 	/** Standing on walkable ground. */
@@ -103,6 +112,14 @@ class CharacterControllerComponent : public Component {
 	const CharacterSettings& getSettings() const { return m_settings; }
 
 	/**
+	 * False lets another authority, such as a multiplayer host, place the
+	 * object: the character then neither falls nor walks, but still blocks
+	 * bodies. Its velocity and ground state are not updated meanwhile.
+	 */
+	void setSimulated(bool simulated) { m_simulated = simulated; }
+	bool isSimulated() const { return m_simulated; }
+
+	/**
 	 * Desired horizontal velocity in world space (m/s). The vertical part
 	 * is ignored: gravity and jumps own it. Kept until changed.
 	 */
@@ -169,11 +186,20 @@ class CharacterControllerComponent : public Component {
 	/**
 	 * Feet position blended between the last two steps by the world's
 	 * interpolation alpha: follow this with a camera for smooth motion.
+	 * Includes the glide after a multiplayer correction.
 	 */
 	WorldVector3 getInterpolatedPosition() const;
 
 	/** Moves the object and the character immediately (no sweep). */
 	void teleport(const WorldVector3& position);
+
+	/** The state between two steps. @throws std::logic_error outside a world. */
+	BIRD_NO_EXPORT CharacterState saveState() const;
+	/**
+	 * Returns to a saved state. Requested jumps and impulses are dropped; the
+	 * move velocity stays. @throws std::logic_error outside a world.
+	 */
+	BIRD_NO_EXPORT void restoreState(const CharacterState& state);
 
 	using ContactCallback = std::function<void(const ContactEvent&)>;
 	CharacterControllerComponent& setOnContactBegin(ContactCallback callback);
@@ -184,6 +210,12 @@ class CharacterControllerComponent : public Component {
 	// ---- engine-internal (PhysicsWorld) ----
 	/** Moves the character for one step and writes the result back. */
 	void _step(float fixedDelta);
+	/** Repeats a past step: like _step(), but without contact events. */
+	void _resimulate(float fixedDelta);
+	/** Draws the character beside its true position. */
+	void _setVisualOffset(const WorldVector3& offset) { m_visualOffset = offset; }
+	/** Draws the object between its last two steps, unless the game moved it since. */
+	void _interpolate();
 	/** The world is being destroyed: release Jolt state while it still exists. */
 	void _forgetWorld();
 	uint32_t _innerBodyId() const;
@@ -198,6 +230,8 @@ class CharacterControllerComponent : public Component {
 
    private:
 	void requireWorld(const char* what) const;
+	/** Moves the character for one step and collects what it touched. */
+	void advance(float fixedDelta);
 	/** @param notify Send end events to partners (false from the destructor). */
 	void destroyCharacter(bool notify);
 	/** Turns this step's touches into begin/end records for the world. */
@@ -210,6 +244,7 @@ class CharacterControllerComponent : public Component {
 	Vector3 m_moveVelocity{0.0f};
 	float m_jumpSpeed = 0.0f;
 	bool m_jumpRequested = false;
+	bool m_simulated = true;
 	bool m_hasVelocityOverride = false;
 	/** Impulse velocity change waiting for the next step. */
 	Vector3 m_pendingImpulse{0.0f};
@@ -218,6 +253,7 @@ class CharacterControllerComponent : public Component {
 	Vector3 m_velocityOverride{0.0f};
 	uint64_t m_syncedRevision = 0;
 	WorldVector3 m_previousPosition{0.0};
+	WorldVector3 m_visualOffset{0.0};
 	ContactCallback m_onContactBegin;
 	ContactCallback m_onContactEnd;
 	ContactCallback m_onTriggerEnter;

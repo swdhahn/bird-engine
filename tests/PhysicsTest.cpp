@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include <limits>
+
 #include <stdexcept>
 #include <thread>
 
@@ -67,6 +69,24 @@ class PhysicsTest : public ::testing::Test {
 }  // namespace
 
 // ------------------------------------------------------------- simulation
+
+TEST_F(PhysicsTest, AChangeOfShapeOrScaleKeepsTheSetMass) {
+	RigidBodySettings settings;
+	settings.mass = 12.0f;
+	Body box = add(CollisionShape::box(Vector3(0.5f)), {0, 5, 0}, settings);
+	EXPECT_NEAR(box.body->getMass(), 12.0f, 1e-3f);
+	box.object->setScale(Vector3(2.0f));
+	run(1);
+	EXPECT_NEAR(box.body->getMass(), 12.0f, 1e-3f);
+	box.body->setShape(CollisionShape::sphere(2.0f));
+	EXPECT_NEAR(box.body->getMass(), 12.0f, 1e-3f);
+
+	Body derived = add(CollisionShape::box(Vector3(0.5f)), {5, 5, 0});
+	EXPECT_NEAR(derived.body->getMass(), 1000.0f, 1.0f);
+	derived.object->setScale(Vector3(2.0f));
+	run(1);
+	EXPECT_NEAR(derived.body->getMass(), 8000.0f, 8.0f);
+}
 
 TEST_F(PhysicsTest, DynamicBodyFallsUnderGravity) {
 	Body ball = add(CollisionShape::sphere(0.5f), {0, 10, 0});
@@ -439,6 +459,31 @@ TEST(FixedStepClock, StepsAccumulateAndClamp) {
 	EXPECT_DOUBLE_EQ(slow.getAccumulator(), 0.0);
 	EXPECT_EQ(slow.advance(-1.0), 0);
 	EXPECT_THROW(FixedStepClock(0.0f), std::invalid_argument);
+}
+
+TEST(FixedStepClock, NumbersStepsAndTracksSimulationTime) {
+	FixedStepClock clock(0.01f);
+	EXPECT_EQ(clock.getTick(), 0u);
+	const int steps = clock.advance(0.035);
+	ASSERT_EQ(steps, 3);
+	EXPECT_NEAR(clock.getSimulationSeconds() + steps * 0.01, 0.035, 1e-6);
+	for (uint64_t tick = 1; tick <= 3; tick++) {
+		clock.beginStep();
+		EXPECT_EQ(clock.getTick(), tick);
+	}
+	EXPECT_NEAR(clock.getSimulationSeconds(), 0.035, 1e-6);
+}
+
+TEST(FixedStepClock, TimeScaleChangesTheRateOfSteps) {
+	FixedStepClock clock(0.01f);
+	clock.setTimeScale(1.05);
+	int total = 0;
+	for (int i = 0; i < 1000; i++) total += clock.advance(0.01);
+	EXPECT_NEAR(total, 1050, 1);
+	EXPECT_THROW(clock.setTimeScale(0.0), std::invalid_argument);
+	EXPECT_THROW(clock.setTimeScale(std::numeric_limits<double>::infinity()),
+			std::invalid_argument);
+	EXPECT_DOUBLE_EQ(clock.getTimeScale(), 1.05);
 }
 
 // ------------------------------------------------------------- characters

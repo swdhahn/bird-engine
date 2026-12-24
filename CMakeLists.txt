@@ -61,6 +61,8 @@ set(BIRD_PLATFORM_FILES
     src/platform/Clock.cpp
     src/platform/Log.h
     src/platform/Log.cpp
+    src/platform/ChildProcess.h
+    src/platform/ChildProcess.cpp
     src/platform/VFS.h
     src/platform/VFS.cpp)
 if(BIRD_PLATFORM STREQUAL "DESKTOP")
@@ -117,6 +119,17 @@ set(BIRD_FILES
     src/util/Input.h
     src/Application.cpp
     src/Application.h
+    src/ApplicationConfig.h
+    src/LaunchOptions.cpp
+    src/LocalPlaytest.cpp
+    src/LocalPlaytest.h
+    src/NetworkStatsPanel.cpp
+    src/NetworkStatsPanel.h
+    src/LaunchOptions.h
+    src/PasswordInput.cpp
+    src/PasswordInput.h
+    src/ServerConsole.cpp
+    src/ServerConsole.h
     src/util/ResourceManager.cpp
     src/util/ResourceManager.h
     src/util/Utf8.cpp
@@ -147,6 +160,7 @@ add_library(
   $<TARGET_OBJECTS:animation>
   $<TARGET_OBJECTS:serialization>
   $<TARGET_OBJECTS:events>
+  $<TARGET_OBJECTS:network>
   $<TARGET_OBJECTS:audio>
   $<TARGET_OBJECTS:editor>
 )
@@ -185,10 +199,10 @@ if(APPLE)
            "-framework CoreFoundation")
 elseif(WIN32)
   if(MSVC)
-    target_link_libraries(Bird_core PUBLIC user32 kernel32 opengl32 dbghelp)
+    target_link_libraries(Bird_core PUBLIC user32 kernel32 opengl32 dbghelp ws2_32 iphlpapi)
     set_target_properties(Bird_core PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS TRUE)
   else()
-    target_link_libraries(Bird_core PUBLIC -luser32 -lkernel32 -lopengl32 -ldbghelp)
+    target_link_libraries(Bird_core PUBLIC -luser32 -lkernel32 -lopengl32 -ldbghelp -lws2_32 -liphlpapi)
 
   endif()
 elseif(UNIX AND NOT APPLE AND NOT ANDROID)
@@ -431,6 +445,8 @@ add_subdirectory(src/animation)
 add_subdirectory(src/serialization)
 include_directories(src/serialization)
 add_subdirectory(src/events)
+include(cmake/Sodium.cmake)
+add_subdirectory(src/network)
 
 add_subdirectory(src/hotreload)
 target_sources(Bird_core PRIVATE $<TARGET_OBJECTS:hotreload>)
@@ -444,7 +460,8 @@ add_subdirectory(src/editor)
 target_link_libraries(
   Bird_core
   PUBLIC glm
-  PRIVATE ${BIRD_PLATFORM_LIBRARIES}
+  PRIVATE $<BUILD_INTERFACE:bird_sodium>
+          ${BIRD_PLATFORM_LIBRARIES}
           ${BIRD_GL_LIBRARIES}
           ${BIRD_HOST_ONLY_LIBRARIES}
           ${BIRD_DIAGNOSTICS_LIBRARIES}
@@ -476,6 +493,8 @@ if(BIRD_ENABLE_DART)
   target_sources(Bird_core PRIVATE $<TARGET_OBJECTS:bird_dart>)
   target_link_libraries(Bird_core PRIVATE dart_dll)
   target_compile_definitions(Bird_core PUBLIC BIRD_ENABLE_DART)
+  # Registers live Dart scripts, so that prefabs and scenes can hold them.
+  target_compile_definitions(serialization PRIVATE BIRD_ENABLE_DART)
   target_include_directories(Bird_core PUBLIC $<BUILD_INTERFACE:${BIRD_DART_GEN_C_DIR}>)
   if(UNIX AND NOT APPLE)
     target_link_options(Bird PRIVATE -Wl,--export-dynamic)
@@ -524,6 +543,7 @@ install(
   PATTERN "*.h"
   PATTERN "*.hpp"
   PATTERN "AudioInternal.h" EXCLUDE
+  PATTERN "Sodium.h" EXCLUDE
   PATTERN "third_party" EXCLUDE)
 install(
 	DIRECTORY assets/shaders/

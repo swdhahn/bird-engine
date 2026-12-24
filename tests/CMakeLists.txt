@@ -8,6 +8,25 @@ add_executable(Bird_unit_tests
   AnimationCoreTest.cpp UIAnimationTest.cpp SkeletalAnimationTest.cpp
   SerializationTest.cpp
   EventBusTest.cpp
+  NetworkFoundationTest.cpp
+  NetworkCryptoTest.cpp
+  NetworkConnectionTest.cpp
+  NetworkSessionTest.cpp
+  NetworkSystemTest.cpp
+  NetworkReplicationTest.cpp
+  NetworkPredictionTest.cpp VehicleTest.cpp NetworkVehicleTest.cpp
+  NetworkCallTest.cpp
+  NetworkValueTest.cpp
+  NetworkRecordingTest.cpp
+  NetworkLevelTest.cpp
+  NetworkAnimationTest.cpp
+  NetworkDiscoveryTest.cpp
+  NetworkIdentityTest.cpp
+  NetworkHostileTest.cpp NetworkEnduranceTest.cpp
+  ServerConsoleTest.cpp
+  HeadlessApplicationTest.cpp
+  LaunchOptionsTest.cpp
+  PasswordTest.cpp
   DiagnosticsTest.cpp
   AudioTest.cpp
   AdvancedAnimationTest.cpp
@@ -70,7 +89,7 @@ target_compile_definitions(Bird_bake_tests PRIVATE
 gtest_discover_tests(Bird_bake_tests)
 
 if(BIRD_ENABLE_DART)
-  add_executable(Bird_dart_tests DartIntegrationTest.cpp)
+  add_executable(Bird_dart_tests DartIntegrationTest.cpp DartNetworkTest.cpp)
   target_include_directories(Bird_dart_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
   target_compile_definitions(Bird_dart_tests PRIVATE
     BIRD_SOURCE_DIR="${CMAKE_SOURCE_DIR}")

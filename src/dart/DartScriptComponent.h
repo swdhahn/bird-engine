@@ -3,7 +3,11 @@
 
 #include <string>
 #include <unordered_map>
+#include <vector>
 
+#include "../network/replication/NetField.h"
+#include "../network/replication/NetworkInputComponent.h"
+#include "../network/wire/NetValue.h"
 #include "../scene/Scene.h"
 #include "../scene/components/ProcessScript.h"
 #include "../scene/components/Script.h"
@@ -30,6 +34,22 @@ typedef void (*BirdDartDeinitFn)(void* hostWorldObject);
 BIRD_DART_C_API void* bird_DartScriptComponent_new(
 	BirdDartInitFn onInit, BirdDartProcessFn onProcess,
 	BirdDartPhysicsProcessFn onPhysicsProcess, BirdDartDeinitFn onDeinit);
+
+/**
+ * Creates the script component of a registered class while a prefab or scene
+ * loads. `properties` is a borrowed bird::EventPayload. Ownership of the result
+ * passes to the caller; null when the class is unknown or its constructor threw.
+ */
+typedef void* (*BirdDartCreateScriptFn)(const char* scriptClass, const void* properties);
+
+/** Lets saved scripts come alive when a prefab or scene loads. Null clears. */
+BIRD_DART_C_API void bird_DartScript_setFactory(BirdDartCreateScriptFn create);
+
+/**
+ * Finds a component by the name it is serialized under, which for engine
+ * components is the class name. Borrowed; null when absent.
+ */
+BIRD_DART_C_API void* bird_WorldObject_findComponent(void* object, const char* typeName);
 
 /**
  * Sets the Dart script class name and source path on a DartScriptComponent
@@ -64,9 +84,12 @@ namespace bird {
 /**
  * ProcessScriptComponent bridge that dispatches init(), process(delta),
  * physicsProcess(fixedDelta), and deinit() directly into Dart NativeCallable
- * callbacks on the main isolate.
+ * callbacks on the main isolate. Also carries the replicated values and the
+ * player input that a Dart NetworkScript declares.
  */
-class DartScriptComponent : public ProcessScriptComponent {
+class DartScriptComponent : public ProcessScriptComponent,
+							public ReplicatedFieldSource,
+							public NetworkInputSource {
    public:
 	DartScriptComponent(BirdDartInitFn onInit, BirdDartProcessFn onProcess,
 						BirdDartPhysicsProcessFn onPhysicsProcess,
@@ -122,7 +145,42 @@ class DartScriptComponent : public ProcessScriptComponent {
 	/** Returns the fault reason recorded when `disable()` was called. */
 	const std::string& disableReason() const { return m_disableReason; }
 
+	/**
+	 * Declares a value that clients receive from the host.
+	 * @throws std::logic_error once the script is attached.
+	 * @throws std::invalid_argument for text, or an initial value outside its type.
+	 */
+	void addNetField(const std::string& name, NetValueType type, const NetValue& initial);
+	/**
+	 * Changes a declared value.
+	 * @throws std::logic_error on a machine without authority over the object.
+	 * @throws std::invalid_argument for a value outside its type.
+	 * @throws std::out_of_range for an unknown index.
+	 */
+	void setNetField(size_t index, const NetValue& value);
+	/**
+	 * Declares the player input that steers the object.
+	 * @throws std::invalid_argument when it holds text.
+	 * @throws std::length_error when it may exceed NetInput::kMaxBytes.
+	 */
+	void setInputSchema(NetSchema schema);
+
+	const std::vector<ReplicatedField>& _replicatedFields() const override {
+		return m_netFields;
+	}
+	bool _takesInput() const override { return !m_disabled && !m_inputSchema.empty(); }
+	bool _sample(BitWriter& writer) override;
+	bool _apply(BitReader& reader, float fixedDelta) override;
+
    private:
+	struct ScriptNetValue {
+		NetValueType type;
+		std::vector<uint32_t> words;
+	};
+
+	/** Takes a value from the host. @return False when it is malformed. */
+	bool receiveNetField(size_t index, const uint32_t* words);
+
 	BirdDartInitFn m_onInit;
 	BirdDartProcessFn m_onProcess;
 	BirdDartPhysicsProcessFn m_onPhysicsProcess;
@@ -133,19 +191,23 @@ class DartScriptComponent : public ProcessScriptComponent {
 	std::unordered_map<std::string, SerializedValue> m_properties;
 	bool m_disabled = false;
 	std::string m_disableReason;
+	std::vector<ReplicatedField> m_netFields;
+	std::vector<ScriptNetValue> m_netValues;  // parallel to m_netFields
+	NetSchema m_inputSchema;
 };
 
 /**
  * Entrypoint Script<Scene> used by `Bird <script.dart>` to boot a Dart
  * application inside Application::init().
  */
-class DartAppScript : public Script<Scene> {
+class DartAppScript : public ProcessScript<Scene> {
    public:
 	explicit DartAppScript(DartRuntime* runtime);
 	~DartAppScript() override = default;
 
 	void init() override;
 	void deinit() override;
+	void process(float delta) override;
 
    private:
 	DartRuntime* m_runtime;

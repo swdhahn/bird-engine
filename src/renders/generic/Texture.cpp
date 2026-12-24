@@ -8,11 +8,13 @@
 #include "../../util/stb_image.h"
 #include <cstring>
 #include <stdexcept>
+#include <utility>
 #include "../GraphicsPipeline.h"
 #include "../opengl/GLTexture.h"
 // #include "../vulkan/VKTexture.h"
 #include "../opengl/GLApi.h"
 #include "../opengl/GLCapabilities.h"
+#include "HostTexture.h"
 
 namespace bird {
 
@@ -126,6 +128,10 @@ void setSwizzle(GLint red, GLint green, GLint blue, GLint alpha) {
 }  // namespace
 
 std::shared_ptr<Texture> TextureBuilder::build() {
+	if (CURRENT_GRAPHICS_PIPELINE == GRAPHICS_PIPELINE_NONE) {
+		delete[] std::exchange(m_pData, nullptr);
+		return std::make_shared<HostTexture>(m_width, m_height, m_format);
+	}
 	if (CURRENT_GRAPHICS_PIPELINE != GRAPHICS_PIPELINE_OPENGL) {
 		throw std::runtime_error(
 			"Graphics pipeline not supported for building images!");

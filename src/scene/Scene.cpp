@@ -4,6 +4,9 @@
 
 #include "Scene.h"
 
+#include "RemovalBan.h"
+
+#include <algorithm>
 #include <memory>
 #include <stdexcept>
 
@@ -39,8 +42,13 @@ void Scene::init(Scene* parent) {
 }
 
 void Scene::deinit() {
-	for (auto& child : m_children) {
-		child->deinit();
+	// A child may remove siblings meanwhile, such as objects it drew for itself.
+	// Stepping back by their number skips nobody; a second deinit() does nothing.
+	for (size_t i = 0; i < m_children.size();) {
+		const size_t before = m_children.size();
+		m_children[i]->deinit();
+		const size_t removed = before - std::min(before, m_children.size());
+		i = i + 1 - std::min(i + 1, removed);
 	}
 	WorldObject::deinit();
 }
@@ -66,6 +74,7 @@ _own<WorldObject> Scene::detachChild(WorldObject* worldObject) {
 	if (find() == m_children.rend()) {
 		throw std::invalid_argument("Scene::detachChild: not a child of this scene");
 	}
+	RemovalBan::check();
 	// Deinitialize while still attached, so components can reach the scene.
 	worldObject->deinit();
 	// deinit() may add or remove siblings (terrain chunks do), so look again.
