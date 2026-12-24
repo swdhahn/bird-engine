@@ -8,8 +8,7 @@
   time scale, `NetworkSystem` in the frame loop, and the headless `--server` mode. `NetInput` moves
   to Phase 4, where prediction first consumes it.
 - [x] Phase 3: replicated component fields and `ReplicationSystem`, with the departures listed there
-- [x] Phase 4, item 1: player input and prediction of characters
-- [ ] Phase 4, item 2: remote calls
+- [x] Phase 4: player input, prediction of characters, and remote calls
 - [ ] Phases 5 and 6
 
 ## Context
@@ -353,6 +352,21 @@ Item 1 is built as follows:
   and on a difference restores that state and repeats the later steps. The drawn position glides to
   the corrected one; `getInterpolatedPosition()`, which a camera should follow, includes the glide.
 - The client never slows or hastens its clock; the queue on the host absorbs drift instead.
+
+Item 2 is `RemoteCalls`, reached through `Application::getRemoteCalls()`:
+
+- `declare<Arguments>(name, options, handler)` on every machine before the session, then
+  `call(name, object, arguments)`. Targets are `Host`, `Owner`, and `Everyone`; there is no `Others`,
+  since a handler can compare `RemoteCall::caller` with the local peer.
+- Calls carry a 32-bit hash of their name, so no table must be agreed; clashing names are refused at
+  declaration.
+- Clients reach one another only through the host, which checks in this order: declared, within the
+  rate, object exists, caller permitted, arguments well formed. It states the caller itself.
+- Violations remove the sender. Calls above the rate are dropped, and flooding removes. An exception
+  in a handler or decoder, when a client caused it, removes that client and leaves the host running.
+- `call()` applies the same rules first, with a smaller burst than the host accepts, so that an
+  unmodified game never offends.
+- Reliable calls keep their order with the spawn and despawn of their object.
 
 ### Phase 5: Script surface and documentation
 

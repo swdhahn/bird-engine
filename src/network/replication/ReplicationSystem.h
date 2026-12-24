@@ -40,6 +40,16 @@ class Scene;
  */
 class ReplicationSystem {
    public:
+	/** Engine-internal: lets remote calls keep their order with spawns and despawns. */
+	class CallPort {
+	   public:
+		virtual ~CallPort() = default;
+		/** Handles a call. @return Why the link to the peer must end, or empty. */
+		virtual std::string receiveCall(uint32_t peerId, const uint8_t* data, size_t size) = 0;
+		/** Host: the object still exists on the clients. */
+		virtual void beforeDespawn(uint32_t netId) = 0;
+	};
+
 	/** @param session Must outlive this object, which takes its replication messages. */
 	explicit ReplicationSystem(NetSession& session);
 	~ReplicationSystem();
@@ -105,6 +115,17 @@ class ReplicationSystem {
 	 * @param tickSeconds Simulated time at which the current state was reached.
 	 */
 	void replicate(double nowSeconds, double tickSeconds);
+
+	/** Engine-internal: receives remote calls; null detaches. */
+	void _setCallPort(CallPort* port) {
+		m_callPort = port;
+	}
+	/** Engine-internal: sends a remote call to a peer. */
+	void _sendCall(uint32_t peerId, NetChannel channel, const uint8_t* data, size_t size);
+	/** Engine-internal: true for the id of any object ever spawned here. */
+	bool _wasSpawned(uint32_t netId) const {
+		return netId != 0 && netId < m_nextNetId;
+	}
 
 	/** Engine-internal: an object's identity left its scene. */
 	void _forget(uint32_t netId, const NetworkIdentityComponent& identity);
@@ -198,6 +219,7 @@ class ReplicationSystem {
 	bool applyUpdate(Mirrored& entity, BitReader& reader, uint32_t tick, double tickSeconds);
 
 	NetSession& m_session;
+	CallPort* m_callPort = nullptr;
 	Scene* m_scene = nullptr;
 	uint32_t m_sessionEpoch = 0;
 

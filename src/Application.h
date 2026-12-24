@@ -31,6 +31,7 @@ namespace bird {
 class UIManager;
 class AudioSystem;
 class NetSession;
+class RemoteCalls;
 class ReplicationSystem;
 class NetworkSystem;
 struct ApplicationConfig;
@@ -97,6 +98,9 @@ class Application {
 
 	/** Spawns objects that exist on every machine of the session. Valid after start(). */
 	BIRD_NO_EXPORT ReplicationSystem& getReplication();
+
+	/** Functions that machines of the session run on one another. Valid after start(). */
+	BIRD_NO_EXPORT RemoteCalls& getRemoteCalls();
 
 	/**
 	 * Advances the engine by exactly one frame. run() calls this in a loop

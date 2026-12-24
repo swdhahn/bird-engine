@@ -166,6 +166,11 @@ NetSession& Application::getNetSession() {
 	return m_networkSystem->session();
 }
 
+RemoteCalls& Application::getRemoteCalls() {
+	if (!m_networkSystem) throw std::logic_error("Application: no remote calls before start()");
+	return m_networkSystem->calls();
+}
+
 ReplicationSystem& Application::getReplication() {
 	if (!m_networkSystem) throw std::logic_error("Application: no replication before start()");
 	return m_networkSystem->replication();

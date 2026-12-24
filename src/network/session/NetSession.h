@@ -162,6 +162,10 @@ class NetSession {
 	NetRole role() const {
 		return m_role;
 	}
+	/** Time given to the latest poll(). */
+	double lastPollSeconds() const {
+		return m_now;
+	}
 	/** Number of sessions begun, which tells one session from the next. */
 	uint32_t epoch() const {
 		return m_epoch;

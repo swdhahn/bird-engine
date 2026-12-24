@@ -3,11 +3,13 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <exception>
 #include <stdexcept>
 #include <utility>
 
 #include "../../physics/CharacterControllerComponent.h"
 #include "../../physics/RigidBodyComponent.h"
+#include "../../platform/Log.h"
 #include "../../scene/Scene.h"
 #include "../../serialization/PrefabManager.h"
 #include "../wire/NetBuffer.h"
@@ -16,7 +18,14 @@
 namespace bird {
 namespace {
 
-enum class Message : uint8_t { Updates = 0, Spawn = 1, Despawn = 2, Inputs = 3, Result = 4 };
+enum class Message : uint8_t {
+	Updates = 0,
+	Spawn = 1,
+	Despawn = 2,
+	Inputs = 3,
+	Result = 4,
+	Call = 5
+};
 
 /** Wide enough for EntityState::kMaxBits. */
 constexpr unsigned kLengthBits = 13;
@@ -181,7 +190,8 @@ void ReplicationSystem::_forget(uint32_t netId, const NetworkIdentityComponent& 
 	}
 	const auto hosted = m_hosted.find(netId);
 	if (hosted == m_hosted.end() || hosted->second.identity != &identity) return;
-	m_hosted.erase(hosted);
+	if (m_callPort != nullptr) m_callPort->beforeDespawn(netId);
+	m_hosted.erase(netId);
 	m_steered.erase(std::remove(m_steered.begin(), m_steered.end(), netId), m_steered.end());
 	ByteWriter message;
 	message.u8(static_cast<uint8_t>(Message::Despawn));
@@ -191,6 +201,15 @@ void ReplicationSystem::_forget(uint32_t netId, const NetworkIdentityComponent& 
 		m_session.sendReplication(
 				peerId, NetChannel::Reliable, message.data().data(), message.data().size());
 	}
+}
+
+void ReplicationSystem::_sendCall(
+		uint32_t peerId, NetChannel channel, const uint8_t* data, size_t size) {
+	ByteWriter message;
+	message.reserve(size + 1);
+	message.u8(static_cast<uint8_t>(Message::Call));
+	message.bytes(data, size);
+	m_session.sendReplication(peerId, channel, message.data().data(), message.data().size());
 }
 
 // ------------------------------------------------------------------- session
@@ -460,7 +479,15 @@ void ReplicationSystem::steerHosted(uint32_t netId, Hosted& entity, float fixedD
 		if (character != nullptr) character->setMoveVelocity(Vector3(0.0f));
 	}
 	for (size_t index = 0; index < count; index++) {
-		if (!apply(*input, taken[index], fixedDelta)) {
+		bool valid = false;
+		try {
+			valid = apply(*input, taken[index], fixedDelta);
+		} catch (const std::exception& error) {
+			// One player's input must not end the session of all the others.
+			platform::log(platform::LogLevel::Error,
+					"Input of peer " + std::to_string(owner) + " failed: " + error.what());
+		}
+		if (!valid) {
 			m_session.kick(owner, "invalid input");
 			return;
 		}
@@ -598,6 +625,10 @@ bool ReplicationSystem::receiveResult(const uint8_t* data, size_t size) {
 
 std::string ReplicationSystem::receive(uint32_t peerId, const uint8_t* data, size_t size) {
 	followSession();
+	if (size > 0 && data[0] == static_cast<uint8_t>(Message::Call)) {
+		return m_callPort == nullptr ? "unknown remote call"
+									 : m_callPort->receiveCall(peerId, data + 1, size - 1);
+	}
 	if (m_session.role() == NetRole::Client) return receiveFromHost(data, size);
 	const bool valid = size > 0 && data[0] == static_cast<uint8_t>(Message::Inputs) &&
 					   receiveInputs(peerId, data + 1, size - 1);
@@ -617,6 +648,7 @@ std::string ReplicationSystem::receiveFromHost(const uint8_t* data, size_t size)
 		case Message::Result:
 			return receiveResult(data + 1, size - 1) ? "" : malformed;
 		case Message::Inputs:
+		case Message::Call:
 			break;
 	}
 	return malformed;

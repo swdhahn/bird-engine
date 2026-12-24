@@ -34,6 +34,10 @@ add_library(
   replication/PredictedMotion.cpp
   replication/ReplicationSystem.h
   replication/ReplicationSystem.cpp
+  rpc/CallLimiter.h
+  rpc/CallLimiter.cpp
+  rpc/RemoteCalls.h
+  rpc/RemoteCalls.cpp
   session/NetClock.h
   session/NetClock.cpp
   session/KnownServers.h

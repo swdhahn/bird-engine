@@ -2,6 +2,7 @@
 #define BIRD_NETWORK_NETWORKSYSTEM_H
 
 #include "replication/ReplicationSystem.h"
+#include "rpc/RemoteCalls.h"
 #include "session/NetSession.h"
 
 namespace bird {
@@ -35,6 +36,9 @@ class NetworkSystem {
 	ReplicationSystem& replication() {
 		return m_replication;
 	}
+	RemoteCalls& calls() {
+		return m_calls;
+	}
 
 	/**
 	 * Dispatches arrived messages, moves mirrored objects, and queues session events.
@@ -56,6 +60,7 @@ class NetworkSystem {
 	EventBus& m_events;
 	NetSession m_session;
 	ReplicationSystem m_replication{m_session};
+	RemoteCalls m_calls{m_session, m_replication};
 	double m_nextTransmit = 0.0;
 };
 

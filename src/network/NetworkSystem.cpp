@@ -26,6 +26,7 @@ void NetworkSystem::transmit(double nowSeconds, double simulationSeconds) {
 	m_nextTransmit += interval;
 	if (m_nextTransmit < nowSeconds) m_nextTransmit = nowSeconds + interval;
 	m_replication.replicate(nowSeconds, simulationSeconds);
+	m_calls.flush();  // after the spawns that calls may refer to
 	m_session.flush(nowSeconds);
 }
 
