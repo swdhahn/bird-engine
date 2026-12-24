@@ -120,7 +120,7 @@ Shadows pair the same vertex hook with `foliage_shadow.frag`, which dithers and 
 
 ## 7. Collision and Queries
 
-Prototypes declare `FoliageCollisionKind::Capsule` (solid) or `Sensor` (overlaps only) with a radius and height. Each chunk within `setCollisionRadius` (default 128 m) of the camera or an activating interactor gets one static Jolt body holding a compound of every instance's capsule; it is released beyond 1.25 times the radius. Bodies use physics layer 5 by default (`setCollisionLayers`).
+Prototypes declare `FoliageCollisionKind::Capsule` (solid) or `Sensor` (overlaps only) with a radius and height, or `Mesh` for the exact triangles of level 0 (rocks, fallen logs), one shape that all instances share. Each chunk within `setCollisionRadius` (default 128 m) of the camera or an activating interactor gets one static Jolt body holding a compound of every instance's shape; it is released beyond 1.25 times the radius. Bodies use physics layer 5 by default (`setCollisionLayers`).
 
 `raycast` tests instance capsules (or bounding spheres) analytically, so it works whether or not bodies are built. `removeInstance`, `removeInstancesInSphere` and `removeInstancesInRadius` (a vertical cylinder) edit chunks and rebuild only the touched bodies.
 
@@ -134,7 +134,7 @@ Prototypes declare `FoliageCollisionKind::Capsule` (solid) or `Sensor` (overlaps
 
 ## 9. Dart
 
-`FoliagePrototype`, `FoliageMaterial`, `FoliageSystem`, `FoliageInteractor`, `FoliageScatterSettings`, `FoliageHit` and `SpatialPartitionSettings` are generated into the Dart API. `addInstances` takes eight floats per instance (x, y, z, yaw, scale, tint, ground alignment, reserved); a `Float32List` crosses as one block copy. `raycast` returns `FoliageHit?`.
+`FoliagePrototype`, `FoliageMaterial`, `FoliageSystem`, `FoliageInteractor`, `FoliageScatterSettings`, `FoliageHit` and `SpatialPartitionSettings` are generated into the Dart API. `addInstances` takes eight floats per instance (x, y, z, yaw, scale, tint, ground alignment, reserved); a `Float32List` crosses as one block copy. `addInstancesOnSlopes` also takes the rise of the ground along X and Z for each instance, which then leans toward the ground's normal by its alignment. `raycast` returns `FoliageHit?`.
 
 ---
 

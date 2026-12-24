@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "serialization/Json.h"
+#include "terrain/LandSwell.h"
 #include "terrain/LandTerrainGenerator.h"
 #include "world/WaterCellLoader.h"
 #include "world/WaterWaves.h"
@@ -52,6 +53,50 @@ TEST(RegionMap, RejectsSettingsOutOfRange) {
 	settings = {};
 	settings.riverChance = 1.5f;
 	EXPECT_THROW(RegionMap{settings}, std::invalid_argument);
+}
+
+TEST(RegionMap, RejectsBiomesOutOfRange) {
+	const auto refuses = [](auto&& change) {
+		LandSettings settings;
+		change(settings.biomes);
+		EXPECT_THROW(RegionMap{settings}, std::invalid_argument);
+	};
+	using Biomes = std::vector<LandBiomeSettings>;
+	refuses([](Biomes& biomes) { biomes.clear(); });
+	refuses([](Biomes& biomes) { biomes.resize(kMaxLandBiomes + 1, biomes.front()); });
+	refuses([](Biomes& biomes) { biomes.front().climate.clear(); });
+	refuses([](Biomes& biomes) { biomes.back().climate.emplace_back(); });
+	refuses([](Biomes& biomes) { biomes.front().seed = biomes.back().seed; });
+	refuses([](Biomes& biomes) { biomes.front().seed = kMaxLandBiomes; });
+	refuses([](Biomes& biomes) { biomes.front().width = 0.0f; });
+	refuses([](Biomes& biomes) { biomes.front().hills = std::nanf(""); });
+	refuses([](Biomes& biomes) { biomes.front().peak = -1.0f; });
+}
+
+TEST(RegionMap, ANewBiomeTakesOnlyTheRegionsOfItsClimate) {
+	LandSettings settings = seeded(4);
+	const RegionMap before(settings);
+	LandBiomeSettings desert;
+	desert.name = "desert";
+	desert.seed = 7;
+	desert.climate.emplace_back();
+	desert.climate.back().warmth.min = 0.05f;
+	desert.climate.back().moisture.max = -0.05f;
+	settings.biomes.insert(settings.biomes.begin() + 2, desert);
+	const RegionMap after(settings);
+	int deserts = 0;
+	for (int64_t r = -30; r <= 30; r++) {
+		for (int64_t q = -30; q <= 30; q++) {
+			const std::string& now = settings.biomes[after.biome({q, r})].name;
+			if (now == desert.name) {
+				deserts++;
+			} else {
+				EXPECT_EQ(now, before.settings().biomes[before.biome({q, r})].name);
+			}
+		}
+	}
+	EXPECT_GT(deserts, 50);
+	EXPECT_LT(deserts, 61 * 61 / 2);
 }
 
 TEST(RegionMap, BendsThePlanReversibly) {
@@ -152,6 +197,65 @@ TEST(RiverNetwork, ChanceZeroLeavesTheLandDry) {
 	settings.riverChance = 0.0f;
 	const RegionMap map(settings);
 	EXPECT_TRUE(RiverNetwork(map).piecesNear({-9000.0, -9000.0}, {9000.0, 9000.0}, 0.0).empty());
+}
+
+TEST(LandSwell, ClimbsFromTheEdgeToTheMiddleOfTheMountains) {
+	LandSettings settings = seeded(3);
+	settings.riverChance = 0.0f;
+	const RegionMap map(settings);
+	const RiverNetwork rivers(map);
+	LandSwell swell(map, rivers);
+	int mountains = 0;
+	for (int64_t r = -40; r <= 40; r++) {
+		for (int64_t q = -40; q <= 40; q++) {
+			if (settings.biomes[map.biome({q, r})].name != "alpine") continue;
+			mountains++;
+			const auto ids = RegionMap::cornersOf({q, r});
+			WorldVector2 middle(0.0);
+			for (const CornerId& id : ids) middle += map.corner(id) / 6.0;
+			const float top = swell.at(middle);
+			EXPECT_GT(top, 0.5f * settings.biomes[0].peak);
+			// Where an edge borders on lower land, the way in from it leads up.
+			for (size_t i = 0; i < 6; i++) {
+				const WorldVector2 edge = (map.corner(ids[i]) + map.corner(ids[(i + 1) % 6])) * 0.5;
+				const RegionId beyond = map.cellAt(middle + (edge - middle) * 1.5);
+				if (settings.biomes[map.biome(beyond)].name == "alpine") continue;
+				EXPECT_LT(swell.at(edge), top) << q << ", " << r;
+			}
+		}
+	}
+	EXPECT_GT(mountains, 20);
+}
+
+TEST(LandSwell, IsSmoothAndLeavesRiversTheirValleys) {
+	const RegionMap map(seeded(3));
+	const RiverNetwork rivers(map);
+	LandSwell swell(map, rivers);
+	float highest = 0.0f;
+	for (const double z : {-31000.0, 4000.0, 23000.0}) {
+		float last = swell.at({-60000.0, z});
+		for (double x = -59990.0; x < 60000.0; x += 10.0) {
+			const float here = swell.at({x, z});
+			ASSERT_LT(std::abs(here - last), 12.0f) << x << ", " << z;
+			highest = std::max(highest, last = here);
+		}
+	}
+	EXPECT_GT(highest, 150.0f);
+	forCorners(12, [&](const CornerId& id) {
+		if (rivers.flow(id) == 0) return;
+		const WorldVector2 middle =
+				(map.corner(id) + map.corner(*rivers.corner(id).downstream)) * 0.5;
+		EXPECT_NEAR(swell.at(middle), 0.0f, 1.0e-3f);
+	});
+}
+
+TEST(LandSwell, IsLevelWithoutPeaks) {
+	LandSettings settings = seeded(3);
+	for (LandBiomeSettings& biome : settings.biomes) biome.peak = 0.0f;
+	const RegionMap map(settings);
+	const RiverNetwork rivers(map);
+	LandSwell swell(map, rivers);
+	for (double x = -20000.0; x < 20000.0; x += 500.0) EXPECT_EQ(swell.at({x, x}), 0.0f);
 }
 
 TEST(LandTerrain, RiverBedsLieBelowTheirWaterAndBanksAbove) {
@@ -408,6 +512,29 @@ TEST(LandTerrain, IsRegisteredAndReadsItsParameters) {
 	settings.regionSize = 1500.0f;
 	const WorldVector2 somewhere(1234.0, -567.0);
 	EXPECT_EQ(heightAt(*ground, somewhere), heightAt(LandTerrainGenerator(settings), somewhere));
+
+	// The first of the usual biomes again, and one that takes the rest.
+	const std::string alpine = R"({"name": "alpine",
+			"climate": [{"uplift": {"min": 0.2}, "inland": {"min": 0.06}}],
+			"ground": {"height": 50, "hills": 90, "peak": 220, "width": 620, "detail": 6,
+				"ridged": true, "seed": 6}})";
+	const std::string plain = R"({"name": "plain", "mapColor": [0.1, 0.2, 0.3],
+			"ground": {"height": 3, "hills": 2, "width": 300, "detail": 2, "seed": 0}})";
+	parameters.set("biomes", JsonValue::parse("[" + alpine + "," + plain + "]").value());
+	const auto custom = TerrainGeneratorRegistry::create("land", parameters);
+	const LandBiomeSettings peaks = settings.biomes.front();
+	settings.biomes = {peaks,
+			{"plain", {}, 3.0f, 2.0f, 0.0f, 300.0f, 2, false, 0, {0.1f, 0.2f, 0.3f}}};
+	const LandTerrainGenerator expected(settings);
+	for (int i = 0; i < 400; i++) {
+		const WorldVector2 position(i * 311.0 - 60000.0, i * 173.0);
+		ASSERT_EQ(heightAt(*custom, position), heightAt(expected, position));
+		ASSERT_EQ(custom->biomeAt(position), expected.biomeAt(position));
+	}
+	parameters.set("biomes", JsonValue::parse("[" + alpine + "]").value());
+	EXPECT_THROW(TerrainGeneratorRegistry::create("land", parameters), std::exception);
+	parameters.set("biomes", JsonValue::parse("[" + plain + "]").value());
+	EXPECT_NO_THROW(TerrainGeneratorRegistry::create("land", parameters));
 	parameters.set("riverChance", 3.0);
 	EXPECT_THROW(TerrainGeneratorRegistry::create("land", parameters), std::exception);
 }

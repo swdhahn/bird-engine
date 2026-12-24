@@ -175,7 +175,7 @@ std::shared_ptr<FoliagePrototype> buildPrototype(const FoliageFilePrototype& sto
 	prototype->setSwayAmplitude(stored.swayAmplitude);
 	prototype->setTranslucency(stored.translucency);
 	prototype->setInteractionStrength(stored.interactionStrength);
-	if (stored.collisionKind > 2) throw std::runtime_error("BFOL: unknown collision kind");
+	if (stored.collisionKind > 3) throw std::runtime_error("BFOL: unknown collision kind");
 	prototype->setCollision(static_cast<FoliageCollisionKind>(stored.collisionKind),
 			stored.collisionRadius, stored.collisionHeight);
 	prototype->setChunkSize(stored.chunkSize);

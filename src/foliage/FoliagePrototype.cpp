@@ -6,6 +6,7 @@
 #include <string>
 
 #include "../Application.h"
+#include "../physics/CollisionShape.h"
 #include "../renders/generic/Material.h"
 #include "../renders/generic/Mesh.h"
 #include "../util/ResourceManager.h"
@@ -265,16 +266,22 @@ void FoliagePrototype::setInteractionStrength(float strength) {
 }
 
 void FoliagePrototype::setCollision(FoliageCollisionKind kind, float radius, float height) {
-	if (kind != FoliageCollisionKind::None) {
+	const bool capsule =
+			kind == FoliageCollisionKind::Capsule || kind == FoliageCollisionKind::Sensor;
+	if (capsule) {
 		requirePositive(radius, "collision radius");
 		if (!(height >= 2.0f * radius) || !std::isfinite(height)) {
 			throw std::invalid_argument(
 					"FoliagePrototype: collision height must be at least twice the radius");
 		}
 	}
+	m_collisionMesh = kind == FoliageCollisionKind::Mesh
+			? std::make_shared<const CollisionShape>(
+					  CollisionShape::triangleMesh(m_lods.front().meshes))
+			: nullptr;
 	m_collisionKind = kind;
-	m_collisionRadius = kind == FoliageCollisionKind::None ? 0.0f : radius;
-	m_collisionHeight = kind == FoliageCollisionKind::None ? 0.0f : height;
+	m_collisionRadius = capsule ? radius : 0.0f;
+	m_collisionHeight = capsule ? height : 0.0f;
 	touch();
 }
 

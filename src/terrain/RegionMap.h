@@ -4,22 +4,72 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
+#include <string>
 #include <unordered_map>
+#include <vector>
 
 #include "TerrainGenerator.h"
 #include "TerrainNoise.h"
 
 namespace bird {
 
-/** Kinds of landscape. Games see the numbers, so their order must not change. */
-enum class LandBiome : uint8_t { Meadow, Forest, Autumn, Wetland, Deadwood, Pine, Alpine };
-inline constexpr size_t kLandBiomeCount = 7;
+/** Most biomes in one land. */
+inline constexpr size_t kMaxLandBiomes = 16;
 
-/** Places by and in the water, numbered after the biomes. */
-enum class LandWaterside : uint8_t { Beach = kLandBiomeCount, Riverbank, River, Lake, Sea };
+/** Places by and in the water, numbered after all biomes that a land may have. */
+enum class LandWaterside : uint8_t { Beach = kMaxLandBiomes, Riverbank, River, Lake, Sea };
 
-/** Share of each biome at a point; they sum to 1. */
-using BiomeWeights = std::array<float, kLandBiomeCount>;
+/** Share of each biome at a point, 0 for those the land lacks; they sum to 1. */
+using BiomeWeights = std::array<float, kMaxLandBiomes>;
+
+/** Values strictly between two limits. */
+struct LandRange {
+	float min = -std::numeric_limits<float>::infinity();
+	float max = std::numeric_limits<float>::infinity();
+
+	bool contains(float value) const {
+		return value > min && value < max;
+	}
+};
+
+/** A kind of place where a biome lies: all four hold there. Each is about -0.6 to 0.6. */
+struct LandClimate {
+	/** High where mountains rise. */
+	LandRange uplift;
+	LandRange warmth;
+	LandRange moisture;
+	/** RegionMap::continent(): 0 on the coast, more farther inland. */
+	LandRange inland;
+};
+
+/** One kind of landscape. */
+struct LandBiomeSettings {
+	std::string name;
+	/** Where it lies: any of these. The last biome has none and takes what is left. */
+	std::vector<LandClimate> climate;
+	/** The ground spans about height +- hills meters above the slow lie of the land. */
+	float height = 7.0f;
+	float hills = 12.0f;
+	/**
+	 * Meters by which the middle of a region of usual size stands above its
+	 * edge, in [0, 2000]. Larger areas climb on, to twice as much.
+	 */
+	float peak = 0.0f;
+	/** Typical width of a hill in meters. */
+	float width = 260.0f;
+	/** Octaves of ever smaller hills, in [1, 16]. */
+	uint32_t detail = 5;
+	/** Sharp ridges instead of round hills. */
+	bool ridged = false;
+	/** Selects the hills, below kMaxLandBiomes: another for each biome. */
+	uint32_t seed = 0;
+	/** Red, green and blue on a map of the world. */
+	Vector3 mapColor{0.6f};
+};
+
+/** Alpine, pine, wetland, forest, autumn, deadwood and meadow. */
+std::vector<LandBiomeSettings> defaultLandBiomes();
 
 /** What decides the layout of a land. */
 struct LandSettings {
@@ -31,6 +81,11 @@ struct LandSettings {
 	float oceanSpacing = 14000.0f;
 	/** Chance, in [0, 1], that a river springs where one could. */
 	float riverChance = 0.6f;
+	/**
+	 * At most kMaxLandBiomes. A region takes the first whose climate it has.
+	 * Games see a biome's place in this list as its number.
+	 */
+	std::vector<LandBiomeSettings> biomes = defaultLandBiomes();
 };
 
 /** A cell of the hexagonal grid beneath the regions (axial coordinates). */
@@ -54,6 +109,9 @@ struct RegionIdHash {
 	size_t operator()(const RegionId& id) const;
 	size_t operator()(const CornerId& id) const;
 };
+
+/** Distance to a polygon's outline, negative inside. */
+double signedDistance(const std::array<WorldVector2, 6>& polygon, const WorldVector2& p);
 
 /**
  * Divides an endless plane into land and ocean, and into regions of one biome.
@@ -89,7 +147,8 @@ class RegionMap {
 	RegionId cellAt(const WorldVector2& plan) const;
 	/** A cell's center on the plan before its corners moved. */
 	WorldVector2 center(const RegionId& cell) const;
-	LandBiome biome(const RegionId& cell) const;
+	/** Index into the biomes of the settings. O(biomes). */
+	size_t biome(const RegionId& cell) const;
 	/** Plan position of a corner. */
 	WorldVector2 corner(const CornerId& id) const;
 	/** Corners of a region in order around it. */
@@ -131,7 +190,7 @@ class BiomeBlender {
    private:
 	struct Region {
 		std::array<WorldVector2, 6> corners;
-		LandBiome biome;
+		size_t biome = 0;
 	};
 	const Region& region(const RegionId& cell);
 

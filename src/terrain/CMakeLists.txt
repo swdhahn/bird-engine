@@ -11,6 +11,8 @@ add_library(
   RegionMap.cpp
   RiverNetwork.h
   RiverNetwork.cpp
+  LandSwell.h
+  LandSwell.cpp
   LandTerrainGenerator.h
   LandTerrainGenerator.cpp
   TerrainMesher.h

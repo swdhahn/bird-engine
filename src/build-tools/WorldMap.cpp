@@ -10,27 +10,33 @@
 #include <stdexcept>
 #include <vector>
 
-#include "../terrain/RegionMap.h"
+#include "../terrain/LandTerrainGenerator.h"
 #include "../world/WorldManifest.h"
 
 namespace bird::world_map {
 
 namespace {
 
-Vector3 biomeColor(int32_t biome) {
-	static const std::array<Vector3, 7> kColors{{
-			{0.56f, 0.76f, 0.34f},	// meadow
-			{0.18f, 0.48f, 0.20f},	// forest
-			{0.84f, 0.50f, 0.18f},	// autumn
-			{0.36f, 0.52f, 0.42f},	// wetland
-			{0.58f, 0.50f, 0.40f},	// deadwood
-			{0.14f, 0.36f, 0.34f},	// pine
-			{0.92f, 0.94f, 0.98f},	// alpine
-	}};
-	return kColors[static_cast<size_t>(biome) % kColors.size()];
+/** The biomes of a land; none for any other generator. */
+std::vector<LandBiomeSettings> biomesOf(const TerrainGenerator& ground) {
+	const auto* land = dynamic_cast<const LandTerrainGenerator*>(&ground);
+	return land != nullptr ? land->regions().settings().biomes : std::vector<LandBiomeSettings>{};
 }
 
-Vector3 colorAt(int32_t biome, float height, float light) {
+/** Name of a number from TerrainGenerator::biomeAt(). */
+std::string nameOf(int32_t biome, const std::vector<LandBiomeSettings>& biomes) {
+	static const std::array<const char*, 5> kWaterside{
+			"beach", "riverbank", "river", "lake", "sea"};
+	const size_t number = static_cast<size_t>(biome);
+	if (number < biomes.size()) return biomes[number].name;
+	if (number >= kMaxLandBiomes && number < kMaxLandBiomes + kWaterside.size()) {
+		return kWaterside[number - kMaxLandBiomes];
+	}
+	return std::to_string(biome);
+}
+
+Vector3 colorAt(int32_t biome, float height, float light,
+		const std::vector<LandBiomeSettings>& biomes) {
 	const auto is = [biome](LandWaterside place) { return biome == static_cast<int32_t>(place); };
 	if (is(LandWaterside::River) || is(LandWaterside::Lake)) return Vector3(0.22f, 0.50f, 0.86f);
 	if (is(LandWaterside::Beach) || is(LandWaterside::Riverbank)) {
@@ -40,7 +46,8 @@ Vector3 colorAt(int32_t biome, float height, float light) {
 		const float depth = std::min(-height / 60.0f, 1.0f);
 		return glm::mix(Vector3(0.24f, 0.52f, 0.78f), Vector3(0.05f, 0.15f, 0.36f), depth);
 	}
-	return biomeColor(biome) * light;
+	const size_t number = static_cast<size_t>(biome);
+	return (number < biomes.size() ? biomes[number] : LandBiomeSettings{}).mapColor * light;
 }
 
 void writeBmp(const std::string& path, int size, const std::vector<Vector3>& colors) {
@@ -98,6 +105,7 @@ std::string draw(
 		throw std::invalid_argument("the map needs a positive size and 16 to 8192 pixels");
 	}
 	const std::unique_ptr<TerrainGenerator> ground = openGenerator(directory, settings.seed);
+	const std::vector<LandBiomeSettings> biomes = biomesOf(*ground);
 	const int pixels = settings.pixels;
 	const double step = settings.size / pixels;
 	const WorldVector2 corner = settings.center - settings.size * 0.5 + step * 0.5;
@@ -123,7 +131,7 @@ std::string draw(
 			const int32_t biome = ground->biomeAt(row[x]);
 			counts[biome]++;
 			colors.push_back(isCross(row[x]) ? Vector3(1.0f, 0.0f, 0.0f)
-											 : colorAt(biome, heights[x], light));
+											 : colorAt(biome, heights[x], light, biomes));
 		}
 		std::swap(north, heights);
 	}
@@ -132,10 +140,10 @@ std::string draw(
 	float middle = 0.0f;
 	ground->heights(&settings.center, 1, &middle);
 	std::ostringstream summary;
-	summary << "middle: biome " << ground->biomeAt(settings.center) << ", height " << middle
-			<< " m; shares in percent (from 7: beach, riverbank, river, lake, sea):";
+	summary << "middle: " << nameOf(ground->biomeAt(settings.center), biomes) << ", height "
+			<< middle << " m; shares in percent:";
 	for (const auto& [biome, count] : counts) {
-		summary << " " << biome << "=" << std::lround(100.0 * count / colors.size());
+		summary << " " << nameOf(biome, biomes) << "=" << std::lround(100.0 * count / colors.size());
 	}
 	return summary.str();
 }

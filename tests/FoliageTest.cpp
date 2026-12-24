@@ -22,6 +22,7 @@
 #include "foliage/FoliageSystem.h"
 #include "foliage/FoliageTypes.h"
 #include "foliage/ImpostorAtlas.h"
+#include "physics/CollisionShape.h"
 #include "renders/generic/FrustumCuller.h"
 #include "renders/generic/Buffer.h"
 #include "renders/generic/Material.h"
@@ -341,6 +342,18 @@ TEST(FoliagePrototype, DerivesBoundsAndChunkSizeAndValidates) {
 	EXPECT_THROW(prototype->generateLods(FOLIAGE_MAX_LODS + 1), std::invalid_argument);
 }
 
+TEST(FoliagePrototype, CollidesWithItsOwnTrianglesOnRequest) {
+	auto prototype = bushPrototype();
+	EXPECT_EQ(prototype->getCollisionMesh(), nullptr);
+	prototype->setCollision(FoliageCollisionKind::Mesh, 0.0f, 0.0f);
+	ASSERT_NE(prototype->getCollisionMesh(), nullptr);
+	EXPECT_TRUE(prototype->getCollisionMesh()->containsTriangleMesh());
+	EXPECT_FALSE(prototype->hasCollisionCapsule());
+	prototype->setCollision(FoliageCollisionKind::Capsule, 0.3f, 2.0f);
+	EXPECT_EQ(prototype->getCollisionMesh(), nullptr);
+	EXPECT_TRUE(prototype->hasCollisionCapsule());
+}
+
 TEST(FoliagePrototype, GeneratedLevelsSimplifyProgressively) {
 	auto prototype = bushPrototype();
 	const uint64_t revision = prototype->getRevision();
@@ -656,6 +669,24 @@ TEST(FoliageSystem, DrawListsCoverEveryVisibleKeptInstance) {
 	std::vector<FoliageDraw> shadowDraws;
 	system.buildDrawList(shadow, {false}, shadowDraws, nullptr);
 	EXPECT_TRUE(shadowDraws.empty());
+}
+
+TEST(FoliageSystem, InstancesLeanWithTheSlopeByTheirAlignment) {
+	FoliageSystem system;
+	const uint32_t id = system.addPrototype(bushPrototype());
+	// The ground rises as steeply as it runs along +x: its normal is (-1, 1, 0).
+	const std::vector<float> packed = {0, 0, 0, 0, 1, 0, 1, 0, 50, 0, 0, 0, 1, 0, 0, 0};
+	system.addInstancesOnSlopes(id, packed, {1, 0, 1, 0});
+	system.addInstances(id, packed);
+	// Rays from above at the plants' tips: the first leans over, the rest stand.
+	const auto struck = [&system](float x, float y) {
+		return system.raycast(Vector3(x, y, -5), Vector3(0, 0, 1), 10).has_value();
+	};
+	EXPECT_TRUE(struck(-1.0f, 0.4f));
+	EXPECT_FALSE(struck(49.0f, 0.4f));
+	EXPECT_THROW(system.addInstancesOnSlopes(id, packed, {1, 0}), std::invalid_argument);
+	EXPECT_THROW(system.addInstancesOnSlopes(id, packed, {1, 0, INFINITY, 0}),
+			std::invalid_argument);
 }
 
 TEST(FoliageSystem, RaycastFindsTheNearestInstance) {
