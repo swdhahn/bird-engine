@@ -212,7 +212,7 @@ Physics runs at a fixed 60 Hz while rendering runs at any rate, so bodies drawn 
 - After each step the world records every moved body's and character's pose before and after the step.
 - After `processScene`, `Application` calls `PhysicsWorld::interpolate(FixedStepClock::getAlpha())`. This overrides those objects' **transform matrices** with the pose blended between the two (linear position, slerped rotation).
 - Logic positions stay at the true simulated pose, so scripts, queries and physics never see the blend. A game edit after the step (the object's revision changed) cancels the blend for that object.
-- `CharacterControllerComponent::getInterpolatedPosition()`, and `getInterpolatedPosition()` and `getInterpolatedRotation()` of `RigidBodyComponent`, give the same blend for cameras and objects that follow.
+- `CharacterControllerComponent::getInterpolatedPosition()`, and `getInterpolatedPosition()` and `getInterpolatedRotation()` of `RigidBodyComponent`, give the same blend for cameras and objects that follow. `Application` sets the frame's alpha right after the steps (`setInterpolationAlpha`), so scripts read a position that belongs to the frame being drawn.
 - `Application::setPhysicsInterpolation(false)` turns the blending off.
 
 ---

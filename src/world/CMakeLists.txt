@@ -20,6 +20,10 @@ add_library(
   FoliageCellLoader.cpp
   ObjectCellLoader.h
   ObjectCellLoader.cpp
+  WaterCellLoader.h
+  WaterCellLoader.cpp
+  WaterWaves.h
+  WaterWaves.cpp
   StreamedWorld.h
   StreamedWorld.cpp)
 

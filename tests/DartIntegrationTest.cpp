@@ -116,7 +116,7 @@ TEST(DartIntegrationTest, CWrapperReportsCppExceptionsInsteadOfTerminating) {
 	ASSERT_EQ(*pending, 0);
 
 	void* mesh = bird_fn_createMeshFromArrays(
-			positions, 9, badIndices, 3, material, nullptr, 0, nullptr, 0);
+			positions, 9, badIndices, 3, material, nullptr, 0, nullptr, 0, nullptr, 0);
 	EXPECT_EQ(mesh, nullptr);
 	EXPECT_EQ(*pending, 1);
 	EXPECT_STREQ(bird_error_type(), "std::invalid_argument");
@@ -127,7 +127,7 @@ TEST(DartIntegrationTest, CWrapperReportsCppExceptionsInsteadOfTerminating) {
 
 	const uint32_t goodIndices[] = {0, 2, 1};
 	mesh = bird_fn_createMeshFromArrays(
-			positions, 9, goodIndices, 3, material, nullptr, 0, nullptr, 0);
+			positions, 9, goodIndices, 3, material, nullptr, 0, nullptr, 0, nullptr, 0);
 	EXPECT_NE(mesh, nullptr);
 	EXPECT_EQ(*pending, 0);
 	bird_Mesh_ref_delete(mesh);

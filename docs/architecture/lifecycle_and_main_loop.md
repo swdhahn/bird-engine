@@ -42,7 +42,7 @@ flowchart TD
     Start["Frame Start"] --> Time["1. Calculate Delta Time (platform::now)"]
     Time --> CamCheck{"2. Camera Transform Dirty?"}
     CamCheck -- Yes --> CamUpdate["Camera::updateTransformationMatrix()"]
-    CamCheck -- No --> Physics["3. Fixed steps: physicsProcess(fixedDelta), then PhysicsServer::step()"]
+    CamCheck -- No --> Physics["3. Fixed steps: physicsProcess(fixedDelta), then PhysicsServer::step(); then the frame's interpolation alpha"]
     CamUpdate --> Physics
     Physics --> Events["3a. EVENT_BUS->dispatchQueued()"]
     Events --> UITick["3b. UIManager::process(delta)"]

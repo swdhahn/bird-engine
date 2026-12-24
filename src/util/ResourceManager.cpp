@@ -70,7 +70,6 @@ void ResourceManager::prefetchModel(const std::string& path) {
 	if (!model || model->size() < sizeof(meshCount)) return;
 	std::memcpy(&meshCount, model->data(), sizeof(meshCount));
 	if (platform::VFS::get().exists(root + ".skel.bird")) prefetchFile(root + ".skel.bird");
-	const std::string directory = std::filesystem::path(root).remove_filename().string();
 	// Materials are numbered from zero; a model never has more than meshes.
 	for (uint32_t i = 0; i < meshCount; i++) {
 		const std::string name = root + std::to_string(i) + ".mat.bird";
@@ -79,9 +78,15 @@ void ResourceManager::prefetchModel(const std::string& path) {
 		if (!material) break;
 		std::istringstream stream(*material, std::ios::binary);
 		for (const auto& [slot, texture] : format::readMaterialFile(stream).textures) {
-			prefetchFile(directory + texture + ".bird");
+			prefetchFile(RESOURCE_PATH + siblingPath(path, texture) + ".bird");
 		}
 	}
+}
+
+std::string ResourceManager::siblingPath(const std::string& path, const std::string& relative) {
+	return (std::filesystem::path(path).remove_filename() / relative)
+			.lexically_normal()
+			.generic_string();
 }
 
 size_t ResourceManager::unloadUnused() {
@@ -474,15 +479,13 @@ std::shared_ptr<Material> ResourceManager::buildMaterialFromBaked(
 		.setDomain(data.unlit ? MaterialDomain::Unlit : MaterialDomain::Lit)
 		.setDoubleSided(data.doubleSided != 0);
 
-	const std::string directory =
-		std::filesystem::path(path).remove_filename().string();
 	for (const auto& [slot, relativePath] : data.textures) {
 		const auto textureSlot = static_cast<TextureSlot>(slot);
 		// Color data is authored in sRGB; data maps (normals, roughness)
 		// are linear and must not be gamma decoded.
 		const bool isColor = textureSlot == TextureSlot::BaseColor ||
 							 textureSlot == TextureSlot::Emissive;
-		const std::string texturePath = directory + relativePath;
+		const std::string texturePath = siblingPath(path, relativePath);
 		std::shared_ptr<Texture> texture = isColor
 											   ? loadColorTexture(texturePath)
 											   : loadTexture(texturePath);

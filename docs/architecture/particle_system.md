@@ -14,6 +14,7 @@ flowchart LR
     Cull --> Render["GLForwardPass -> GLParticleRenderer::draw\nbuildBillboardQuads + Batched glDrawElements"]
 ```
 
+- **Spawn Box:** `setSpawnExtents(halfExtents)` lets particles start anywhere in a box around the emitter, for dust, snow or specks in water.
 - **Fixed-Capacity Pool:** Constructing `ParticleEmitter(maxParticles)` (or calling `setCapacity(maxParticles)` during setup) preallocates `m_pool`, `m_sortIndices`, and `m_quadVertices` (`4 * maxParticles` vertices).
 - **Zero Per-Frame Heap Allocations:** During `process(delta)`, `step(dt)`, `emitBurst(count)`, and `buildBillboardQuads(...)`, no heap allocations occur.
 - **$O(1)$ Particle Recycling:** Active particles occupy contiguous indices `[0, getActiveCount())`. When a particle's `age >= lifetime`, it is overwritten by `m_pool[--m_activeCount]`.

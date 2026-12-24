@@ -168,6 +168,14 @@ TEST(FoliageTypes, PacksThirtyTwoByteRecordsAndValidatesInput) {
 	EXPECT_NEAR(out[3], 1.25f, 1e-4f);
 	EXPECT_NEAR(out[4], 1.5f, 1e-6f);
 
+	std::vector<float> marked = values;
+	marked[7] = 0.7312f;
+	const FoliageInstance own = foliage::fromFloats(marked.data(), Vector3(0, 1, 0), 9);
+	const FoliageInstanceGpu record = foliage::pack(own);
+	EXPECT_NEAR((record.variation[1] * 256 + record.variation[2]) / 65535.0f, 0.7312f, 1e-5f);
+	foliage::toFloats(own, out);
+	EXPECT_EQ(out[7], 0.7312f);
+
 	std::vector<float> bad = values;
 	bad[4] = 0.0f;
 	EXPECT_THROW(foliage::fromFloats(bad.data(), Vector3(0, 1, 0), 0), std::invalid_argument);

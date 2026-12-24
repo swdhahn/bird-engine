@@ -44,6 +44,7 @@ void GLForwardPass::execute(const RenderQueue& queue,
 			state.setBlend(item.material->getBlendMode() == BlendMode::Additive
 							   ? GLBlend::AdditiveAlpha
 							   : GLBlend::Alpha);
+			state.setDepthClamp(!item.material->isNearClipped());
 			bound = item.material;
 		}
 		GLShader& shader = m_programs.prepare(item);
@@ -51,6 +52,7 @@ void GLForwardPass::execute(const RenderQueue& queue,
 		shader.setPushConstants(&object, sizeof(object));
 		drawMesh(*item.mesh);
 	}
+	state.setDepthClamp(false);
 	glBindVertexArray(0);
 
 	// Batched CPU billboard particle emitters render inside the forward

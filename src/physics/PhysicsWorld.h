@@ -189,10 +189,15 @@ class PhysicsWorld {
 	 * calls this after processScene with FixedStepClock::getAlpha().
 	 */
 	void interpolate(float alpha);
-	/** The alpha last passed to interpolate() (1 before any). */
+	/**
+	 * Sets how far getInterpolatedPosition() blends from the previous pose (0)
+	 * to the current one (1), without posing anything. The Application calls
+	 * this between the steps and the scripts of a frame, so that scripts never
+	 * pair new poses with the alpha of the frame before.
+	 */
+	void setInterpolationAlpha(float alpha);
+	/** The alpha last set or passed to interpolate() (1 before any). */
 	float getInterpolationAlpha() const;
-	/** Sets the blend that interpolated positions use, without drawing anything. */
-	void _setInterpolationAlpha(float alpha);
 
 	/**
 	 * Engine-internal: moves what queries hit of a RigidBodyComponent or

@@ -95,6 +95,10 @@ void ParticleEmitter::setEmissionCone(const Vector3& direction,
 	m_coneAngle = std::clamp(coneHalfAngleRadians, 0.0f, kPi);
 }
 
+void ParticleEmitter::setSpawnExtents(const Vector3& halfExtents) {
+	m_spawnExtents = glm::max(halfExtents, Vector3(0.0f));
+}
+
 void ParticleEmitter::setDrag(float drag) {
 	m_drag = std::max(drag, 0.0f);
 }
@@ -239,6 +243,12 @@ void ParticleEmitter::spawnOne(const Vector3& emitterOrigin,
 
 	Particle& p = m_pool[m_activeCount++];
 	p.position = emitterOrigin;
+	if (m_spawnExtents != Vector3(0.0f)) {
+		const float x = nextRandomRange(-m_spawnExtents.x, m_spawnExtents.x);
+		const float y = nextRandomRange(-m_spawnExtents.y, m_spawnExtents.y);
+		const float z = nextRandomRange(-m_spawnExtents.z, m_spawnExtents.z);
+		p.position += emitterBasis * Vector3(x, y, z);
+	}
 	p.age = 0.0f;
 	p.lifetime = nextRandomRange(m_minLifetime, m_maxLifetime);
 	p.rotation = 0.0f;

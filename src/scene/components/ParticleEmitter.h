@@ -238,6 +238,14 @@ class ParticleEmitter : public ProcessScriptComponent {
 	const Vector3& getPositionOffset() const { return m_positionOffset; }
 
 	/**
+	 * Lets particles start anywhere in a box around the emitter, turned with
+	 * it, instead of at one point: dust, snow, specks in water.
+	 * @param halfExtents Half the box's size per axis; negative counts as 0.
+	 */
+	void setSpawnExtents(const Vector3& halfExtents);
+	const Vector3& getSpawnExtents() const { return m_spawnExtents; }
+
+	/**
 	 * Seeds the deterministic internal PRNG (xorshift32) for reproducible
 	 * VFX simulations and tests.
 	 * @param seed Non-zero 32-bit seed (0 is remapped to 1).
@@ -332,7 +340,7 @@ class ParticleEmitter : public ProcessScriptComponent {
 	 * @return Pointer to the internal preallocated quad vertex buffer
 	 *         populated by buildBillboardQuads().
 	 */
-	const ParticleQuadVertex* getQuadVertices() const {
+	BIRD_NO_EXPORT const ParticleQuadVertex* getQuadVertices() const {
 		return m_quadVertices.data();
 	}
 
@@ -391,6 +399,7 @@ class ParticleEmitter : public ProcessScriptComponent {
 	Vector3 m_gravity{0.0f, -9.81f, 0.0f};
 	float m_drag = 0.1f;
 	Vector3 m_positionOffset{0.0f};
+	Vector3 m_spawnExtents{0.0f};
 
 	Curve<Vector4> m_colorOverLife;
 	Curve<float> m_sizeOverLife;

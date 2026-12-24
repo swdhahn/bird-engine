@@ -298,11 +298,10 @@ void Application::tick() {
 				m_physicsServer->step(fixedStep);
 				m_networkSystem->replication().afterStep();
 			}
-			// Now, so that a camera script follows this frame's positions.
-			if (m_physicsInterpolation) {
-				for (PhysicsWorld* world : m_physicsServer->getWorlds()) {
-					world->_setInterpolationAlpha(m_physicsClock.getAlpha());
-				}
+			// Before events and scripts, which read interpolated positions.
+			const float alpha = m_physicsInterpolation ? m_physicsClock.getAlpha() : 1.0f;
+			for (PhysicsWorld* world : m_physicsServer->getWorlds()) {
+				world->setInterpolationAlpha(alpha);
 			}
 		}
 		if (m_physicsDebugDraw && m_graphicsPipeline) {

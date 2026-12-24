@@ -27,6 +27,7 @@ namespace bird {
  * @param normals Optional xyz triplet per vertex; empty computes smooth
  * normals.
  * @param textureCoords Optional uv pair per vertex; empty leaves them zero.
+ * @param tangents Optional xyzw per vertex; empty leaves them zero.
  * @return The new mesh, uploaded to the active graphics backend.
  * @throws std::invalid_argument when an array is empty, misaligned, sized
  * inconsistently, holds a non-finite value, or references a missing vertex,
@@ -34,7 +35,8 @@ namespace bird {
  */
 std::shared_ptr<Mesh> createMeshFromArrays(const std::vector<float>& positions,
 		const std::vector<uint32_t>& indices, std::shared_ptr<Material> material,
-		const std::vector<float>& normals = {}, const std::vector<float>& textureCoords = {});
+		const std::vector<float>& normals = {}, const std::vector<float>& textureCoords = {},
+		const std::vector<float>& tangents = {});
 
 /**
  * Area-weighted smooth vertex normals for an indexed triangle list. A vertex

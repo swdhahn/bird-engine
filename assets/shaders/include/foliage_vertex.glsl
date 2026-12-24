@@ -64,6 +64,12 @@ FoliageInstance foliageInstance() {
     return inst;
 }
 
+// The number in (0, 1] that a game gave this instance in place of a phase and
+// stiffness, in steps of 1 / 65535 (bird::FoliageInstance::own).
+float foliageOwnNumber(FoliageInstance inst) {
+    return (floor(inst.phase * 255.0 + 0.5) * 256.0 + floor(inst.stiffness * 255.0 + 0.5)) / 65535.0;
+}
+
 float foliageTime() {
     return timeParams.x;
 }

@@ -108,7 +108,8 @@ class FoliageSystem : public ProcessScriptComponent {
 	 * Adds instances from eight floats each (FOLIAGE_INSTANCE_FLOATS):
 	 * x, y, z relative to getOrigin(), yaw in radians, scale, tint in [0, 1], ground alignment in
 	 * [0, 1] (tilts toward +Y here; scatterOnTerrain aligns to the ground),
-	 * reserved. A Dart Float32List crosses as one block copy.
+	 * a number in (0, 1] of the game's own for its vertex shader or 0 (see
+	 * foliageOwnNumber() in foliage_vertex.glsl). A Dart Float32List crosses as one block copy.
 	 *
 	 * @return Id of the first instance added; ids are consecutive.
 	 * @throws std::out_of_range for an unknown prototype.

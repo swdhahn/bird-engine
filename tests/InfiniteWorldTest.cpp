@@ -18,6 +18,7 @@
 #include "terrain/TerrainGenerator.h"
 #include "terrain/TerrainPackage.h"
 #include "world/FoliageCellLoader.h"
+#include "world/StreamedWorld.h"
 #include "world/TerrainTileSource.h"
 
 using namespace bird;
@@ -123,6 +124,33 @@ TEST(TerrainGenerators, AreFoundByNameAndCheckTheirParameters) {
 		EXPECT_NE(std::string(error.what()).find("noise"), std::string::npos) << error.what();
 	}
 	EXPECT_THROW(TerrainGeneratorRegistry::add("", nullptr), std::invalid_argument);
+}
+
+TEST(TerrainGenerators, MountainsRiseWithoutChangingTheLowlands) {
+	const auto create = [](const char* text) {
+		return TerrainGeneratorRegistry::create("noise", *JsonValue::parse(text));
+	};
+	const auto hills = create(R"({"seed": 3, "amplitude": 20})");
+	const auto highlands = create(R"({"seed": 3, "amplitude": 20, "mountains": {"height": 60}})");
+	std::vector<WorldVector2> positions;
+	for (int z = 0; z < 60; z++) {
+		for (int x = 0; x < 60; x++) positions.emplace_back(x * 150.0, z * 150.0);
+	}
+	std::vector<float> low(positions.size()), high(positions.size());
+	hills->heights(positions.data(), positions.size(), low.data());
+	highlands->heights(positions.data(), positions.size(), high.data());
+	size_t unchanged = 0, risen = 0;
+	for (size_t i = 0; i < low.size(); i++) {
+		const float rise = high[i] - low[i];
+		ASSERT_GE(rise, 0.0f);
+		ASSERT_LE(rise, 60.001f);
+		unchanged += rise == 0.0f;
+		risen += rise > 30.0f;
+	}
+	EXPECT_GT(unchanged, low.size() / 4);
+	EXPECT_GT(risen, low.size() / 50);
+	EXPECT_THROW(create(R"({"mountains": 5})"), std::runtime_error);
+	EXPECT_THROW(create(R"({"mountains": {"start": 0.6, "full": 0.5}})"), std::invalid_argument);
 }
 
 TEST_F(InfiniteWorld, NeighborsAgreeAtEveryLevelNearAndFar) {
@@ -236,6 +264,24 @@ TEST_F(InfiniteWorld, GeneratedGroundMeetsTerrainFiles) {
 	EXPECT_NEAR(ring->heights->getSample(10, 4), handmade->getSample(4, 8), 1e-3f);
 }
 
+TEST_F(InfiniteWorld, HeightsWithoutATileMatchTheTile) {
+	const auto source = TerrainTileSource::open(directory, blendedWorld());
+	const WorldGrid grid = source->grid(0);
+	// Inside a file, within its blend width, and far beyond.
+	for (const CellCoord coord : {CellCoord{0, 0}, {-1, 0}, {2, 1}, {-1, -1}, {900, -700}}) {
+		const auto tile = source->tile(0, coord);
+		const WorldVector3 corner = grid.cellOrigin(coord);
+		for (const auto& [x, z] :
+				{std::pair{0.0, 0.0}, {13.7, 2.2}, {31.0, 63.9}, {4.0, 8.0}, {63.99, 0.01}}) {
+			EXPECT_NEAR(source->heightAt(corner.x + x, corner.z + z),
+					grid.origin.y + tile->heights->getHeightAt(
+											static_cast<float>(x), static_cast<float>(z)),
+					2e-3)
+					<< coord.x << "." << coord.z << " " << x << "," << z;
+		}
+	}
+}
+
 TEST_F(InfiniteWorld, RejectsGroundThatCannotBeRight) {
 	class Broken : public HalfPlanted {
 	   public:
@@ -328,4 +374,36 @@ TEST_F(InfiniteWorld, FoliageFollowsTheGeneratorAndKeepsPaintedPlants) {
 	const FoliageOverrides changes = loader.difference({5, 0}, foliage);
 	EXPECT_EQ(changes.prototypes[0].added.size(), 1u);
 	EXPECT_TRUE(changes.prototypes[1].removed.empty());
+}
+
+TEST_F(InfiniteWorld, GrowsPrototypesThatNoFileHolds) {
+	const auto prototype = [] {
+		return FoliagePrototype::fromMeshes(
+				{createMeshFromArrays({-0.5f, 0.0f, 0.0f, 0.5f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f},
+						{0, 1, 2}, std::make_shared<Material>())});
+	};
+	write(smallWorld());
+	auto root = _own_mk<Scene>();
+	root->init(nullptr);
+	auto created = _own_mk<StreamedWorld>(directory, 0u);
+	StreamedWorld* world = created.get();
+	FoliageScatterSettings sparse, dense;
+	sparse.density = 0.1f;
+	dense.density = 0.4f;
+	const uint32_t layer = world->growFoliage({prototype(), prototype()}, {sparse, dense}, 40.0f);
+	EXPECT_THROW(world->growFoliage({}, {}, 40.0f), std::invalid_argument);
+	EXPECT_THROW(world->growFoliage({prototype()}, {}, 40.0f), std::invalid_argument);
+	EXPECT_THROW(world->growFoliage({nullptr}, {sparse}, 40.0f), std::invalid_argument);
+	EXPECT_THROW(world->growFoliage({prototype()}, {sparse}, 0.0f), std::invalid_argument);
+	root->addComponent(std::move(created));
+	const WorldVector3 viewer(1000.0, 0.0, -500.0);
+	world->finishLoading({viewer});
+	const CellCoord here = world->getManifest().grid.cellAt(viewer);
+	Scene* cell = world->getCellScene(layer, here.x, here.z);
+	ASSERT_NE(cell, nullptr);
+	FoliageSystem* foliage = cell->getFoliageSystem();
+	ASSERT_NE(foliage, nullptr);
+	EXPECT_GT(foliage->getInstanceCount(0), 50u);
+	EXPECT_GT(foliage->getInstanceCount(1), 2 * foliage->getInstanceCount(0));
+	root->deinit();
 }

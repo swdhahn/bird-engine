@@ -178,6 +178,8 @@ class GraphicsPipeline {
 	 * @param delta Seconds since the previous frame.
 	 */
 	void setFrameTime(double seconds, float delta);
+	/** Seconds that shaders read, wrapped hourly (timeParams.x). */
+	double getShaderTime() const;
 
    protected:
 	/** Backends free a removed foliage system's GPU resources here. */

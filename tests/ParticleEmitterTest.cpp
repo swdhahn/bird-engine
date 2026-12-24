@@ -27,6 +27,22 @@ TEST(ParticleEmitter, FixedCapacityPoolEnforcesMaximumCount) {
 	EXPECT_TRUE(emitter.getWorldBounds().isEmpty());
 }
 
+TEST(ParticleEmitter, SpawnExtentsFillABox) {
+	ParticleEmitter emitter(400);
+	emitter.setSpawnExtents(Vector3(8.0f, 2.0f, -1.0f));
+	EXPECT_EQ(emitter.getSpawnExtents(), Vector3(8.0f, 2.0f, 0.0f));
+	emitter.setSizeRange(0.0f, 0.0f);
+	emitter.setInitialSpeedRange(0.0f, 0.0f);
+	emitter.emitBurst(400);
+	const Vector3 low(emitter.getWorldBounds().min), high(emitter.getWorldBounds().max);
+	EXPECT_NEAR(high.x, 8.0f, 0.3f);
+	EXPECT_NEAR(low.x, -8.0f, 0.3f);
+	EXPECT_NEAR(high.y, 2.0f, 0.1f);
+	EXPECT_NEAR(low.y, -2.0f, 0.1f);
+	EXPECT_EQ(low.z, 0.0f);
+	EXPECT_EQ(high.z, 0.0f);
+}
+
 TEST(ParticleEmitter, ContinuousSpawnRateAndLifetimeRecycling) {
 	ParticleEmitter emitter(64);
 	emitter.setSpawnRate(20.0f);  // 20 particles / second
