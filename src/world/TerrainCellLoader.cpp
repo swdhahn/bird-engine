@@ -6,7 +6,9 @@
 #include "../scene/Scene.h"
 #include "../terrain/HeightField.h"
 #include "../terrain/TerrainComponent.h"
+#include "../terrain/TerrainMaterial.h"
 #include "../terrain/TerrainPackage.h"
+#include "GroundColorMap.h"
 #include "TerrainTileSource.h"
 
 namespace bird {
@@ -100,22 +102,32 @@ constexpr float kSkirtSpacings = 2.0f;
 class TerrainContent : public CellContent {
    public:
 	TerrainContent(const CellCoord& coord, std::shared_ptr<const TerrainTile> tile,
-			std::shared_ptr<TerrainTileSet> tiles, bool fullDetail)
+			std::shared_ptr<TerrainTileSet> tiles, bool fullDetail,
+			std::shared_ptr<GroundColorMap> colors)
 		: m_coord(coord),
 		  m_tile(std::move(tile)),
 		  m_settings(terrain_package::settings(m_tile->look)),
 		  m_tiles(std::move(tiles)),
-		  m_fullDetail(fullDetail) {
+		  m_fullDetail(fullDetail),
+		  m_colors(std::move(colors)) {
 		if (!fullDetail) m_settings.skirtDepth = kSkirtSpacings * m_tile->heights->getSpacing();
 		// A copy: the component's field may be edited while foliage reads the tile.
 		m_heights = std::make_shared<HeightField>(*m_tile->heights);
 		m_build = TerrainComponent::prepareBuild(*m_heights, m_settings);
+		if (m_colors) m_cellColors = m_colors->cell(coord);
 	}
 
 	bool activate(Scene& cell) override {
 		if (m_terrain == nullptr) {
-			auto terrain = _own_mk<TerrainComponent>(
-					m_heights, terrain_package::material(m_tile->look), m_settings);
+			const std::shared_ptr<TerrainMaterial> material =
+					terrain_package::material(m_tile->look);
+			if (m_colors) {
+				m_colors->write(m_coord, m_cellColors);
+				m_cellColors = {};
+				material->setGroundColors(
+						{m_colors->texture(0), m_colors->texture(1)}, m_colors->placement());
+			}
+			auto terrain = _own_mk<TerrainComponent>(m_heights, material, m_settings);
 			m_tile = nullptr;
 			terrain->setPreparedBuild(std::move(m_build));
 			terrain->setLodManaged(m_fullDetail);
@@ -141,6 +153,8 @@ class TerrainContent : public CellContent {
 	TerrainSettings m_settings;
 	std::shared_ptr<TerrainTileSet> m_tiles;
 	bool m_fullDetail;
+	std::shared_ptr<GroundColorMap> m_colors;
+	GroundColorMap::Cell m_cellColors;
 	std::shared_ptr<HeightField> m_heights;
 	TerrainBuild m_build;
 	TerrainComponent* m_terrain = nullptr;
@@ -149,11 +163,13 @@ class TerrainContent : public CellContent {
 }  // namespace
 
 TerrainCellLoader::TerrainCellLoader(std::shared_ptr<const TerrainTileSource> source, size_t level,
-		std::shared_ptr<TerrainTileSet> tiles, std::shared_ptr<const TerrainTileSet> finer)
+		std::shared_ptr<TerrainTileSet> tiles, std::shared_ptr<const TerrainTileSet> finer,
+		std::shared_ptr<GroundColorMap> colors)
 	: m_source(std::move(source)),
 	  m_level(level),
 	  m_tiles(std::move(tiles)),
-	  m_finer(std::move(finer)) {}
+	  m_finer(std::move(finer)),
+	  m_colors(std::move(colors)) {}
 
 bool TerrainCellLoader::hasCell(const CellCoord& coord) const {
 	return m_source->hasCell(m_level, coord);
@@ -163,7 +179,8 @@ std::unique_ptr<CellContent> TerrainCellLoader::load(
 		const CellCoord& coord, const CancellationToken& token) const {
 	std::shared_ptr<const TerrainTile> tile = m_source->tile(m_level, coord);
 	if (token.isCancelled()) return nullptr;
-	return std::make_unique<TerrainContent>(coord, std::move(tile), m_tiles, m_finer == nullptr);
+	return std::make_unique<TerrainContent>(
+			coord, std::move(tile), m_tiles, m_finer == nullptr, m_colors);
 }
 
 void TerrainCellLoader::update(const WorldVector3& viewer) {

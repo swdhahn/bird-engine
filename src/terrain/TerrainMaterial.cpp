@@ -52,6 +52,17 @@ TerrainMaterial& TerrainMaterial::setLayer(uint32_t index, const TerrainLayer& l
 	return *this;
 }
 
+TerrainMaterial& TerrainMaterial::setGroundColors(
+		const std::array<std::shared_ptr<Texture>, 2>& maps, const Vector4& placement) {
+	for (uint32_t i = 0; i < maps.size(); i++) {
+		if (m_layers[i].albedo) continue;
+		setParameter(kLayerCount + i, Vector4(m_layers[i].tint, 1.0f));
+		setCustomTexture(1 + i, maps[i]);
+	}
+	setParameter(kPlacementParameter, placement);
+	return *this;
+}
+
 const TerrainLayer& TerrainMaterial::getLayer(uint32_t index) const {
 	return m_layers[requireLayer(index)];
 }

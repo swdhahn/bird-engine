@@ -58,6 +58,12 @@ const LandSettings& checked(const LandSettings& settings) {
 		requireOf(biome.peak >= 0.0f && biome.peak <= 2000.0f, "peak must be in [0, 2000]");
 		requireOf(biome.width >= 20.0f && biome.width <= 20000.0f, "width must be in [20, 20000]");
 		requireOf(biome.detail >= 1 && biome.detail <= 16, "detail must be in [1, 16]");
+		const auto isColor = [](const Vector3& color) {
+			return glm::all(glm::greaterThanEqual(color, Vector3(0.0f))) &&
+				   glm::all(glm::lessThanEqual(color, Vector3(1.0f)));
+		};
+		requireOf(isColor(biome.colors.grass) && isColor(biome.colors.soil),
+				"colors must be in [0, 1]");
 		requireOf(biome.seed < kMaxLandBiomes, "seed must be in [0, 15]");
 		requireOf(seeds.insert(biome.seed).second, "another biome has the same seed");
 	}
@@ -114,13 +120,20 @@ std::vector<LandBiomeSettings> defaultLandBiomes() {
 	moist.moisture = above(0.03f);
 	warm.warmth = above(0.08f);
 	dry.moisture = below(-0.16f);
-	return {{"alpine", {highland}, 50.0f, 90.0f, 220.0f, 620.0f, 6, true, 6, {0.92f, 0.94f, 0.98f}},
-			{"pine", {mountain, cold}, 32.0f, 50.0f, 30.0f, 340.0f, 6, false, 5, {0.14f, 0.36f, 0.34f}},
-			{"wetland", {marsh}, 1.4f, 2.6f, 0.0f, 110.0f, 4, false, 3, {0.36f, 0.52f, 0.42f}},
-			{"forest", {moist}, 14.0f, 26.0f, 16.0f, 230.0f, 6, false, 1, {0.18f, 0.48f, 0.20f}},
-			{"autumn", {warm}, 11.0f, 20.0f, 16.0f, 200.0f, 6, false, 2, {0.84f, 0.50f, 0.18f}},
-			{"deadwood", {dry}, 7.0f, 13.0f, 8.0f, 120.0f, 5, false, 4, {0.58f, 0.50f, 0.40f}},
-			{"meadow", {}, 7.0f, 12.0f, 0.0f, 260.0f, 5, false, 0, {0.56f, 0.76f, 0.34f}}};
+	return {{"alpine", {highland}, 50.0f, 90.0f, 220.0f, 620.0f, 6, true, 6, {0.92f, 0.94f, 0.98f},
+					{{0.50f, 0.58f, 0.46f}, {0.58f, 0.55f, 0.52f}}},
+			{"pine", {mountain, cold}, 32.0f, 50.0f, 30.0f, 340.0f, 6, false, 5, {0.14f, 0.36f, 0.34f},
+					{{0.37f, 0.50f, 0.33f}, {0.54f, 0.48f, 0.41f}}},
+			{"wetland", {marsh}, 1.4f, 2.6f, 0.0f, 110.0f, 4, false, 3, {0.36f, 0.52f, 0.42f},
+					{{0.43f, 0.53f, 0.33f}, {0.47f, 0.43f, 0.35f}}},
+			{"forest", {moist}, 14.0f, 26.0f, 16.0f, 230.0f, 6, false, 1, {0.18f, 0.48f, 0.20f},
+					{{0.47f, 0.61f, 0.35f}, {0.60f, 0.52f, 0.41f}}},
+			{"autumn", {warm}, 11.0f, 20.0f, 16.0f, 200.0f, 6, false, 2, {0.84f, 0.50f, 0.18f},
+					{{0.70f, 0.57f, 0.30f}, {0.64f, 0.50f, 0.37f}}},
+			{"deadwood", {dry}, 7.0f, 13.0f, 8.0f, 120.0f, 5, false, 4, {0.58f, 0.50f, 0.40f},
+					{{0.60f, 0.57f, 0.42f}, {0.60f, 0.55f, 0.48f}}},
+			{"meadow", {}, 7.0f, 12.0f, 0.0f, 260.0f, 5, false, 0, {0.56f, 0.76f, 0.34f},
+					{{0.56f, 0.66f, 0.36f}, {0.64f, 0.56f, 0.45f}}}};
 }
 
 size_t RegionIdHash::operator()(const RegionId& id) const {

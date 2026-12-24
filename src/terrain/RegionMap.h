@@ -66,6 +66,8 @@ struct LandBiomeSettings {
 	uint32_t seed = 0;
 	/** Red, green and blue on a map of the world. */
 	Vector3 mapColor{0.6f};
+	/** What grass and bare soil look like here. */
+	GroundColors colors;
 };
 
 /** Alpine, pine, wetland, forest, autumn, deadwood and meadow. */

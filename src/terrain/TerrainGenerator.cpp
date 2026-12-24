@@ -98,6 +98,16 @@ LandRange rangeFromJson(const JsonReader& json, const char* key) {
 	return range;
 }
 
+Vector3 colorFromJson(const JsonReader& json, const char* key) {
+	const JsonValue::Array& color = json.array(key);
+	if (color.size() != 3) json.fail(std::string("needs three numbers for ") + key);
+	Vector3 result;
+	for (int i = 0; i < 3; i++) {
+		result[i] = static_cast<float>(color[static_cast<size_t>(i)].asDouble());
+	}
+	return result;
+}
+
 LandBiomeSettings biomeFromJson(const JsonValue& value) {
 	const JsonReader json(value, "land terrain generator: a biome");
 	LandBiomeSettings biome;
@@ -118,12 +128,10 @@ LandBiomeSettings biomeFromJson(const JsonValue& value) {
 	biome.detail = ground.integer<uint32_t>("detail", 1, 16);
 	biome.seed = ground.integer<uint32_t>("seed", 0, kMaxLandBiomes - 1);
 	if (ground.has("ridged")) biome.ridged = ground.boolean("ridged");
-	if (json.has("mapColor")) {
-		const JsonValue::Array& color = json.array("mapColor");
-		if (color.size() != 3) json.fail("needs three numbers for mapColor");
-		for (int i = 0; i < 3; i++) {
-			biome.mapColor[i] = static_cast<float>(color[static_cast<size_t>(i)].asDouble());
-		}
+	if (json.has("mapColor")) biome.mapColor = colorFromJson(json, "mapColor");
+	if (json.has("colors")) {
+		const JsonReader colors = json.object("colors");
+		biome.colors = {colorFromJson(colors, "grass"), colorFromJson(colors, "soil")};
 	}
 	return biome;
 }
@@ -170,6 +178,14 @@ Vector4 TerrainGenerator::groundWeights(const TerrainSurfacePoint& point) const 
 float TerrainGenerator::foliageDensity(
 		uint32_t /*prototype*/, const TerrainSurfacePoint& /*point*/) const {
 	return 1.0f;
+}
+
+bool TerrainGenerator::hasGroundColors() const {
+	return false;
+}
+
+GroundColors TerrainGenerator::groundColorsAt(const WorldVector2& /*position*/) const {
+	return {};
 }
 
 int32_t TerrainGenerator::biomeAt(const WorldVector2& /*position*/) const {

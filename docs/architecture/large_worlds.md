@@ -116,13 +116,15 @@ Each entry of `biomes` describes one landscape:
   "name": "pine",
   "climate": [{ "uplift": { "min": 0.09 } }, { "warmth": { "max": -0.24 } }],
   "ground": { "height": 36, "hills": 55, "width": 340, "detail": 6, "ridged": false, "seed": 5 },
-  "mapColor": [0.14, 0.36, 0.34]
+  "mapColor": [0.14, 0.36, 0.34],
+  "colors": { "grass": [0.37, 0.5, 0.33], "soil": [0.54, 0.48, 0.41] }
 }
 ```
 
 - `climate` lists the places where the biome may lie; any one suffices. A place limits `uplift`, `warmth`, `moisture` and `inland` (0 at the coast) by `min` and `max`; the values reach from about -0.6 to 0.6. The last biome has no climate and takes every region that is left.
 - `ground` spans about `height` ± `hills` meters above the slow lie of the land, in hills some `width` meters wide with `detail` octaves. `peak` (0 when left out) makes the ground climb toward the middle: by that many meters in a region of usual size, and up to twice as many in a larger area. It is measured from all land with a lower peak (`LandSwell`), so foothills go on rising into the mountains behind them; beside rivers it stays down. Each biome needs a `seed` of its own from 0 to 15; keep it, so that the hills stay when biomes are added or reordered.
 - `mapColor` is its color on `BuildTools --world-map`.
+- `colors` are those of the first two ground layers, red, green and blue as in a picture. They replace the tints of layers without a texture out to the horizon, and blend across borders. `StreamedWorld::getGroundColorMap(layer)` and `getGroundColorPlacement()` hand the same colors to a game's own shaders, such as those of grass; `terrain.frag` shows how to read them. A generator of your own provides them through `hasGroundColors()` and `groundColorsAt()`.
 
 A biome's number is its place in the list. Without the parameter: alpine, pine, wetland, forest, autumn, deadwood, meadow. By and in the water: 16 beach, 17 riverbank, 18 river, 19 lake, 20 sea.
 

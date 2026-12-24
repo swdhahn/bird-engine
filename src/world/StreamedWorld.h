@@ -16,12 +16,14 @@ namespace bird {
 class FoliageCellLoader;
 class FoliagePrototype;
 class FoliageSystem;
+class GroundColorMap;
 class ObjectCellLoader;
 class ObjectResidents;
 class ShaderMaterial;
 class TerrainComponent;
 class TerrainTileSet;
 class TerrainTileSource;
+class Texture;
 struct HeightFieldHit;
 
 /** One loaded ground tile and the foliage system that grows a prototype on it. */
@@ -118,6 +120,21 @@ class StreamedWorld : public WorldStreamer {
 	 */
 	ShaderMaterial* getWaterMaterial() const;
 	/**
+	 * Map of the colors that the world's generator gives the ground, for
+	 * plants whose feet match it (see TerrainGenerator::groundColorsAt()). It
+	 * repeats, and holds the ground within the horizon's load radius.
+	 *
+	 * @param layer 0 grass, 1 soil.
+	 * @return Null in a world whose layers have one color everywhere.
+	 * @throws std::out_of_range for another layer.
+	 */
+	_ref<Texture> getGroundColorMap(uint32_t layer) const;
+	/**
+	 * Where getGroundColorMap() lies: x is 1 / its width in meters, y and z the
+	 * world X and Z where one of its repeats begins. Zero without a map.
+	 */
+	Vector4 getGroundColorPlacement() const;
+	/**
 	 * The ground as the terrain and foliage layers see it, for CellLoaders of
 	 * the game's own (see addLayer()). Any thread.
 	 */
@@ -178,6 +195,8 @@ class StreamedWorld : public WorldStreamer {
 	WorldManifest m_manifest;
 	std::shared_ptr<const TerrainTileSource> m_source;
 	std::shared_ptr<TerrainTileSet> m_tiles;
+	/** Null where the generator has no ground colors. */
+	std::shared_ptr<GroundColorMap> m_groundColors;
 	std::vector<FoliageLayer> m_foliage;
 	std::vector<ObjectLayer> m_objects;
 	std::shared_ptr<ShaderMaterial> m_waterMaterial;

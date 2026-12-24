@@ -14,6 +14,8 @@ add_library(
   TerrainTileSource.cpp
   TerrainCellLoader.h
   TerrainCellLoader.cpp
+  GroundColorMap.h
+  GroundColorMap.cpp
   FoliageOverrides.h
   FoliageOverrides.cpp
   FoliageCellLoader.h

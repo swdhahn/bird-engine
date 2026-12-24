@@ -46,7 +46,7 @@ void GLTexture::updateRegion(uint32_t x, uint32_t y, uint32_t width, uint32_t he
 		throw std::logic_error(
 			"GLTexture::updateRegion: a mipmapped texture needs a full rebuild");
 	}
-	if (m_format != FORMAT_8RGBA) {
+	if ((m_format & ~FORMAT_SRGB) != FORMAT_8RGBA) {
 		throw std::invalid_argument("GLTexture::updateRegion: only FORMAT_8RGBA is supported");
 	}
 	if (pixels == nullptr || width == 0 || height == 0 || x > m_width || y > m_height ||

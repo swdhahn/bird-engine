@@ -32,6 +32,15 @@ struct TerrainSurfacePoint {
 	float slopeDegrees() const;
 };
 
+/**
+ * Colors of the ground's first two layers at one place, red, green and blue
+ * from 0 to 1 as in a picture (sRGB).
+ */
+struct GroundColors {
+	Vector3 grass{0.485f, 0.62f, 0.366f};
+	Vector3 soil{0.636f, 0.557f, 0.45f};
+};
+
 /** A place given by the river it lies in or beside. */
 struct RiverPlace {
 	/** Meters downstream, counted from any one point, and continuous where rivers meet. */
@@ -95,6 +104,14 @@ class TerrainGenerator {
 	 * -1 where none applies. By default always -1.
 	 */
 	virtual int32_t biomeAt(const WorldVector2& position) const;
+
+	/**
+	 * Whether groundColorsAt() replaces the tints of the first two ground
+	 * layers. By default not.
+	 */
+	virtual bool hasGroundColors() const;
+	/** Colors of the ground here. They must change slowly, over tens of meters. */
+	virtual GroundColors groundColorsAt(const WorldVector2& position) const;
 
 	/** Whether this land has seas, lakes or rivers. By default not. */
 	virtual bool hasWater() const;

@@ -39,6 +39,11 @@ class LandTerrainGenerator : public TerrainGenerator {
 	float foliageDensity(uint32_t prototype, const TerrainSurfacePoint& point) const override;
 	/** Index into the biomes of the settings; under water and on the shore, a LandWaterside. */
 	int32_t biomeAt(const WorldVector2& position) const override;
+	bool hasGroundColors() const override {
+		return true;
+	}
+	/** Those of the biomes here, by their shares. */
+	GroundColors groundColorsAt(const WorldVector2& position) const override;
 	bool hasWater() const override {
 		return true;
 	}

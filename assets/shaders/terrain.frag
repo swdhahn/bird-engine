@@ -5,7 +5,10 @@
 //   customTexture1..4   layer albedo textures
 //   customParams[i]     layer i: x tiling (meters per repeat), y roughness,
 //                       z metallic, w 1 when the layer has a texture
-//   customParams[4 + i] layer i: rgb tint (linear)
+//   customParams[4 + i] layer i: rgb tint (linear), w 1 when customTexture1 + i
+//                       is a map of the layer's color over the world instead
+//   customParams[9]     the color maps: x 1 / width in meters, y and z the world
+//                       X and Z where one of their repeats begins
 //   customParams[8]     x height-blend sharpness (0 leaves weights unchanged)
 //                       y slope in degrees where side projection begins
 //                       z width in degrees of the fade onto that projection
@@ -55,7 +58,15 @@ vec2 worldUv(vec2 projected, vec2 projectedOrigin, float tiling) {
 const float HEIGHT_BLEND_NEAR = 120.0;
 const float HEIGHT_BLEND_FAR = 200.0;
 
-vec3 layerAlbedo(sampler2D albedoMap, vec4 params, vec4 tint, vec2 uv) {
+// Place in the color maps, exact far from the origin of the world too.
+vec2 colorMapUv(vec2 worldXz) {
+    float scale = customParams[9].x;
+    if (scale <= 0.0) return vec2(0.0);
+    return (worldXz + mod(renderOrigin.xz - customParams[9].yz, 1.0 / scale)) * scale;
+}
+
+vec3 layerAlbedo(sampler2D albedoMap, vec4 params, vec4 tint, vec2 uv, vec2 mapUv) {
+    if (tint.w > 0.5) return textureLod(albedoMap, mapUv, 0.0).rgb;
     vec3 color = tint.rgb;
     if (params.w > 0.5) color *= texture(albedoMap, uv).rgb;
     return color;
@@ -87,11 +98,12 @@ SurfaceSample surface(SurfaceInput i) {
     w = blendHeights(w, uv0, uv1, uv2, uv3, distance(i.worldPos, viewPos.xyz));
     w /= max(w.r + w.g + w.b + w.a, 1e-4);
 
+    vec2 mapUv = colorMapUv(i.worldPos.xz);
     vec3 albedo =
-        w.r * layerAlbedo(customTexture1, customParams[0], customParams[4], uv0) +
-        w.g * layerAlbedo(customTexture2, customParams[1], customParams[5], uv1) +
-        w.b * layerAlbedo(customTexture3, customParams[2], customParams[6], uv2) +
-        w.a * layerAlbedo(customTexture4, customParams[3], customParams[7], uv3);
+        w.r * layerAlbedo(customTexture1, customParams[0], customParams[4], uv0, mapUv) +
+        w.g * layerAlbedo(customTexture2, customParams[1], customParams[5], uv1, mapUv) +
+        w.b * layerAlbedo(customTexture3, customParams[2], customParams[6], uv2, mapUv) +
+        w.a * layerAlbedo(customTexture4, customParams[3], customParams[7], uv3, mapUv);
 
     float macro = clamp(customParams[8].w, 0.0, 1.0);
     float variation = 0.85 + 0.30 * valueNoise(i.worldPos.xz * 0.03 + mod(renderOrigin.xz * 0.03, 256.0));

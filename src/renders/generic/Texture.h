@@ -150,7 +150,7 @@ class Texture : public Resource {
 	BIRD_NO_EXPORT virtual void swapFrom(Texture& other);
 
 	/**
-	 * Replaces a rectangle of an existing FORMAT_8RGBA image.
+	 * Replaces a rectangle of an existing FORMAT_8RGBA image, sRGB or not.
 	 * `pixels` is tightly packed RGBA, `width` * `height` * 4 bytes.
 	 *
 	 * @throws std::invalid_argument when the rectangle is empty or outside

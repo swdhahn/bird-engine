@@ -10,6 +10,7 @@
 #include "serialization/Json.h"
 #include "terrain/LandSwell.h"
 #include "terrain/LandTerrainGenerator.h"
+#include "world/GroundColorMap.h"
 #include "world/WaterCellLoader.h"
 #include "world/WaterWaves.h"
 
@@ -71,6 +72,8 @@ TEST(RegionMap, RejectsBiomesOutOfRange) {
 	refuses([](Biomes& biomes) { biomes.front().width = 0.0f; });
 	refuses([](Biomes& biomes) { biomes.front().hills = std::nanf(""); });
 	refuses([](Biomes& biomes) { biomes.front().peak = -1.0f; });
+	refuses([](Biomes& biomes) { biomes.front().colors.grass.y = 1.5f; });
+	refuses([](Biomes& biomes) { biomes.front().colors.soil.x = std::nanf(""); });
 }
 
 TEST(RegionMap, ANewBiomeTakesOnlyTheRegionsOfItsClimate) {
@@ -397,6 +400,53 @@ TEST(LandTerrain, NothingGrowsInWaterAndSnowCoversPeaks) {
 	EXPECT_GT(snowy, 50);
 }
 
+TEST(LandTerrain, GroundTakesTheColorsOfItsBiomes) {
+	LandSettings settings = seeded(4);
+	const LandTerrainGenerator ground(settings);
+	const RegionMap& map = ground.regions();
+	BiomeBlender blender(map);
+	int pure = 0;
+	Vector3 last = ground.groundColorsAt({-20000.0, 1234.0}).grass;
+	for (double x = -19990.0; x < 20000.0; x += 10.0) {
+		const WorldVector2 position(x, 1234.0);
+		const GroundColors here = ground.groundColorsAt(position);
+		ASSERT_LT(glm::length(here.grass - last), 0.05f) << x;
+		last = here.grass;
+		const BiomeWeights weights = blender.weights(map.toPlan(position));
+		for (size_t b = 0; b < settings.biomes.size(); b++) {
+			if (weights[b] < 0.9999f) continue;
+			pure++;
+			EXPECT_LT(glm::length(here.grass - settings.biomes[b].colors.grass), 0.01f) << x;
+			EXPECT_LT(glm::length(here.soil - settings.biomes[b].colors.soil), 0.01f) << x;
+		}
+	}
+	EXPECT_GT(pure, 500);
+}
+
+TEST(GroundColorMap, GivesEachLoadedCellItsPlace) {
+	const LandTerrainGenerator ground(seeded(4));
+	WorldGrid grid;
+	grid.origin = WorldVector3(-256.0, 0.0, -256.0);
+	grid.cellSize = 256.0;
+	const GroundColorMap map(ground, grid, 2304.0f);
+	EXPECT_EQ(map.cellTexels(), 16u);
+	// Wide enough for everything within the radius, and to repeat exactly.
+	EXPECT_GE(map.texels() / map.cellTexels(), 2u * 2304u / 256u + 2u);
+	EXPECT_FLOAT_EQ(map.placement().x * 256.0f * (map.texels() / map.cellTexels()), 1.0f);
+	EXPECT_EQ(map.placement().y, -256.0f);
+
+	const GroundColorMap::Cell cell = map.cell({-5, 7});
+	ASSERT_EQ(cell[0].size(), 16u * 16u * 4u);
+	// Texel (3, 2) lies at its middle.
+	const GroundColors there =
+			ground.groundColorsAt({-256.0 - 5 * 256.0 + 56.0, -256.0 + 7 * 256.0 + 40.0});
+	const size_t texel = (2 * 16 + 3) * 4;
+	for (int i = 0; i < 3; i++) {
+		EXPECT_NEAR(cell[0][texel + i] / 255.0f, there.grass[i], 0.003f);
+		EXPECT_NEAR(cell[1][texel + i] / 255.0f, there.soil[i], 0.003f);
+	}
+}
+
 TEST(WaterSheet, CoversEveryRiverAndLiesOnItsLevel) {
 	const LandTerrainGenerator ground(seeded(2));
 	int checked = 0;
@@ -519,17 +569,21 @@ TEST(LandTerrain, IsRegisteredAndReadsItsParameters) {
 			"ground": {"height": 50, "hills": 90, "peak": 220, "width": 620, "detail": 6,
 				"ridged": true, "seed": 6}})";
 	const std::string plain = R"({"name": "plain", "mapColor": [0.1, 0.2, 0.3],
+			"colors": {"grass": [0.4, 0.5, 0.6], "soil": [0.7, 0.8, 0.9]},
 			"ground": {"height": 3, "hills": 2, "width": 300, "detail": 2, "seed": 0}})";
 	parameters.set("biomes", JsonValue::parse("[" + alpine + "," + plain + "]").value());
 	const auto custom = TerrainGeneratorRegistry::create("land", parameters);
-	const LandBiomeSettings peaks = settings.biomes.front();
+	LandBiomeSettings peaks = settings.biomes.front();
+	peaks.colors = {};	// Left out above.
 	settings.biomes = {peaks,
-			{"plain", {}, 3.0f, 2.0f, 0.0f, 300.0f, 2, false, 0, {0.1f, 0.2f, 0.3f}}};
+			{"plain", {}, 3.0f, 2.0f, 0.0f, 300.0f, 2, false, 0, {0.1f, 0.2f, 0.3f},
+					{{0.4f, 0.5f, 0.6f}, {0.7f, 0.8f, 0.9f}}}};
 	const LandTerrainGenerator expected(settings);
 	for (int i = 0; i < 400; i++) {
 		const WorldVector2 position(i * 311.0 - 60000.0, i * 173.0);
 		ASSERT_EQ(heightAt(*custom, position), heightAt(expected, position));
 		ASSERT_EQ(custom->biomeAt(position), expected.biomeAt(position));
+		ASSERT_EQ(custom->groundColorsAt(position).soil, expected.groundColorsAt(position).soil);
 	}
 	parameters.set("biomes", JsonValue::parse("[" + alpine + "]").value());
 	EXPECT_THROW(TerrainGeneratorRegistry::create("land", parameters), std::exception);

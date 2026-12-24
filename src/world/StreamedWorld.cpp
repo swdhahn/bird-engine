@@ -23,6 +23,7 @@
 #include "../terrain/TerrainComponent.h"
 #include "../terrain/TerrainGenerator.h"
 #include "FoliageCellLoader.h"
+#include "GroundColorMap.h"
 #include "ObjectCellLoader.h"
 #include "TerrainCellLoader.h"
 #include "TerrainTileSource.h"
@@ -104,6 +105,11 @@ void StreamedWorld::deinit() {
 }
 
 void StreamedWorld::addTerrainLayers() {
+	const TerrainGenerator* generator = m_source->generator();
+	if (generator != nullptr && generator->hasGroundColors()) {
+		m_groundColors = std::make_shared<GroundColorMap>(*generator, m_manifest.grid,
+				std::max(m_manifest.terrain.loadRadius, m_manifest.horizon.loadRadius));
+	}
 	std::shared_ptr<TerrainTileSet> tiles = m_tiles;
 	std::shared_ptr<const TerrainTileSet> finer;
 	for (size_t level = 0; level < m_source->levels().size(); level++) {
@@ -113,7 +119,9 @@ void StreamedWorld::addTerrainLayers() {
 									 : "Ring " + std::to_string(level - 1);
 		settings.grid = m_source->grid(level);
 		settings.loadRadius = m_source->levels()[level].loadRadius;
-		addLayer(settings, std::make_unique<TerrainCellLoader>(m_source, level, tiles, finer));
+		// The rings lie too far out for the map, and too far away to tell.
+		addLayer(settings, std::make_unique<TerrainCellLoader>(m_source, level, tiles, finer,
+								   level <= 1 ? m_groundColors : nullptr));
 		finer = std::move(tiles);
 		tiles = std::make_shared<TerrainTileSet>();
 	}
@@ -240,6 +248,17 @@ Vector4 StreamedWorld::getRiverPlace(double worldX, double worldZ) const {
 
 ShaderMaterial* StreamedWorld::getWaterMaterial() const {
 	return m_waterMaterial.get();
+}
+
+_ref<Texture> StreamedWorld::getGroundColorMap(uint32_t layer) const {
+	if (layer >= GroundColorMap::kLayers) {
+		throw std::out_of_range("StreamedWorld::getGroundColorMap: there are two layers");
+	}
+	return m_groundColors ? m_groundColors->texture(layer) : nullptr;
+}
+
+Vector4 StreamedWorld::getGroundColorPlacement() const {
+	return m_groundColors ? m_groundColors->placement() : Vector4(0.0f);
 }
 
 std::optional<HeightFieldHit> StreamedWorld::raycastTerrain(

@@ -1,6 +1,7 @@
 #ifndef BIRD_TERRAIN_TERRAINMATERIAL_H
 #define BIRD_TERRAIN_TERRAINMATERIAL_H
 
+#include <array>
 #include <memory>
 #include <string>
 
@@ -43,6 +44,8 @@ class TerrainMaterial : public ShaderMaterial {
 	static constexpr const char* kShaderPath = "assets/shaders/terrain.frag";
 	/** customParams index of (heightBlend, triplanarSlope, triplanarWidth, macroStrength). */
 	static constexpr uint32_t kShadingParameter = 8;
+	/** customParams index of setGroundColors()'s placement. */
+	static constexpr uint32_t kPlacementParameter = 9;
 
 	/**
 	 * @param controlWidth Width of the splat control map.
@@ -68,6 +71,18 @@ class TerrainMaterial : public ShaderMaterial {
 	 * @throws std::out_of_range when index >= kLayerCount.
 	 */
 	const TerrainLayer& getLayer(uint32_t index) const;
+
+	/**
+	 * Takes the colors of the first two layers from maps of the world in place
+	 * of their tints. A layer with a texture of its own keeps that. Call after
+	 * setLayer(), which undoes this for its layer.
+	 *
+	 * @param maps One repeating texture for each of the layers.
+	 * @param placement 1 / width of the maps in meters, and the world X and Z
+	 *        where one of their repeats begins.
+	 */
+	TerrainMaterial& setGroundColors(
+			const std::array<std::shared_ptr<Texture>, 2>& maps, const Vector4& placement);
 
 	/** The control map; paint or regenerate it, then let it sync. */
 	TerrainSplatMap& getSplatMap() { return m_splatMap; }

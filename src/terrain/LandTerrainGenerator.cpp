@@ -364,6 +364,17 @@ bool LandTerrainGenerator::hasInlandWater(
 	return !m_rivers.piecesNear(low, high, kWaterReach).empty();
 }
 
+GroundColors LandTerrainGenerator::groundColorsAt(const WorldVector2& position) const {
+	const Lie lie = lieAt(blockAt(position), position);
+	const std::vector<LandBiomeSettings>& biomes = m_regions.settings().biomes;
+	GroundColors mixed{Vector3(0.0f), Vector3(0.0f)};
+	for (size_t b = 0; b < biomes.size(); b++) {
+		mixed.grass += biomes[b].colors.grass * lie.biomes[b];
+		mixed.soil += biomes[b].colors.soil * lie.biomes[b];
+	}
+	return mixed;
+}
+
 int32_t LandTerrainGenerator::biomeAt(const WorldVector2& position) const {
 	const Block& block = blockAt(position);
 	const Lie lie = lieAt(block, position);
