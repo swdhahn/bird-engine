@@ -13,6 +13,7 @@ NetworkSystem::NetworkSystem(EventBus& events, NetSocket& socket)
 
 void NetworkSystem::receive(double nowSeconds) {
 	m_session.poll(nowSeconds);
+	m_replication.present();
 	for (const NetSession::Event& event : m_session.takeEvents()) publish(event);
 }
 
@@ -24,6 +25,7 @@ void NetworkSystem::transmit(double nowSeconds, double simulationSeconds) {
 	// missed transmissions are skipped instead of sent in a burst.
 	m_nextTransmit += interval;
 	if (m_nextTransmit < nowSeconds) m_nextTransmit = nowSeconds + interval;
+	m_replication.replicate(nowSeconds, simulationSeconds);
 	m_session.flush(nowSeconds);
 }
 

@@ -25,6 +25,7 @@ enum class Envelope : uint8_t {
 	Disconnect = 5,
 	ClockPing = 6,
 	ClockPong = 7,
+	Replication = 8,
 };
 
 constexpr double kLoginSeconds = 10.0;
@@ -37,6 +38,17 @@ constexpr size_t kLocalBudget = 64 * 1024;
 /** Bounds one poll() even when datagrams arrive faster than they are handled. */
 constexpr int kMaxDatagramsPerPoll = 8192;
 constexpr int kFarewellCopies = 3;
+/** Marks the tags of replication messages within a connection. */
+constexpr uint32_t kReplicationTag = NetSession::kMaxTag + 1u;
+
+void requireSendable(NetChannel channel, const uint8_t* data, size_t size, uint32_t tag) {
+	const size_t limit = channel == NetChannel::Reliable ? NetSession::kMaxReliable
+														 : NetSession::kMaxUnreliable;
+	if (data == nullptr || size == 0 || size > limit) {
+		throw std::invalid_argument("NetSession: message is empty or too large");
+	}
+	if (tag > NetSession::kMaxTag) throw std::invalid_argument("NetSession: tag is too large");
+}
 
 ByteWriter beginMessage(Envelope kind) {
 	ByteWriter writer;
@@ -166,6 +178,7 @@ void NetSession::host(const ServerSettings& settings, const std::string& playerN
 	m_serverKey = m_identity->publicKey();
 	m_settings = settings;
 	m_role = NetRole::Host;
+	m_epoch++;
 	m_localPeerId = kHostPeerId;
 	if (!settings.dedicated) m_roster[kHostPeerId] = playerName;
 }
@@ -184,6 +197,7 @@ void NetSession::join(const JoinSettings& settings) {
 	openSocket("", 0);
 	m_join = settings;
 	m_role = NetRole::Client;
+	m_epoch++;
 	m_resolution = resolveLater(settings.host, settings.port);
 }
 
@@ -423,6 +437,11 @@ void NetSession::dispatchOnClient(Peer& peer, uint8_t kind, NetChannel channel, 
 		case Envelope::Game:
 			if (m_admitted && size > 0 && m_handler) m_handler(kHostPeerId, channel, data, size);
 			return;
+		case Envelope::Replication:
+			if (!m_admitted || !m_replicationHandler || m_pendingEnd.has_value()) return;
+			text = m_replicationHandler(data, size);
+			if (!text.empty()) m_pendingEnd = text;
+			return;
 		case Envelope::Welcome: {
 			ServerSettings settings;
 			std::map<uint32_t, std::string> roster;
@@ -575,20 +594,30 @@ void NetSession::flush(double nowSeconds) {
 
 void NetSession::send(
 		uint32_t peerId, NetChannel channel, const uint8_t* data, size_t size, uint32_t tag) {
-	const size_t limit = channel == NetChannel::Reliable ? kMaxReliable : kMaxUnreliable;
-	if (data == nullptr || size == 0 || size > limit) {
-		throw std::invalid_argument("NetSession: message is empty or too large");
-	}
+	requireSendable(channel, data, size, tag);
 	if (!active()) return;
 	if (m_role == NetRole::Host && peerId == kHostPeerId) {
 		m_localMessages.push_back({channel, std::vector<uint8_t>(data, data + size)});
 		return;
 	}
+	transmit(peerId, static_cast<uint8_t>(Envelope::Game), channel, data, size, tag);
+}
+
+void NetSession::sendReplication(
+		uint32_t peerId, NetChannel channel, const uint8_t* data, size_t size, uint32_t tag) {
+	requireSendable(channel, data, size, tag);
+	if (m_role != NetRole::Host) return;
+	transmit(peerId, static_cast<uint8_t>(Envelope::Replication), channel, data, size,
+			tag == 0 ? 0 : tag | kReplicationTag);
+}
+
+void NetSession::transmit(uint32_t peerId, uint8_t kind, NetChannel channel, const uint8_t* data,
+		size_t size, uint32_t tag) {
 	const auto peer = m_peers.find(peerId);
 	if (peer == m_peers.end() || peer->second->state != PeerState::Joined) return;
 	ByteWriter message;
 	message.reserve(size + 1);
-	message.u8(static_cast<uint8_t>(Envelope::Game));
+	message.u8(kind);
 	message.bytes(data, size);
 	if (channel == NetChannel::Reliable) {
 		sendReliable(*peer->second->connection, message);
@@ -724,10 +753,26 @@ size_t NetSession::unreliableBudget(uint32_t peerId, double nowSeconds) const {
 	return peer == m_peers.end() ? 0 : peer->second->connection->unreliableBudget(nowSeconds);
 }
 
+void NetSession::sortOutcomes(Peer& peer) {
+	for (NetConnection::Outcome outcome : peer.connection->takeOutcomes()) {
+		const bool replication = (outcome.tag & kReplicationTag) != 0;
+		outcome.tag &= kMaxTag;
+		(replication ? peer.replicationOutcomes : peer.gameOutcomes).push_back(outcome);
+	}
+}
+
 std::vector<NetConnection::Outcome> NetSession::takeOutcomes(uint32_t peerId) {
 	const auto peer = m_peers.find(peerId);
 	if (peer == m_peers.end()) return {};
-	return peer->second->connection->takeOutcomes();
+	sortOutcomes(*peer->second);
+	return std::exchange(peer->second->gameOutcomes, {});
+}
+
+std::vector<NetConnection::Outcome> NetSession::takeReplicationOutcomes(uint32_t peerId) {
+	const auto peer = m_peers.find(peerId);
+	if (peer == m_peers.end()) return {};
+	sortOutcomes(*peer->second);
+	return std::exchange(peer->second->replicationOutcomes, {});
 }
 
 std::vector<NetSession::Event> NetSession::takeEvents() {

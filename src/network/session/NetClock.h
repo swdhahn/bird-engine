@@ -7,6 +7,12 @@
 namespace bird {
 
 /**
+ * Advances a time by `elapsed` and corrects at most 5 percent of that toward
+ * `target`, so the result never runs backward. A gross error jumps instead.
+ */
+double glideToward(double current, double elapsed, double target);
+
+/**
  * Client estimate of the server's simulation time.
  *
  * Of the recent samples, the one with the shortest round trip is trusted,
@@ -54,7 +60,6 @@ class NetClock {
 	double m_targetOffset = 0.0;
 	double m_estimate = 0.0;
 	double m_updated = 0.0;
-	bool m_running = false;
 };
 
 }  // namespace bird

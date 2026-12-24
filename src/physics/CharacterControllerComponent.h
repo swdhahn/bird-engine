@@ -103,6 +103,14 @@ class CharacterControllerComponent : public Component {
 	const CharacterSettings& getSettings() const { return m_settings; }
 
 	/**
+	 * False lets another authority, such as a multiplayer host, place the
+	 * object: the character then neither falls nor walks, but still blocks
+	 * bodies. Its velocity and ground state are not updated meanwhile.
+	 */
+	void setSimulated(bool simulated) { m_simulated = simulated; }
+	bool isSimulated() const { return m_simulated; }
+
+	/**
 	 * Desired horizontal velocity in world space (m/s). The vertical part
 	 * is ignored: gravity and jumps own it. Kept until changed.
 	 */
@@ -210,6 +218,7 @@ class CharacterControllerComponent : public Component {
 	Vector3 m_moveVelocity{0.0f};
 	float m_jumpSpeed = 0.0f;
 	bool m_jumpRequested = false;
+	bool m_simulated = true;
 	bool m_hasVelocityOverride = false;
 	/** Impulse velocity change waiting for the next step. */
 	Vector3 m_pendingImpulse{0.0f};

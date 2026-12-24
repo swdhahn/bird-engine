@@ -1,4 +1,4 @@
-# Multiplayer: sockets, encryption, connections, and sessions.
+# Multiplayer: sockets, encryption, connections, sessions, and object replication.
 add_library(
   network OBJECT
   NetErrors.h
@@ -20,6 +20,14 @@ add_library(
   crypto/Handshake.cpp
   connection/NetConnection.h
   connection/NetConnection.cpp
+  replication/NetField.h
+  replication/EntityState.h
+  replication/EntityState.cpp
+  replication/SnapshotInterpolator.h
+  replication/SnapshotInterpolator.cpp
+  replication/NetworkIdentityComponent.h
+  replication/ReplicationSystem.h
+  replication/ReplicationSystem.cpp
   session/NetClock.h
   session/NetClock.cpp
   session/KnownServers.h

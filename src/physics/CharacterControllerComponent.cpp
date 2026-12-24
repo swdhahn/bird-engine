@@ -135,6 +135,11 @@ void CharacterControllerComponent::_step(float fixedDelta) {
 	if (object->getTransformRevision() != m_syncedRevision) {
 		character.SetPosition(bird::toJolt(object->getWorldPosition()));  // game moved it
 	}
+	if (!m_simulated) {
+		m_syncedRevision = object->getTransformRevision();
+		m_previousPosition = object->getWorldPosition();
+		return;
+	}
 
 	m_previousPosition = toBirdWorld(character.GetPosition());
 	const JPH::Vec3 up = character.GetUp();

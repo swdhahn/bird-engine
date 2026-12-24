@@ -13,6 +13,7 @@ add_executable(Bird_unit_tests
   NetworkConnectionTest.cpp
   NetworkSessionTest.cpp
   NetworkSystemTest.cpp
+  NetworkReplicationTest.cpp
   HeadlessApplicationTest.cpp
   LaunchOptionsTest.cpp
   DiagnosticsTest.cpp

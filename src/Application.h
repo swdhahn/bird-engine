@@ -31,6 +31,7 @@ namespace bird {
 class UIManager;
 class AudioSystem;
 class NetSession;
+class ReplicationSystem;
 class NetworkSystem;
 struct ApplicationConfig;
 
@@ -93,6 +94,9 @@ class Application {
 
 	/** The multiplayer session; offline until it hosts or joins. Valid after start(). */
 	BIRD_NO_EXPORT NetSession& getNetSession();
+
+	/** Spawns objects that exist on every machine of the session. Valid after start(). */
+	BIRD_NO_EXPORT ReplicationSystem& getReplication();
 
 	/**
 	 * Advances the engine by exactly one frame. run() calls this in a loop

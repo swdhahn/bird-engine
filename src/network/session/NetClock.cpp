@@ -11,6 +11,13 @@ constexpr double kJumpThreshold = 0.25;
 
 }  // namespace
 
+double glideToward(double current, double elapsed, double target) {
+	const double error = target - (current + elapsed);
+	if (std::fabs(error) > kJumpThreshold) return target;
+	const double slew = elapsed * kMaximumSlew;
+	return current + elapsed + std::clamp(error, -slew, slew);
+}
+
 void NetClock::addSample(double sentAt, double receivedAt, double serverSeconds) {
 	const double roundTrip = std::max(0.0, receivedAt - sentAt);
 	m_samples[m_count % m_samples.size()] = {
@@ -27,17 +34,9 @@ void NetClock::addSample(double sentAt, double receivedAt, double serverSeconds)
 
 void NetClock::update(double nowSeconds) {
 	if (!synchronized()) return;
-	const double target = nowSeconds + m_targetOffset;
 	const double elapsed = std::max(0.0, nowSeconds - m_updated);
 	m_updated = nowSeconds;
-	const double error = target - (m_estimate + elapsed);
-	if (!m_running || std::fabs(error) > kJumpThreshold) {
-		m_running = true;
-		m_estimate = target;
-		return;
-	}
-	const double slew = elapsed * kMaximumSlew;
-	m_estimate += elapsed + std::clamp(error, -slew, slew);
+	m_estimate = glideToward(m_estimate, elapsed, nowSeconds + m_targetOffset);
 }
 
 }  // namespace bird

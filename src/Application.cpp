@@ -110,6 +110,7 @@ void Application::start(Script<Scene>* script) {
 	openConfiguredSession();
 
 	m_scene = new Scene();
+	m_networkSystem->replication().setScene(m_scene);
 	m_scene->addComponent(std::unique_ptr<Script<Scene>>(script));
 	stage("loading scene");
 	m_scene->init(nullptr);
@@ -164,6 +165,11 @@ bool Application::isHeadless() const {
 NetSession& Application::getNetSession() {
 	if (!m_networkSystem) throw std::logic_error("Application: no session before start()");
 	return m_networkSystem->session();
+}
+
+ReplicationSystem& Application::getReplication() {
+	if (!m_networkSystem) throw std::logic_error("Application: no replication before start()");
+	return m_networkSystem->replication();
 }
 
 void Application::tick() {
@@ -329,6 +335,7 @@ void Application::removeProcessableScript(ProcessScriptComponent* script) {
 
 void Application::deinit() {
 	m_scene->deinit();
+	m_networkSystem->replication().setScene(nullptr);
 	// Scenes own their physics and nav worlds, which must die before the servers.
 	delete m_scene;
 	m_scene = nullptr;

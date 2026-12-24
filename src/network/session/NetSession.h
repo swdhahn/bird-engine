@@ -74,6 +74,14 @@ class NetSession {
 	using MessageHandler = std::function<void(
 			uint32_t peerId, NetChannel channel, const uint8_t* data, size_t size)>;
 
+	/**
+	 * Receives replication data from the host. Returns why the session must
+	 * end, or an empty string.
+	 */
+	using ReplicationHandler = std::function<std::string(const uint8_t* data, size_t size)>;
+
+	/** Largest tag of an unreliable message. */
+	static constexpr uint32_t kMaxTag = 0x7fffffff;
 	/** Largest unreliable game message. */
 	static constexpr size_t kMaxUnreliable = NetConnection::kMaxUnreliable - 1;
 	/** Largest reliable game message. */
@@ -115,9 +123,17 @@ class NetSession {
 	 * Sends a game message. A client may address only the host. Messages to a
 	 * peer that has left are ignored, because departure races every send.
 	 * @param tag See NetConnection::sendUnreliable(); ignored for reliable messages.
-	 * @throws std::invalid_argument when the size is out of range.
+	 * @throws std::invalid_argument when the size or the tag is out of range.
 	 */
 	void send(uint32_t peerId, NetChannel channel, const uint8_t* data, size_t size,
+			uint32_t tag = 0);
+
+	/**
+	 * Host only: sends replication data to a joined client. Separate from game
+	 * messages in both its handler and its tags. Otherwise like send().
+	 * @throws std::invalid_argument when the size or the tag is out of range.
+	 */
+	void sendReplication(uint32_t peerId, NetChannel channel, const uint8_t* data, size_t size,
 			uint32_t tag = 0);
 
 	/** Host only: removes a player. The reason is shown to that player. */
@@ -125,6 +141,10 @@ class NetSession {
 
 	void setMessageHandler(MessageHandler handler) {
 		m_handler = std::move(handler);
+	}
+
+	void setReplicationHandler(ReplicationHandler handler) {
+		m_replicationHandler = std::move(handler);
 	}
 
 	/** Host only: publishes simulation time, which clients then estimate. */
@@ -138,6 +158,10 @@ class NetSession {
 
 	NetRole role() const {
 		return m_role;
+	}
+	/** Number of sessions begun, which tells one session from the next. */
+	uint32_t epoch() const {
+		return m_epoch;
 	}
 	/** True on a host, and on a client once admitted. */
 	bool active() const {
@@ -161,8 +185,10 @@ class NetSession {
 	std::optional<NetStats> stats(uint32_t peerId) const;
 	/** Unreliable bytes the next flush can carry to a peer. */
 	size_t unreliableBudget(uint32_t peerId, double nowSeconds) const;
-	/** Fates of tagged messages sent to a peer. */
+	/** Fates of tagged game messages sent to a peer. */
 	std::vector<NetConnection::Outcome> takeOutcomes(uint32_t peerId);
+	/** Fates of tagged replication messages sent to a peer. */
+	std::vector<NetConnection::Outcome> takeReplicationOutcomes(uint32_t peerId);
 	std::vector<Event> takeEvents();
 
 	/** Address clients can reach, valid while hosting. */
@@ -180,6 +206,9 @@ class NetSession {
 		PeerState state = PeerState::AwaitingLogin;
 		std::string name;
 		std::string password;
+		/** Decided fates not yet taken. */
+		std::vector<NetConnection::Outcome> gameOutcomes;
+		std::vector<NetConnection::Outcome> replicationOutcomes;
 		/** Login or closing deadline. */
 		double deadline = 0.0;
 	};
@@ -193,6 +222,8 @@ class NetSession {
 	};
 
 	void requireOffline() const;
+	/** Sorts the fates reported by a connection by the kind of message. */
+	static void sortOutcomes(Peer& peer);
 	void openSocket(const std::string& bindAddress, uint16_t port);
 	void receiveDatagrams(double nowSeconds);
 	Peer& addPeer(
@@ -209,6 +240,9 @@ class NetSession {
 	void beginClosing(Peer& peer, const std::string& reason, double nowSeconds);
 	void removeDeparted(double nowSeconds);
 	void announceDeparture(const Peer& peer, const std::string& reason);
+	/** Wraps a checked message in its envelope and queues it for a joined peer. */
+	void transmit(uint32_t peerId, uint8_t kind, NetChannel channel, const uint8_t* data,
+			size_t size, uint32_t tag);
 	void deliverLocalMessages();
 	void advanceJoin(double nowSeconds);
 	void finishHandshake(double nowSeconds);
@@ -222,8 +256,10 @@ class NetSession {
 	NetSocket* m_injectedSocket = nullptr;
 	NetSocket* m_socket = nullptr;
 	MessageHandler m_handler;
+	ReplicationHandler m_replicationHandler;
 
 	NetRole m_role = NetRole::Offline;
+	uint32_t m_epoch = 0;
 	ServerSettings m_settings;
 	uint32_t m_localPeerId = kHostPeerId;
 	std::map<uint32_t, std::string> m_roster;

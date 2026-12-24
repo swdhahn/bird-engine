@@ -241,6 +241,16 @@ std::vector<RigidBodyComponent::ContactCallback> RigidBodyComponent::_receivers(
 
 // ---------------------------------------------------------------- runtime
 
+void RigidBodyComponent::setMotionType(MotionType type) {
+	if (m_world != nullptr) {
+		throw std::logic_error("RigidBodyComponent::setMotionType: the body already exists");
+	}
+	RigidBodySettings next = m_settings;
+	next.motionType = type;
+	validate(m_shape, next);
+	m_settings = next;
+}
+
 void RigidBodyComponent::setShape(CollisionShape shape) {
 	validate(shape, m_settings);
 	m_shape = std::move(shape);

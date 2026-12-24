@@ -1,6 +1,7 @@
 #ifndef BIRD_NETWORK_NETWORKSYSTEM_H
 #define BIRD_NETWORK_NETWORKSYSTEM_H
 
+#include "replication/ReplicationSystem.h"
 #include "session/NetSession.h"
 
 namespace bird {
@@ -8,7 +9,8 @@ namespace bird {
 class EventBus;
 
 /**
- * Drives one NetSession from the frame loop and reports its events on the EventBus.
+ * Drives one NetSession and its replication from the frame loop, and reports
+ * session events on the EventBus.
  *
  * Call receive() before simulating and transmit() afterwards, in every frame:
  * a paused simulation must still answer its peers, or they time out.
@@ -30,15 +32,18 @@ class NetworkSystem {
 	NetSession& session() {
 		return m_session;
 	}
+	ReplicationSystem& replication() {
+		return m_replication;
+	}
 
 	/**
-	 * Dispatches arrived messages and queues session events.
+	 * Dispatches arrived messages, moves mirrored objects, and queues session events.
 	 * @param nowSeconds Monotonic time.
 	 */
 	void receive(double nowSeconds);
 
 	/**
-	 * Publishes simulation time and sends queued messages, at most
+	 * Publishes simulation time and sends object changes and queued messages, at most
 	 * ServerSettings::tickRate times per second.
 	 * @param nowSeconds Monotonic time.
 	 * @param simulationSeconds Simulated time; clients estimate the host's value.
@@ -50,6 +55,7 @@ class NetworkSystem {
 
 	EventBus& m_events;
 	NetSession m_session;
+	ReplicationSystem m_replication{m_session};
 	double m_nextTransmit = 0.0;
 };
 

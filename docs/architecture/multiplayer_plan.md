@@ -7,7 +7,8 @@
 - [x] Phase 2: `NetSession`, `NetClock`, pinned server keys, the `FixedStepClock` tick counter and
   time scale, `NetworkSystem` in the frame loop, and the headless `--server` mode. `NetInput` moves
   to Phase 4, where prediction first consumes it.
-- [ ] Phases 3 to 6
+- [x] Phase 3: replicated component fields and `ReplicationSystem`, with the departures listed there
+- [ ] Phases 4 to 6
 
 ## Context
 
@@ -314,6 +315,23 @@ Net.{h,cpp}  script-facing facade (added to BIRD_SCRIPT_HEADERS)
 4. `NetworkTransformComponent` plus `SnapshotInterpolator` for non-owned actors.
 5. Milestone: one headless server, two clients, each seeing the other's actor move smoothly at
    150 ms simulated latency with 5 percent loss.
+
+Built as follows, where the outcome differs from the list above:
+
+- The host spawns through `Application::getReplication().spawn(prefab, position, rotation, owner)`;
+  removal from the scene despawns everywhere, and objects of a departing owner go with that player.
+- Ids are never reused within a session, so they need no generations.
+- A spawn names its prefab and carries a hash of the replicated layout. A client that lacks the prefab,
+  or holds a different layout, leaves with a precise reason. No prefab table is hashed into the
+  handshake, which therefore remains untouched.
+- The transform is always replicated, so no `NetworkTransformComponent` exists.
+- Clients display host time minus half the round trip minus `interpolationDelay`; the delay thus
+  covers jitter and loss only, whatever the latency.
+- A tick sends several datagrams when bandwidth allows, most deserving objects first.
+- Mirrored rigid bodies become kinematic, and mirrored characters stop simulating.
+
+Not covered yet: strings, UUIDs, and entity references as replicated fields; children of a prefab
+scene after the spawn; relevancy by distance (Phase 6); and changing scenes during a session.
 
 ### Phase 4: Prediction, RPC
 

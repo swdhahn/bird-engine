@@ -75,6 +75,12 @@ class RigidBodyComponent : public Component {
 	const CollisionShape& getShape() const { return m_shape; }
 	const RigidBodySettings& getSettings() const { return m_settings; }
 	MotionType getMotionType() const { return m_settings.motionType; }
+	/**
+	 * Changes how the body moves, before it is created.
+	 * @throws std::logic_error inside a physics world.
+	 * @throws std::invalid_argument for a triangle mesh on a dynamic body.
+	 */
+	void setMotionType(MotionType type);
 
 	/** Replaces the shape (mass is recomputed for dynamic bodies). */
 	void setShape(CollisionShape shape);

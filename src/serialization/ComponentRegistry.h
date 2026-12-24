@@ -3,6 +3,7 @@
 
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -11,6 +12,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "../network/replication/NetField.h"
 #include "../scene/components/Component.h"
 #include "../util/Memory.hpp"
 #include "Archive.h"
@@ -247,6 +249,9 @@ struct FieldDescriptor {
 	std::function<bool(Component& comp, const SerializedValue& value,
 					   const SerializationContext* ctx)>
 		setValue;
+
+	/** Wire format in multiplayer sessions; null unless declared replicated(). */
+	std::shared_ptr<const NetFieldCodec> net;
 };
 
 /**
@@ -403,6 +408,7 @@ class ComponentMetaBuilder {
 			return true;
 		};
 		m_desc.fields.push_back(std::move(fd));
+		offerReplication<DecayedT>(getter, setter);
 		return *this;
 	}
 
@@ -443,6 +449,27 @@ class ComponentMetaBuilder {
 			return true;
 		};
 		m_desc.fields.push_back(std::move(fd));
+		offerReplication<EnumT>(getter, setter);
+		return *this;
+	}
+
+	/**
+	 * Makes the field registered last follow the host in multiplayer sessions,
+	 * on objects spawned through ReplicationSystem. Supports numbers, enums,
+	 * vectors, and quaternions. The setter runs on every client that receives
+	 * a change, possibly before the component is initialized.
+	 *
+	 * @param quant Range and precision of a float or float vector. Values
+	 *              outside the range are clamped. Omitted, floats travel exactly.
+	 * @throws std::logic_error without a preceding field of a supported type.
+	 * @throws std::invalid_argument for an invalid range, or one on a field
+	 *         without floats.
+	 */
+	ComponentMetaBuilder& replicated(const std::optional<NetQuant>& quant = std::nullopt) {
+		if (!m_makeCodec) {
+			throw std::logic_error("replicated() must follow a field of a replicable type");
+		}
+		m_desc.fields.back().net = std::make_shared<const NetFieldCodec>(m_makeCodec(quant));
 		return *this;
 	}
 
@@ -508,7 +535,26 @@ class ComponentMetaBuilder {
 	}
 
    private:
+	/** Remembers how to replicate the field just registered. */
+	template <typename FieldT, typename GetterFn, typename SetterFn>
+	void offerReplication(GetterFn getter, SetterFn setter) {
+		m_makeCodec = nullptr;
+		if constexpr (net::kReplicable<FieldT>) {
+			m_makeCodec = [getter, setter](const std::optional<NetQuant>& quant) {
+				return net::makeCodec<FieldT>(
+					[getter](const Component& c) -> FieldT {
+						return getter(static_cast<const T&>(c));
+					},
+					[setter](Component& c, const FieldT& v) {
+						setter(static_cast<T&>(c), v);
+					},
+					quant);
+			};
+		}
+	}
+
 	ComponentDescriptor& m_desc;
+	std::function<NetFieldCodec(const std::optional<NetQuant>&)> m_makeCodec;
 };
 
 /**

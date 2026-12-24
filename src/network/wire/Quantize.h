@@ -31,6 +31,10 @@ class QuantizedRange {
 		while (m_bits < 32 && (m_steps >> m_bits) != 0) m_bits++;
 	}
 
+	/** Largest raw value encode() produces. */
+	uint32_t maximumRaw() const {
+		return m_steps;
+	}
 	unsigned bitCount() const {
 		return m_bits;
 	}
