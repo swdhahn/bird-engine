@@ -9,11 +9,13 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <thread>
 
 #include "animation/skeletal/SkeletalAnimationComponent.h"
 #include "animation/skeletal/SkeletalAsset.h"
 #include "c_wrapper.h"
 #include "dart/DartRuntime.h"
+#include "dart/ScriptThread.h"
 #include "events/EventBus.h"
 #include "navigation/NavMesh.h"
 #include "scene/Scene.h"
@@ -105,6 +107,25 @@ TEST(DartIntegrationTest, FoliageAndPartitionBindingsRoundTrip) {
 	EXPECT_EQ(bird_FoliageSystem_getInstanceCount(foliage, id), 2u);
 	bird_FoliageSystem_delete(foliage);
 	delete prototypeHandle;
+}
+
+TEST(DartIntegrationTest, OnlyTheScriptThreadDestroysEngineObjects) {
+	bird::claimScriptThread();
+	auto prototype = bird::FoliagePrototype::fromMeshes({bird::createMeshFromArrays(
+			{0, 0, 0, 1, 0, 0, 0, 0, 1}, {0, 2, 1}, std::make_shared<bird::Material>())});
+	std::weak_ptr<bird::FoliagePrototype> watched = prototype;
+	auto* handle = new std::shared_ptr<bird::FoliagePrototype>(std::move(prototype));
+
+	// Dart's garbage collector finalizes on threads of its own.
+	std::thread([handle] { bird_FoliagePrototype_ref_delete(handle); }).join();
+	EXPECT_FALSE(watched.expired());
+	bird::destroyDeferred();
+	EXPECT_TRUE(watched.expired());
+
+	auto* second = new std::shared_ptr<bird::Material>(std::make_shared<bird::Material>());
+	std::weak_ptr<bird::Material> disposed = *second;
+	bird_Material_ref_delete(second);
+	EXPECT_TRUE(disposed.expired());
 }
 
 TEST(DartIntegrationTest, CWrapperReportsCppExceptionsInsteadOfTerminating) {

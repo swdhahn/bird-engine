@@ -59,7 +59,8 @@ class DartRuntime {
 
 	/**
 	 * Completes whatever became due since the last call: timers, input and
-	 * output, and futures. Call once per frame, on the thread that runs
+	 * output, and futures. Also destroys what Dart's garbage collector has
+	 * released since then. Call once per frame, on the thread that runs
 	 * scripts; nothing asynchronous proceeds otherwise.
 	 */
 	void pumpMessages();

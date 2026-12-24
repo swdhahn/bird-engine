@@ -2002,6 +2002,7 @@ static void writeFiles(const fs::path& outDir,
 	src << "#ifdef BIRD_ENABLE_DART\n";
 	src << "#include <dart_api.h>\n";
 	src << "#endif\n";
+	src << "#include \"dart/ScriptThread.h\"\n";
 	for (const auto& h : sourceHeaders) {
 		src << "#include \"" << h.string() << "\"\n";
 	}
@@ -2108,6 +2109,8 @@ static void writeFiles(const fs::path& outDir,
 				<< "_ref_delete(void* ref_ptr);\n";
 			src << "BIRD_C_API void " << sr.flatName
 				<< "_ref_delete(void* ref_ptr) {\n"
+				<< "    if (::bird::deferToScriptThread(ref_ptr, " << sr.flatName
+				<< "_ref_delete)) return;\n"
 				<< "    delete static_cast<std::shared_ptr<::"
 				<< sr.qualifiedName << ">*>(ref_ptr);\n}\n";
 			// Borrowed access to the pointee, valid while the handle lives.
@@ -2133,6 +2136,8 @@ static void writeFiles(const fs::path& outDir,
 				<< "_delete(void* self);\n";
 			src << "BIRD_C_API void " << cls.flatName
 				<< "_delete(void* self) {\n"
+				<< "    if (::bird::deferToScriptThread(self, " << cls.flatName
+				<< "_delete)) return;\n"
 				<< "    delete static_cast<::" << cls.qualifiedName
 				<< "*>(self);\n}\n\n";
 		}

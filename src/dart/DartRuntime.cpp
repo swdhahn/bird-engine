@@ -10,6 +10,7 @@
 #include "DartEventBridge.h"
 #include "DartNetBridge.h"
 #include "DartScriptComponent.h"
+#include "ScriptThread.h"
 #include "../diagnostics/Logger.h"
 
 namespace fs = std::filesystem;
@@ -112,6 +113,7 @@ bool DartRuntime::checkHandleError(Dart_Handle handle,
 bool DartRuntime::loadScript(const std::string& scriptPath,
 							 const std::string& packageConfigPath) {
 	if (!m_vmInitialized && !init()) return false;
+	claimScriptThread();
 
 	if (m_isolate != nullptr) {
 		releaseCallbacks();
@@ -238,6 +240,7 @@ bool DartRuntime::invokeTopLevelVoid(const std::string& fnName, bool optional) {
 }
 
 void DartRuntime::pumpMessages() {
+	destroyDeferred();
 	if (!m_isolate) return;
 	Dart_EnterIsolate(m_isolate);
 	Dart_EnterScope();
@@ -268,6 +271,8 @@ void DartRuntime::shutdown() {
 	if (m_vmInitialized) {
 		DartDll_Shutdown();
 		m_vmInitialized = false;
+		// Objects still deferred are left to the end of the process: the window
+		// is gone by now, and with it the graphics context they would need.
 	}
 }
 

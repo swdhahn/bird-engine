@@ -122,7 +122,7 @@ Handwritten wrappers share this mechanism: call `bird_record_current_error()` in
 ## Memory & Ownership Across C++ and Dart
 
 All generated proxy classes inherit from `BirdNativeObject`:
-- **Dart-owned (`owned: true`)**: Returned by Dart constructors (`Scene()`, `WorldObject()`, `UIButton('Save')`) and by-value C++ returns. Attaches a `ffi.NativeFinalizer` so Dart GC frees the C++ object if `dispose()` isn't called manually.
+- **Dart-owned (`owned: true`)**: Returned by Dart constructors (`Scene()`, `WorldObject()`, `UIButton('Save')`) and by-value C++ returns. Attaches a `ffi.NativeFinalizer` so Dart GC frees the C++ object if `dispose()` isn't called manually. The collector finalizes on threads of its own, which have no graphics context, so the generated deleters hand such objects to the script thread (`src/dart/ScriptThread.h`); `DartRuntime::pumpMessages()` destroys them at the next frame.
 - **Borrowed (`owned: false`)**: Returned by C++ raw pointers/references (`getParent()`, `getUIManager()`, `getWorldEnvironment()`, `sceneFromAddress()`). Never attaches a finalizer, preventing double-frees of engine-owned memory.
 - **Ownership transfer (`_own<T>`)**: Calling `scene.addChild(entity)`, `entity.addComponent(comp)`, or `parent.addChild(widget)` automatically calls `releaseOwnership()` (detaching Dart's `NativeFinalizer`) before handing the raw pointer to C++'s `std::unique_ptr`.
 - **Callbacks**: `std::function` Dart closures are retained via `registerNativeCallback(...)` and should be released on shutdown via `clearNativeCallbacks()` in `appDeinit()`.
