@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -11,6 +12,8 @@
 #include "../session/NetSession.h"
 #include "../wire/BitBuffer.h"
 #include "EntityState.h"
+#include "InputQueue.h"
+#include "PredictedMotion.h"
 #include "SnapshotInterpolator.h"
 
 namespace bird {
@@ -31,7 +34,8 @@ class Scene;
  * Every machine must register the same prefabs with the PrefabManager before
  * joining; a client never loads a file because a server named one. Physics
  * bodies and characters of mirrored objects follow the host instead of
- * simulating. The transform and the fields of the prefab's root object are
+ * simulating, except the character a player steers with a PlayerInputComponent:
+ * that one is predicted. The transform and the fields of the prefab's root object are
  * replicated; children of a prefab scene are created but not updated.
  */
 class ReplicationSystem {
@@ -77,12 +81,26 @@ class ReplicationSystem {
 		return m_hosted.size() + m_mirrored.size();
 	}
 
+	/**
+	 * Applies player input to the objects it steers. Call at the start of every
+	 * fixed step, before scripts and physics.
+	 */
+	void beforeStep(float fixedDelta);
+	/** Records predicted motion. Call after the physics of every fixed step. */
+	void afterStep();
+
+	/** Predictions this machine has had to correct so far. */
+	uint64_t correctionCount() const {
+		return m_corrections;
+	}
+
 	/** Moves mirrored objects to their displayed pose. Call after NetSession::poll(). */
 	void present();
 
 	/**
-	 * Host: queues spawns, despawns, and changes for every client. Call once
-	 * per network tick, before NetSession::flush(). O(clients * objects).
+	 * Host: queues spawns, despawns, and changes for every client, in
+	 * O(clients * objects). Client: queues the local player's input. Call once
+	 * per network tick, before NetSession::flush().
 	 * @param nowSeconds Monotonic time.
 	 * @param tickSeconds Simulated time at which the current state was reached.
 	 */
@@ -106,6 +124,10 @@ class ReplicationSystem {
 		uint32_t lastChange = 0;
 		/** Latest tick at which the transform did not change. */
 		uint32_t restedAt = 0;
+		/** Input of a remote owner. */
+		InputQueue inputs;
+		/** What the owner was last told: sequence taken and steps starved since. */
+		std::pair<uint32_t, uint32_t> reported{0, 0};
 	};
 	/** What one client knows about one object. */
 	struct View {
@@ -131,6 +153,10 @@ class ReplicationSystem {
 		std::vector<uint32_t> words;
 		uint32_t tick = 0;
 		SnapshotInterpolator motion;
+		/** Present when the local player steers the object. */
+		std::unique_ptr<PredictedMotion> prediction;
+		/** Tick of the newest host result compared with the prediction. */
+		uint32_t confirmedTick = 0;
 	};
 	/** An update that overtook its object's spawn. */
 	struct EarlyUpdate {
@@ -155,8 +181,17 @@ class ReplicationSystem {
 	void sendUpdates(uint32_t peerId, Client& client, double nowSeconds);
 	bool writeUpdate(BitWriter& writer, uint32_t netId, const Hosted& entity, const View& view);
 
-	/** Handles a message from the host. @return Why the session must end, or empty. */
-	std::string receive(const uint8_t* data, size_t size);
+	void steerHosted(uint32_t netId, Hosted& entity, float fixedDelta);
+	void steerMirrored(Mirrored& entity, float fixedDelta);
+	void sendInputs();
+	/** Tells an owner how far its input was simulated, and with what result. */
+	void sendResult(uint32_t peerId, uint32_t netId, Hosted& entity);
+	bool receiveInputs(uint32_t peerId, const uint8_t* data, size_t size);
+	bool receiveResult(const uint8_t* data, size_t size);
+
+	/** Handles a message. @return Why the link to the peer must end, or empty. */
+	std::string receive(uint32_t peerId, const uint8_t* data, size_t size);
+	std::string receiveFromHost(const uint8_t* data, size_t size);
 	std::string receiveSpawn(const uint8_t* data, size_t size);
 	bool receiveDespawn(const uint8_t* data, size_t size);
 	bool receiveUpdates(const uint8_t* data, size_t size);
@@ -174,6 +209,12 @@ class ReplicationSystem {
 	uint32_t m_tick = 0;
 	double m_tickSeconds = 0.0;
 	std::vector<uint32_t> m_scratch;
+
+	// Both
+	/** Objects with a NetworkInputComponent. */
+	std::vector<uint32_t> m_steered;
+	float m_fixedDelta = 0.0f;
+	uint64_t m_corrections = 0;
 
 	// Client
 	std::map<uint32_t, Mirrored> m_mirrored;

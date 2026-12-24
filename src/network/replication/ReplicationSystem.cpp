@@ -16,7 +16,7 @@
 namespace bird {
 namespace {
 
-enum class Message : uint8_t { Updates = 0, Spawn = 1, Despawn = 2 };
+enum class Message : uint8_t { Updates = 0, Spawn = 1, Despawn = 2, Inputs = 3, Result = 4 };
 
 /** Wide enough for EntityState::kMaxBits. */
 constexpr unsigned kLengthBits = 13;
@@ -26,21 +26,92 @@ constexpr int kMaxDatagramsPerTick = 8;
 constexpr float kOwnerPriority = 4.0f;
 /** Seconds of updates for a crowded world; more means the host misbehaves. */
 constexpr size_t kMaxEarlyUpdates = 16384;
+/** Repeated in every datagram, so that single losses go unnoticed. */
+constexpr size_t kInputsPerDatagram = 8;
+constexpr unsigned kInputCountBits = 3;
+constexpr unsigned kInputSizeBits = 9;
+static_assert(NetInput::kMaxBytes * 8 < (1u << kInputSizeBits), "input size field");
+/** Without input for this many steps, a character stops walking. */
+constexpr uint32_t kAbandonedSteps = 15;
 
-void writeSeconds(BitWriter& writer, double seconds) {
+void writeDouble(BitWriter& writer, double value) {
 	uint64_t raw = 0;
-	std::memcpy(&raw, &seconds, sizeof(raw));
+	std::memcpy(&raw, &value, sizeof(raw));
 	writer.bits(static_cast<uint32_t>(raw), 32);
 	writer.bits(static_cast<uint32_t>(raw >> 32), 32);
 }
 
-bool readSeconds(BitReader& reader, double& seconds) {
+bool readDouble(BitReader& reader, double& value) {
 	uint32_t low = 0;
 	uint32_t high = 0;
 	if (!reader.bits(low, 32) || !reader.bits(high, 32)) return false;
 	const uint64_t raw = (static_cast<uint64_t>(high) << 32) | low;
-	std::memcpy(&seconds, &raw, sizeof(seconds));
-	return std::isfinite(seconds);
+	std::memcpy(&value, &raw, sizeof(value));
+	return std::isfinite(value);
+}
+
+/** Copies `count` bits between a reader and a writer of ample size. */
+bool copyBits(BitReader& reader, BitWriter& writer, size_t count) {
+	while (count > 0) {
+		const auto part = static_cast<unsigned>(std::min<size_t>(count, 32));
+		uint32_t value = 0;
+		if (!reader.bits(value, part)) return false;
+		writer.bits(value, part);
+		count -= part;
+	}
+	return true;
+}
+
+void writeVector(BitWriter& writer, const Vector3& value) {
+	for (int axis = 0; axis < 3; axis++) writer.f32(value[axis]);
+}
+
+bool readVector(BitReader& reader, Vector3& value) {
+	return reader.f32(value.x) && reader.f32(value.y) && reader.f32(value.z) &&
+		   std::isfinite(value.x + value.y + value.z);
+}
+
+void writeState(BitWriter& writer, const CharacterState& state) {
+	for (int axis = 0; axis < 3; axis++) writeDouble(writer, state.position[axis]);
+	for (int part = 0; part < 4; part++) writer.f32(state.rotation[part]);
+	writeVector(writer, state.velocity);
+	writeVector(writer, state.knockback);
+}
+
+bool readState(BitReader& reader, CharacterState& state) {
+	for (int axis = 0; axis < 3; axis++) {
+		if (!readDouble(reader, state.position[axis])) return false;
+	}
+	for (int part = 0; part < 4; part++) {
+		if (!reader.f32(state.rotation[part])) return false;
+	}
+	const float length = glm::length(state.rotation);
+	return std::fabs(length - 1.0f) < 0.01f && readVector(reader, state.velocity) &&
+		   readVector(reader, state.knockback);
+}
+
+template <typename T>
+T* findComponent(WorldObject& object) {
+	for (const auto& component : object.getComponents()) {
+		if (auto* found = dynamic_cast<T*>(component.get())) return found;
+	}
+	return nullptr;
+}
+
+NetInput sample(NetworkInputComponent& source) {
+	NetInput input;
+	BitWriter writer(input.bytes.data(), input.bytes.size());
+	source._sample(writer);
+	if (writer.overflowed()) {
+		throw std::length_error("ReplicationSystem: a player input exceeds 32 bytes");
+	}
+	input.bitCount = static_cast<uint16_t>(writer.bitCount());
+	return input;
+}
+
+bool apply(NetworkInputComponent& target, const NetInput& input, float fixedDelta) {
+	BitReader reader(input.bytes.data(), input.bytes.size());
+	return target._apply(reader, fixedDelta);
 }
 
 bool skipBits(BitReader& reader, size_t count) {
@@ -52,14 +123,14 @@ bool skipBits(BitReader& reader, size_t count) {
 }
 
 /** The host decides where this object goes; local physics must not. */
-void followHost(WorldObject& object) {
+void followHost(WorldObject& object, bool predicted) {
 	for (const auto& component : object.getComponents()) {
 		if (auto* body = dynamic_cast<RigidBodyComponent*>(component.get())) {
 			if (body->getMotionType() == MotionType::Dynamic) {
 				body->setMotionType(MotionType::Kinematic);
 			}
 		} else if (auto* character = dynamic_cast<CharacterControllerComponent*>(component.get())) {
-			character->setSimulated(false);
+			character->setSimulated(predicted);
 		}
 	}
 }
@@ -82,8 +153,9 @@ void NetworkIdentityComponent::deinit() {
 }
 
 ReplicationSystem::ReplicationSystem(NetSession& session) : m_session(session) {
-	m_session.setReplicationHandler(
-			[this](const uint8_t* data, size_t size) { return receive(data, size); });
+	m_session.setReplicationHandler([this](uint32_t peerId, const uint8_t* data, size_t size) {
+		return receive(peerId, data, size);
+	});
 }
 
 ReplicationSystem::~ReplicationSystem() {
@@ -103,12 +175,14 @@ WorldObject* ReplicationSystem::find(uint32_t netId) const {
 void ReplicationSystem::_forget(uint32_t netId, const NetworkIdentityComponent& identity) {
 	const auto mirrored = m_mirrored.find(netId);
 	if (mirrored != m_mirrored.end() && mirrored->second.identity == &identity) {
+		m_steered.erase(std::remove(m_steered.begin(), m_steered.end(), netId), m_steered.end());
 		m_mirrored.erase(mirrored);
 		return;
 	}
 	const auto hosted = m_hosted.find(netId);
 	if (hosted == m_hosted.end() || hosted->second.identity != &identity) return;
 	m_hosted.erase(hosted);
+	m_steered.erase(std::remove(m_steered.begin(), m_steered.end(), netId), m_steered.end());
 	ByteWriter message;
 	message.u8(static_cast<uint8_t>(Message::Despawn));
 	message.u32(netId);
@@ -162,9 +236,11 @@ WorldObject* ReplicationSystem::spawn(const std::string& prefab, const WorldVect
 	object->setWorldRotation(rotation);
 	const uint32_t netId = m_nextNetId++;
 	Hosted& entity = m_hosted.try_emplace(netId, *object, prefab, ownerPeerId).first->second;
-	auto identity = _own_mk<NetworkIdentityComponent>(*this, netId, ownerPeerId, true);
+	auto identity = _own_mk<NetworkIdentityComponent>(
+			*this, netId, ownerPeerId, true, ownerPeerId == kHostPeerId);
 	entity.identity = identity.get();
 	object->addComponent(std::move(identity));
+	if (findComponent<NetworkInputComponent>(*object) != nullptr) m_steered.push_back(netId);
 	WorldObject* spawned = object.get();
 	m_scene->addChild(std::move(object));
 	return spawned;
@@ -184,6 +260,7 @@ void ReplicationSystem::despawn(WorldObject* object) {
 
 void ReplicationSystem::replicate(double nowSeconds, double tickSeconds) {
 	followSession();
+	if (m_session.role() == NetRole::Client) sendInputs();
 	if (m_session.role() != NetRole::Host) return;
 	updateClients();
 	if (m_clients.empty()) return;
@@ -194,6 +271,10 @@ void ReplicationSystem::replicate(double nowSeconds, double tickSeconds) {
 		settleDatagrams(peerId, client);
 		announce(peerId, client);
 		sendUpdates(peerId, client, nowSeconds);
+	}
+	for (const uint32_t netId : m_steered) {
+		Hosted& entity = m_hosted.at(netId);
+		if (entity.ownerPeerId != kHostPeerId) sendResult(entity.ownerPeerId, netId, entity);
 	}
 }
 
@@ -273,7 +354,7 @@ void ReplicationSystem::announce(uint32_t peerId, Client& client) {
 		message.u32(m_tick);
 		uint8_t state[8 + EntityState::kMaxBits / 8];
 		BitWriter writer(state, sizeof(state));
-		writeSeconds(writer, m_tickSeconds);
+		writeDouble(writer, m_tickSeconds);
 		for (size_t word = 0; word < entity.words.size(); word++) {
 			writer.bits(entity.words[word], entity.state.bits()[word]);
 		}
@@ -331,7 +412,7 @@ void ReplicationSystem::sendUpdates(uint32_t peerId, Client& client, double nowS
 		BitWriter writer(buffer, sizeof(buffer));
 		writer.bits(static_cast<uint32_t>(Message::Updates), 8);
 		writer.bits(m_tick, 32);
-		writeSeconds(writer, m_tickSeconds);
+		writeDouble(writer, m_tickSeconds);
 		Datagram datagram{m_tick, {}};
 		while (next != candidates.end() &&
 				writeUpdate(writer, next->netId, *next->entity, *next->view)) {
@@ -348,10 +429,182 @@ void ReplicationSystem::sendUpdates(uint32_t peerId, Client& client, double nowS
 	}
 }
 
+// --------------------------------------------------------------------- input
+
+void ReplicationSystem::beforeStep(float fixedDelta) {
+	m_fixedDelta = fixedDelta;
+	// Game code runs below and may spawn or remove objects.
+	const std::vector<uint32_t> steered = m_steered;
+	for (const uint32_t netId : steered) {
+		if (const auto hosted = m_hosted.find(netId); hosted != m_hosted.end()) {
+			steerHosted(netId, hosted->second, fixedDelta);
+		} else if (const auto own = m_mirrored.find(netId); own != m_mirrored.end()) {
+			steerMirrored(own->second, fixedDelta);
+		}
+	}
+}
+
+void ReplicationSystem::steerHosted(uint32_t netId, Hosted& entity, float fixedDelta) {
+	WorldObject& object = entity.state.object();
+	auto* input = findComponent<NetworkInputComponent>(object);
+	if (input == nullptr) return;
+	const uint32_t owner = entity.ownerPeerId;
+	if (owner == kHostPeerId) {
+		apply(*input, sample(*input), fixedDelta);
+		return;
+	}
+	NetInput taken[InputQueue::kMaxTaken];
+	const size_t count = entity.inputs.take(taken);
+	if (entity.inputs.starvedSteps() == kAbandonedSteps) {
+		auto* character = findComponent<CharacterControllerComponent>(object);
+		if (character != nullptr) character->setMoveVelocity(Vector3(0.0f));
+	}
+	for (size_t index = 0; index < count; index++) {
+		if (!apply(*input, taken[index], fixedDelta)) {
+			m_session.kick(owner, "invalid input");
+			return;
+		}
+		if (m_hosted.count(netId) == 0) return;	 // its own input removed it
+	}
+}
+
+void ReplicationSystem::steerMirrored(Mirrored& entity, float fixedDelta) {
+	WorldObject& object = entity.state.object();
+	auto* input = findComponent<NetworkInputComponent>(object);
+	if (input == nullptr) return;
+	const NetInput sampled = sample(*input);
+	entity.prediction->begin(sampled);
+	// Without a character nothing could undo a wrong guess, so the host decides.
+	if (findComponent<CharacterControllerComponent>(object) != nullptr) {
+		apply(*input, sampled, fixedDelta);
+	}
+}
+
+void ReplicationSystem::afterStep() {
+	for (const uint32_t netId : m_steered) {
+		const auto entry = m_mirrored.find(netId);
+		if (entry == m_mirrored.end()) continue;
+		Mirrored& entity = entry->second;
+		auto* character = findComponent<CharacterControllerComponent>(entity.state.object());
+		if (character != nullptr) entity.prediction->finish(*character, m_fixedDelta);
+	}
+}
+
+void ReplicationSystem::sendInputs() {
+	for (const uint32_t netId : m_steered) {
+		const auto entry = m_mirrored.find(netId);
+		if (entry == m_mirrored.end()) continue;
+		const auto& pending = entry->second.prediction->pending();
+		if (pending.empty()) continue;
+		const size_t count = std::min(pending.size(), kInputsPerDatagram);
+		uint8_t buffer[NetSession::kMaxUnreliable];
+		BitWriter writer(buffer, sizeof(buffer));
+		writer.bits(static_cast<uint32_t>(Message::Inputs), 8);
+		writer.varU32(netId);
+		writer.bits(pending.back().sequence, 32);
+		writer.bits(static_cast<uint32_t>(count - 1), kInputCountBits);
+		NetInput previous;
+		for (auto step = pending.end() - static_cast<std::ptrdiff_t>(count); step != pending.end();
+				++step) {
+			const bool repeated = step->input == previous;
+			writer.boolean(repeated);
+			if (repeated) continue;
+			writer.bits(step->input.bitCount, kInputSizeBits);
+			BitReader reader(step->input.bytes.data(), step->input.bytes.size());
+			copyBits(reader, writer, step->input.bitCount);
+			previous = step->input;
+		}
+		m_session.sendReplication(kHostPeerId, NetChannel::Unreliable, buffer, writer.byteCount());
+	}
+}
+
+bool ReplicationSystem::receiveInputs(uint32_t peerId, const uint8_t* data, size_t size) {
+	BitReader reader(data, size);
+	uint32_t netId = 0;
+	uint32_t newest = 0;
+	uint32_t count = 0;
+	if (!reader.varU32(netId) || !reader.bits(newest, 32) || !reader.bits(count, kInputCountBits) ||
+			newest <= count) {
+		return false;
+	}
+	const auto entry = m_hosted.find(netId);
+	// An object despawned meanwhile, or somebody else's: not theirs to steer.
+	const bool allowed = entry != m_hosted.end() && entry->second.ownerPeerId == peerId;
+	NetInput input;
+	for (uint32_t behind = count + 1; behind-- > 0;) {
+		bool repeated = false;
+		if (!reader.boolean(repeated)) return false;
+		if (!repeated) {
+			uint32_t bitCount = 0;
+			input = NetInput();
+			BitWriter writer(input.bytes.data(), input.bytes.size());
+			if (!reader.bits(bitCount, kInputSizeBits) || bitCount > NetInput::kMaxBytes * 8 ||
+					!copyBits(reader, writer, bitCount)) {
+				return false;
+			}
+			input.bitCount = static_cast<uint16_t>(bitCount);
+		}
+		if (allowed) entry->second.inputs.push(newest - behind, input);
+	}
+	return reader.exhausted();
+}
+
+void ReplicationSystem::sendResult(uint32_t peerId, uint32_t netId, Hosted& entity) {
+	const std::pair<uint32_t, uint32_t> progress{
+			entity.inputs.lastTaken(), entity.inputs.starvedSteps()};
+	if (progress.first == 0 || progress == entity.reported) return;
+	entity.reported = progress;
+	uint8_t buffer[NetSession::kMaxUnreliable];
+	BitWriter writer(buffer, sizeof(buffer));
+	writer.bits(static_cast<uint32_t>(Message::Result), 8);
+	writer.varU32(netId);
+	writer.bits(m_tick, 32);
+	writer.bits(progress.first, 32);
+	const auto* character = findComponent<CharacterControllerComponent>(entity.state.object());
+	writer.boolean(character != nullptr);
+	if (character != nullptr) writeState(writer, character->saveState());
+	m_session.sendReplication(peerId, NetChannel::Unreliable, buffer, writer.byteCount());
+}
+
+bool ReplicationSystem::receiveResult(const uint8_t* data, size_t size) {
+	BitReader reader(data, size);
+	uint32_t netId = 0;
+	uint32_t tick = 0;
+	uint32_t sequence = 0;
+	bool hasState = false;
+	CharacterState state;
+	if (!reader.varU32(netId) || !reader.bits(tick, 32) || !reader.bits(sequence, 32) ||
+			!reader.boolean(hasState) || (hasState && !readState(reader, state)) ||
+			!reader.exhausted()) {
+		return false;
+	}
+	const auto entry = m_mirrored.find(netId);
+	if (entry == m_mirrored.end() || !entry->second.prediction) return true;
+	Mirrored& entity = entry->second;
+	if (tick <= entity.confirmedTick) return true;	// overtaken by a newer result
+	entity.confirmedTick = tick;
+	WorldObject& object = entity.state.object();
+	auto* character = findComponent<CharacterControllerComponent>(object);
+	auto* input = findComponent<NetworkInputComponent>(object);
+	if (!hasState || character == nullptr || input == nullptr) {
+		entity.prediction->acknowledge(sequence);
+	} else if (entity.prediction->reconcile(sequence, state, *input, *character, m_fixedDelta)) {
+		m_corrections++;
+	}
+	return true;
+}
+
 // -------------------------------------------------------------------- client
 
-std::string ReplicationSystem::receive(const uint8_t* data, size_t size) {
+std::string ReplicationSystem::receive(uint32_t peerId, const uint8_t* data, size_t size) {
 	followSession();
+	if (m_session.role() == NetRole::Client) return receiveFromHost(data, size);
+	const bool valid = size > 0 && data[0] == static_cast<uint8_t>(Message::Inputs) &&
+					   receiveInputs(peerId, data + 1, size - 1);
+	return valid ? "" : "invalid input";
+}
+
+std::string ReplicationSystem::receiveFromHost(const uint8_t* data, size_t size) {
 	const std::string malformed = "invalid replication data";
 	if (size == 0) return malformed;
 	switch (static_cast<Message>(data[0])) {
@@ -361,6 +614,10 @@ std::string ReplicationSystem::receive(const uint8_t* data, size_t size) {
 			return receiveSpawn(data + 1, size - 1);
 		case Message::Despawn:
 			return receiveDespawn(data + 1, size - 1) ? "" : malformed;
+		case Message::Result:
+			return receiveResult(data + 1, size - 1) ? "" : malformed;
+		case Message::Inputs:
+			break;
 	}
 	return malformed;
 }
@@ -388,7 +645,7 @@ std::string ReplicationSystem::receiveSpawn(const uint8_t* data, size_t size) {
 	if (entity.state.layoutHash() != hash) return "prefab '" + prefab + "' differs from the host's";
 	BitReader reader(data + (size - header.remaining()), header.remaining());
 	double tickSeconds = 0.0;
-	if (!readSeconds(reader, tickSeconds)) return malformed;
+	if (!readDouble(reader, tickSeconds)) return malformed;
 	entity.words.resize(bits.size());
 	for (size_t word = 0; word < bits.size(); word++) {
 		if (!reader.bits(entity.words[word], bits[word])) return malformed;
@@ -399,12 +656,18 @@ std::string ReplicationSystem::receiveSpawn(const uint8_t* data, size_t size) {
 		return malformed;
 	}
 	applyPose(*object, pose);
-	followHost(*object);
+	const bool locallyOwned = owner == m_session.localPeerId();
+	const bool steered = findComponent<NetworkInputComponent>(*object) != nullptr;
+	followHost(*object, steered && locallyOwned);
+	if (steered && locallyOwned) {
+		entity.prediction = std::make_unique<PredictedMotion>();
+		m_steered.push_back(netId);
+	}
 	entity.motion.push(tickSeconds, pose);
 	entity.tick = tick;
 	m_newestNetId = netId;
 
-	auto identity = _own_mk<NetworkIdentityComponent>(*this, netId, owner, false);
+	auto identity = _own_mk<NetworkIdentityComponent>(*this, netId, owner, false, locallyOwned);
 	entity.identity = identity.get();
 	object->addComponent(std::move(identity));
 	Mirrored& stored = m_mirrored.emplace(netId, std::move(entity)).first->second;
@@ -435,7 +698,7 @@ bool ReplicationSystem::receiveUpdates(const uint8_t* data, size_t size) {
 	BitReader reader(data, size);
 	uint32_t tick = 0;
 	double tickSeconds = 0.0;
-	if (!reader.bits(tick, 32) || !readSeconds(reader, tickSeconds)) return false;
+	if (!reader.bits(tick, 32) || !readDouble(reader, tickSeconds)) return false;
 	while (reader.remainingBits() >= 8) {
 		uint32_t netId = 0;
 		uint32_t length = 0;
@@ -458,13 +721,7 @@ bool ReplicationSystem::receiveUpdates(const uint8_t* data, size_t size) {
 			if (++m_earlyCount > kMaxEarlyUpdates) return false;
 			EarlyUpdate update{tick, tickSeconds, length, std::vector<uint8_t>((length + 7) / 8)};
 			BitWriter writer(update.bytes.data(), update.bytes.size());
-			for (size_t left = length; left > 0;) {
-				const auto count = static_cast<unsigned>(std::min<size_t>(left, 32));
-				uint32_t value = 0;
-				if (!reader.bits(value, count)) return false;
-				writer.bits(value, count);
-				left -= count;
-			}
+			if (!copyBits(reader, writer, length)) return false;
 			m_early[netId].push_back(std::move(update));
 		}
 		if (reader.remainingBits() != end) return false;
@@ -511,7 +768,13 @@ void ReplicationSystem::present() {
 	m_serverSeconds = server;
 	for (auto& [netId, entity] : m_mirrored) {
 		NetPose pose;
-		if (entity.motion.sample(m_shownSeconds, pose)) applyPose(entity.state.object(), pose);
+		if (!entity.motion.sample(m_shownSeconds, pose)) continue;
+		WorldObject& object = entity.state.object();
+		if (entity.prediction && findComponent<CharacterControllerComponent>(object) != nullptr) {
+			pose.position = object.getWorldPosition();
+			pose.rotation = object.getWorldRotation();
+		}
+		applyPose(object, pose);
 	}
 }
 

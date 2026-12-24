@@ -27,6 +27,11 @@ add_library(
   replication/SnapshotInterpolator.h
   replication/SnapshotInterpolator.cpp
   replication/NetworkIdentityComponent.h
+  replication/NetworkInputComponent.h
+  replication/InputQueue.h
+  replication/InputQueue.cpp
+  replication/PredictedMotion.h
+  replication/PredictedMotion.cpp
   replication/ReplicationSystem.h
   replication/ReplicationSystem.cpp
   session/NetClock.h

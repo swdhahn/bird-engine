@@ -15,9 +15,13 @@ class ReplicationSystem;
  */
 class NetworkIdentityComponent : public Component {
    public:
-	NetworkIdentityComponent(
-			ReplicationSystem& system, uint32_t netId, uint32_t ownerPeerId, bool authority)
-		: m_system(&system), m_netId(netId), m_ownerPeerId(ownerPeerId), m_authority(authority) {}
+	NetworkIdentityComponent(ReplicationSystem& system, uint32_t netId, uint32_t ownerPeerId,
+			bool authority, bool locallyOwned)
+		: m_system(&system),
+		  m_netId(netId),
+		  m_ownerPeerId(ownerPeerId),
+		  m_authority(authority),
+		  m_locallyOwned(locallyOwned) {}
 
 	/** Also covers objects destroyed before they entered a scene. */
 	~NetworkIdentityComponent() override {
@@ -44,6 +48,11 @@ class NetworkIdentityComponent : public Component {
 		return m_authority;
 	}
 
+	/** True on the machine of the player this object belongs to. */
+	bool isLocallyOwned() const {
+		return m_locallyOwned;
+	}
+
 	/** Engine-internal: the system is being destroyed first. */
 	void _detach() {
 		m_system = nullptr;
@@ -54,6 +63,7 @@ class NetworkIdentityComponent : public Component {
 	uint32_t m_netId;
 	uint32_t m_ownerPeerId;
 	bool m_authority;
+	bool m_locallyOwned;
 };
 
 }  // namespace bird

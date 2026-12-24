@@ -207,10 +207,18 @@ void Application::tick() {
 			const float fixedStep = m_physicsClock.getStep();
 			for (int step = 0; step < physicsSteps; step++) {
 				m_physicsClock.beginStep();
+				m_networkSystem->replication().beforeStep(fixedStep);
 				m_processableScripts.forEach([fixedStep](ProcessScriptComponent& s) {
 					s.physicsProcess(fixedStep);
 				});
 				m_physicsServer->step(fixedStep);
+				m_networkSystem->replication().afterStep();
+			}
+			// Now, so that a camera script follows this frame's positions.
+			if (m_physicsInterpolation) {
+				for (PhysicsWorld* world : m_physicsServer->getWorlds()) {
+					world->_setInterpolationAlpha(m_physicsClock.getAlpha());
+				}
 			}
 		}
 		if (m_physicsDebugDraw && m_graphicsPipeline) {

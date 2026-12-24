@@ -76,10 +76,11 @@ class NetSession {
 			uint32_t peerId, NetChannel channel, const uint8_t* data, size_t size)>;
 
 	/**
-	 * Receives replication data from the host. Returns why the session must
-	 * end, or an empty string.
+	 * Receives replication data. Returns an empty string, or why the link to
+	 * that peer must end: a host removes the player, a client leaves.
 	 */
-	using ReplicationHandler = std::function<std::string(const uint8_t* data, size_t size)>;
+	using ReplicationHandler =
+			std::function<std::string(uint32_t peerId, const uint8_t* data, size_t size)>;
 
 	/** Largest tag of an unreliable message. */
 	static constexpr uint32_t kMaxTag = 0x7fffffff;
@@ -130,8 +131,9 @@ class NetSession {
 			uint32_t tag = 0);
 
 	/**
-	 * Host only: sends replication data to a joined client. Separate from game
-	 * messages in both its handler and its tags. Otherwise like send().
+	 * Sends replication data between the host and a joined client. Separate from
+	 * game messages in both its handler and its tags. Otherwise like send(), but
+	 * never delivered locally.
 	 * @throws std::invalid_argument when the size or the tag is out of range.
 	 */
 	void sendReplication(uint32_t peerId, NetChannel channel, const uint8_t* data, size_t size,

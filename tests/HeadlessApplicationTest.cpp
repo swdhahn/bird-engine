@@ -10,6 +10,7 @@
 #include "Application.h"
 #include "ApplicationConfig.h"
 #include "events/EventBus.h"
+#include "physics/PhysicsWorld.h"
 #include "platform/Clock.h"
 #include "renders/generic/Texture.h"
 #include "scene/Scene.h"
@@ -22,6 +23,9 @@ namespace {
 /** Records what a game script observes on a machine without graphics. */
 struct Observations {
 	int steps = 0;
+	int frames = 0;
+	/** Frames whose script saw the interpolation factor of an earlier frame. */
+	int staleFrames = 0;
 	uint64_t lastTick = 0;
 	NetRole roleAtInit = NetRole::Offline;
 	std::vector<std::string> events;
@@ -41,6 +45,11 @@ class ProbeScript : public ProcessScript<Scene> {
 	void physicsProcess(float) override {
 		m_seen.steps++;
 		m_seen.lastTick = m_app.getPhysicsClock().getTick();
+	}
+	void process(float) override {
+		m_seen.frames++;
+		const float alpha = object()->getPhysicsWorld()->getInterpolationAlpha();
+		if (alpha != m_app.getPhysicsClock().getAlpha()) m_seen.staleFrames++;
 	}
 
    private:
@@ -119,6 +128,21 @@ TEST(HeadlessApplication, HostsWithoutGraphicsEvenWhilePaused) {
 	client.close();
 	EXPECT_TRUE(runUntil(app, client, [&] { return seen.events.size() == 2; }));
 	EXPECT_EQ(seen.events, (std::vector<std::string>{"net.peer_joined", "net.peer_left"}));
+	app.deinit();
+}
+
+TEST(HeadlessApplication, ScriptsSeeTheInterpolationOfTheirFrame) {
+	ApplicationConfig config;
+	config.headless = true;
+	Application app(config);
+	Observations seen;
+	app.start(new EntryScript(app, seen));
+	for (int frame = 0; frame < 20; frame++) {
+		platform::sleep(0.003);
+		app.tick();
+	}
+	EXPECT_GE(seen.frames, 20);
+	EXPECT_LE(seen.staleFrames, 1) << "only the frame that creates the physics world";
 	app.deinit();
 }
 

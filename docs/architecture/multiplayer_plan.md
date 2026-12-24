@@ -8,7 +8,9 @@
   time scale, `NetworkSystem` in the frame loop, and the headless `--server` mode. `NetInput` moves
   to Phase 4, where prediction first consumes it.
 - [x] Phase 3: replicated component fields and `ReplicationSystem`, with the departures listed there
-- [ ] Phases 4 to 6
+- [x] Phase 4, item 1: player input and prediction of characters
+- [ ] Phase 4, item 2: remote calls
+- [ ] Phases 5 and 6
 
 ## Context
 
@@ -339,6 +341,18 @@ scene after the spawn; relevancy by distance (Phase 6); and changing scenes duri
    rewind and replay of the owned `CharacterControllerComponent` (new `saveState`/`restoreState`/
    `simulate(dt)` on that component), visual error smoothing.
 2. `RpcRegistry` with targets, channels, ownership validation, rate limits.
+
+Item 1 is built as follows:
+
+- A component derived from `PlayerInputComponent<Input>` samples the owner's devices and simulates one
+  step's input. Prediction happens when the object also has a `CharacterControllerComponent`; rigid
+  bodies and vehicles accept input but are not predicted, so their owner sees a round trip of delay.
+- Every datagram repeats the last eight inputs. The host queues them (`InputQueue`) and consumes one
+  per step, so sending more inputs than real time allows grants no meaningful speed.
+- The host answers with the input it reached and the exact character state. `PredictedMotion` compares,
+  and on a difference restores that state and repeats the later steps. The drawn position glides to
+  the corrected one; `getInterpolatedPosition()`, which a camera should follow, includes the glide.
+- The client never slows or hastens its clock; the queue on the host absorbs drift instead.
 
 ### Phase 5: Script surface and documentation
 

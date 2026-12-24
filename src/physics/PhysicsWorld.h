@@ -191,6 +191,8 @@ class PhysicsWorld {
 	void interpolate(float alpha);
 	/** The alpha last passed to interpolate() (1 before any). */
 	float getInterpolationAlpha() const;
+	/** Sets the blend that interpolated positions use, without drawing anything. */
+	void _setInterpolationAlpha(float alpha);
 
 	/** Engine-internal. */
 	PhysicsWorldImpl& _impl() { return *m_impl; }

@@ -470,7 +470,7 @@ TEST_F(NetReplication, SurvivesDamagedData) {
 	std::vector<std::vector<uint8_t>> genuine;
 	{
 		Machine& spy = add();
-		spy.system.session().setReplicationHandler([&](const uint8_t* data, size_t size) {
+		spy.system.session().setReplicationHandler([&](uint32_t, const uint8_t* data, size_t size) {
 			genuine.emplace_back(data, data + size);
 			return std::string();
 		});

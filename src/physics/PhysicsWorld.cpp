@@ -238,13 +238,7 @@ void PhysicsWorld::step(float fixedDelta) {
 	for (RigidBodyComponent* body : impl.bodies) body->_preStep(fixedDelta);
 	impl.interpolants.clear();
 	for (CharacterControllerComponent* character : impl.characters) {
-		WorldObject* object = character->world_object();
-		const WorldVector3 before = object->getWorldPosition();
-		const Quaternion rotation = object->getWorldRotation();
 		character->_step(fixedDelta);
-		impl.interpolants.push_back({character->_innerBodyId(), before,
-									 object->getWorldPosition(), rotation, rotation,
-									 object->getTransformRevision()});
 	}
 
 	const JPH::EPhysicsUpdateError error =
@@ -664,7 +658,8 @@ void PhysicsWorld::debugDraw(DebugDrawList& out, const PhysicsDebugSettings& set
 
 void PhysicsWorld::interpolate(float alpha) {
 	PhysicsWorldImpl& impl = *m_impl;
-	impl.alpha = glm::clamp(alpha, 0.0f, 1.0f);
+	_setInterpolationAlpha(alpha);
+	for (CharacterControllerComponent* character : impl.characters) character->_interpolate();
 	for (const auto& pose : impl.interpolants) {
 		const Endpoint endpoint = resolve(impl, pose.id);
 		if (!endpoint) continue;
@@ -676,6 +671,10 @@ void PhysicsWorld::interpolate(float alpha) {
 			glm::slerp(pose.previousRotation, pose.rotation, impl.alpha) * object->getLocalRotation();
 		object->_setRenderPose(position, rotation);
 	}
+}
+
+void PhysicsWorld::_setInterpolationAlpha(float alpha) {
+	m_impl->alpha = glm::clamp(alpha, 0.0f, 1.0f);
 }
 
 float PhysicsWorld::getInterpolationAlpha() const {

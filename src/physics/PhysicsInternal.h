@@ -280,7 +280,7 @@ struct PhysicsWorldImpl {
 
 	/** A pose before and after the last step, for render interpolation. */
 	struct Interpolant {
-		uint32_t id;  // body ID, or a character's inner body ID
+		uint32_t id;
 		Vector3 previousPosition, position;
 		Quaternion previousRotation, rotation;
 		uint64_t revision;	// object revision after the step (edits cancel)

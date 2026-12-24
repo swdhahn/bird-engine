@@ -22,7 +22,9 @@ class QuantizedRange {
 	/** @throws std::invalid_argument for a non-finite or empty range, or one above 32 bits. */
 	QuantizedRange(float minimum, float maximum, float precision)
 		: m_minimum(minimum), m_span(static_cast<double>(maximum) - minimum) {
-		const double steps = std::ceil(m_span / precision);
+		// A decimal precision such as 0.01f is slightly off as a float. Without
+		// the tolerance, -1 to 1 would get 201 steps and no exact zero.
+		const double steps = std::ceil(m_span / precision * (1.0 - 1.0e-6));
 		if (!std::isfinite(minimum) || !std::isfinite(maximum) || !(precision > 0.0f) ||
 				!(m_span > 0.0) || !(steps <= 4294967295.0)) {
 			throw std::invalid_argument("QuantizedRange: invalid range or precision");

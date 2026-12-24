@@ -348,6 +348,12 @@ void NetSession::dispatchOnHost(Peer& peer, uint8_t kind, NetChannel channel, co
 		if (size > 0 && m_handler) m_handler(peer.id, channel, data, size);
 		return;
 	}
+	if (kind == static_cast<uint8_t>(Envelope::Replication)) {
+		if (!m_replicationHandler) return;
+		const std::string failure = m_replicationHandler(peer.id, data, size);
+		if (!failure.empty()) beginClosing(peer, failure, nowSeconds);
+		return;
+	}
 	if (kind == static_cast<uint8_t>(Envelope::ClockPing)) {
 		ByteReader reader(data, size);
 		uint64_t sentAt = 0;
@@ -450,7 +456,7 @@ void NetSession::dispatchOnClient(Peer& peer, uint8_t kind, NetChannel channel, 
 			return;
 		case Envelope::Replication:
 			if (!m_admitted || !m_replicationHandler || m_pendingEnd.has_value()) return;
-			text = m_replicationHandler(data, size);
+			text = m_replicationHandler(kHostPeerId, data, size);
 			if (!text.empty()) m_pendingEnd = text;
 			return;
 		case Envelope::Welcome: {
@@ -617,7 +623,7 @@ void NetSession::send(
 void NetSession::sendReplication(
 		uint32_t peerId, NetChannel channel, const uint8_t* data, size_t size, uint32_t tag) {
 	requireSendable(channel, data, size, tag);
-	if (m_role != NetRole::Host) return;
+	if (!active()) return;
 	transmit(peerId, static_cast<uint8_t>(Envelope::Replication), channel, data, size,
 			tag == 0 ? 0 : tag | kReplicationTag);
 }
