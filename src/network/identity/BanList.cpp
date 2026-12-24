@@ -1,33 +1,20 @@
 #include "BanList.h"
 
 #include <algorithm>
-#include <filesystem>
-#include <fstream>
-#include <sstream>
 #include <stdexcept>
 #include <utility>
 
-#include "../../serialization/Json.h"
-#include "../NetErrors.h"
-#include "../crypto/PrivateFile.h"
+#include "PrivateList.h"
 
 namespace bird {
 namespace {
 
-std::string textField(const JsonValue& entry, const char* key) {
-	const JsonValue* value = entry.find(key);
-	if (value == nullptr) return "";
-	if (!value->isString()) throw std::invalid_argument(std::string(key) + " must be a string");
-	return value->asString();
-}
-
 Ban parseBan(const JsonValue& entry) {
-	if (!entry.isObject()) throw std::invalid_argument("every ban must be an object");
 	Ban ban;
-	ban.playerId = textField(entry, "playerId");
-	ban.address = textField(entry, "address");
-	ban.name = textField(entry, "name");
-	ban.reason = textField(entry, "reason");
+	ban.playerId = privateList::textField(entry, "playerId");
+	ban.address = privateList::textField(entry, "address");
+	ban.name = privateList::textField(entry, "name");
+	ban.reason = privateList::textField(entry, "reason");
 	if (const JsonValue* until = entry.find("until")) {
 		const double seconds = until->isNumber() ? until->asDouble() : -1.0;
 		// Beyond 2^53, a double no longer holds every whole second.
@@ -49,27 +36,11 @@ bool ended(const Ban& ban, int64_t nowSeconds) {
 }  // namespace
 
 BanList::BanList(std::string path) : m_path(std::move(path)) {
-	if (!m_path.empty() && std::filesystem::exists(m_path)) load();
-}
-
-void BanList::load() {
-	std::ifstream input(m_path, std::ios::binary);
-	std::ostringstream text;
-	text << input.rdbuf();
-	if (!input) throw NetError("BanList: cannot read " + m_path);
-	std::string error;
-	const std::optional<JsonValue> document = JsonValue::parse(text.str(), &error);
-	try {
-		if (!document) throw std::invalid_argument(error);
-		if (!document->isArray()) throw std::invalid_argument("expected a list");
-		for (const JsonValue& entry : document->asArray()) m_bans.push_back(parseBan(entry));
-	} catch (const std::invalid_argument& problem) {
-		throw NetError("BanList: malformed file " + m_path + ": " + problem.what());
-	}
+	privateList::load(
+			m_path, [this](const JsonValue& entry) { m_bans.push_back(parseBan(entry)); });
 }
 
 void BanList::save() const {
-	if (m_path.empty()) return;
 	JsonValue document = JsonValue::array();
 	for (const Ban& ban : m_bans) {
 		JsonValue entry = JsonValue::object();
@@ -80,23 +51,7 @@ void BanList::save() const {
 		entry.set("until", ban.until);
 		document.pushBack(std::move(entry));
 	}
-	const std::string text = document.dump(2);
-	// Replacing the file in one step keeps the old list if writing fails.
-	const std::string temporary = m_path + ".tmp";
-	std::error_code error;
-	std::filesystem::remove(temporary, error);	// left behind by a crash
-	std::optional<PrivateFile> file =
-			PrivateFile::create(temporary, PrivateAccess::OwnerAndAdministrators);
-	if (!file) throw NetError("BanList: cannot write " + temporary);
-	try {
-		file->write(text.data(), text.size());
-	} catch (...) {
-		file->discard();
-		throw;
-	}
-	file.reset();
-	std::filesystem::rename(temporary, m_path, error);
-	if (error) throw NetError("BanList: cannot replace " + m_path);
+	privateList::save(m_path, document);
 }
 
 std::optional<Ban> BanList::find(

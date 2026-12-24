@@ -62,6 +62,13 @@ struct ServerSettings {
 	/** File of bans; empty keeps them for the session. loadFile() never leaves this empty. */
 	std::string banFile;
 	/**
+	 * Admits nobody but the players of `whitelistFile`, whatever password they
+	 * know; see NetSession::allow(). Guests, who prove nothing, stay outside.
+	 */
+	bool whitelist = false;
+	/** File of admitted players; empty keeps them for the session, as with `banFile`. */
+	std::string whitelistFile;
+	/**
 	 * Seconds for which a player whose link failed keeps their place, objects,
 	 * and peer id; 0 ends all three at once. Guests are never recognized.
 	 */
@@ -96,7 +103,8 @@ struct ServerSettings {
 	/**
 	 * Reads a settings file. Without an `identityFile`, the key is kept beside
 	 * the settings: `server.json` uses `server.key`. Likewise, bans without a
-	 * `banFile` go to `server.bans.json`.
+	 * `banFile` go to `server.bans.json`, and admitted players without a
+	 * `whitelistFile` to `server.whitelist.json`.
 	 * @param defaultPort Applies when the document names none.
 	 * @throws std::runtime_error when the file cannot be read.
 	 * @throws std::invalid_argument when the document is invalid.

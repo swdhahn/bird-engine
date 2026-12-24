@@ -30,6 +30,7 @@ class EventBus;
  * - `net.peer_returned`: `peerId`, `name`.
  * - `net.peer_left`: `peerId`, `reason`, `playerId`.
  * - `net.notice`: `text`. The host addresses everybody.
+ * - `net.peer_refused`: `name`, `playerId`. Not on the host's whitelist.
  *
  * LevelSystem adds the events of level changes.
  */

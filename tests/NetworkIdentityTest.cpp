@@ -17,6 +17,7 @@
 #include "network/NetErrors.h"
 #include "network/NetworkSystem.h"
 #include "network/identity/BanList.h"
+#include "network/identity/Whitelist.h"
 #include "network/identity/DeviceIdentity.h"
 #include "network/replication/NetworkIdentityComponent.h"
 #include "network/socket/MemoryHub.h"
@@ -275,6 +276,36 @@ TEST(BanListTest, AnIPv6BanCoversTheWholeNetwork) {
 	EXPECT_FALSE(bans.find("", NetEndpoint::parse("2001:db8:1:3::5", 1), 0));
 }
 
+TEST(WhitelistTest, KnowsPlayersByIdentityAlone) {
+	const TemporaryFolder folder;
+	const std::string path = folder.file("server.whitelist.json");
+	{
+		Whitelist list(path);
+		for (const char* id : {"", "Ada", ":a", "device:", "device:\n"}) {
+			EXPECT_THROW(list.add({id, "Ada"}), std::invalid_argument) << id;
+		}
+		EXPECT_THROW(list.add({"device:a", "A\nda"}), std::invalid_argument);
+		list.add({"device:a", "Ada"});
+		list.add({"device:b", ""});
+		list.add({"device:a", "Ada L."});
+	}
+	Whitelist list(path);
+	ASSERT_EQ(list.entries().size(), 2u);
+	EXPECT_EQ(list.entries()[0].name, "Ada L.");
+	EXPECT_TRUE(list.contains("device:a"));
+	EXPECT_FALSE(list.contains("Ada L."));
+	EXPECT_FALSE(list.contains("")) << "a guest";
+	EXPECT_TRUE(list.remove("device:a"));
+	EXPECT_FALSE(list.remove("device:a"));
+	EXPECT_FALSE(Whitelist(path).contains("device:a"));
+
+	for (const char* text : {"", "{}", "[1]", "[{}]", R"([{"playerId":"Ada"}])",
+				 R"([{"playerId":"device:a","name":1}])"}) {
+		std::ofstream(path, std::ios::trunc) << text;
+		EXPECT_THROW(Whitelist{path}, NetError) << text;
+	}
+}
+
 TEST_F(NetIdentityTest, AReturningPlayerResumesTheSamePlace) {
 	Machine& server = add(kBadLink);
 	server.session().host(settings);
@@ -462,6 +493,58 @@ TEST_F(NetIdentityTest, BansNameAPersonOrAnAddress) {
 	EXPECT_EQ(guest.ending, "banned");
 	EXPECT_FALSE(server.session().bans().at(0).address.empty());
 	EXPECT_GT(server.session().bans().at(0).until, 0);
+}
+
+TEST_F(NetIdentityTest, AWhitelistAdmitsNobodyElse) {
+	const TemporaryFolder folder;
+	settings.whitelist = true;
+	settings.whitelistFile = folder.file("whitelist.json");
+	settings.identityFile = folder.file("server.key");
+	settings.allowGuests = true;
+	const auto device = std::make_shared<DeviceIdentity>();
+	Machine& server = add();
+	server.session().host(settings);
+	std::vector<std::string> refused;
+	server.events.subscribe("net.peer_refused", [&](const EventPayload& payload) {
+		refused.push_back(payload.getString("playerId"));
+	});
+	Machine& client = join(server, device);
+	run(2.0);
+	EXPECT_EQ(client.ending, "not on the whitelist");
+	EXPECT_EQ(server.session().roster().size(), 1u) << "a stranger never entered";
+	ASSERT_EQ(refused.size(), 1u);
+	EXPECT_EQ(refused[0].rfind("device:", 0), 0u);
+
+	Machine& guest = add();
+	JoinSettings anonymous = request(server);
+	anonymous.identityProvider.clear();
+	guest.session().join(anonymous);
+	run(1.0);
+	EXPECT_EQ(guest.ending, "not on the whitelist");
+	EXPECT_EQ(refused.size(), 1u) << "a guest has no id to approve";
+
+	EXPECT_THROW(client.session().allow(refused[0], "Ada"), std::logic_error);
+	server.session().allow(refused[0], "Ada");
+	server.session().close();
+	server.session().host(settings);  // the list outlives a restart
+	client.ending.clear();
+	client.session().join(request(server));
+	run(2.0);
+	ASSERT_TRUE(client.session().active()) << client.ending;
+	EXPECT_EQ(server.session().allowed().at(0).name, "Ada");
+
+	// Neither another device nor a place still held opens the door.
+	Machine& impostor = join(server);
+	run(2.0);
+	EXPECT_EQ(impostor.ending, "not on the whitelist");
+	EXPECT_TRUE(server.session().disallow(refused[0]));
+	EXPECT_FALSE(server.session().disallow(refused[0]));
+	EXPECT_TRUE(client.session().active()) << "applies from the next arrival";
+	client.running = false;	 // its place is held
+	run(3.0);
+	Machine& again = join(server, device);
+	run(2.0);
+	EXPECT_EQ(again.ending, "not on the whitelist");
 }
 
 TEST_F(NetIdentityTest, ServersChooseWhomTheyTrust) {

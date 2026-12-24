@@ -82,6 +82,8 @@ ServerSettings ServerSettings::fromJson(const std::string& text, uint16_t defaul
 	settings.dedicated = requireBool(*parsed, "dedicated", settings.dedicated);
 	settings.allowGuests = requireBool(*parsed, "allowGuests", settings.allowGuests);
 	settings.banFile = requireString(*parsed, "banFile", settings.banFile);
+	settings.whitelist = requireBool(*parsed, "whitelist", settings.whitelist);
+	settings.whitelistFile = requireString(*parsed, "whitelistFile", settings.whitelistFile);
 	settings.publicListing = requireBool(*parsed, "publicListing", settings.publicListing);
 	settings.directory = requireString(*parsed, "directory", settings.directory);
 	if (const JsonValue* providers = field(*parsed, "identityProviders")) {
@@ -161,6 +163,8 @@ std::string ServerSettings::toJson() const {
 	object.set("identityProviders", std::move(providers));
 	object.set("allowGuests", allowGuests);
 	object.set("banFile", banFile);
+	object.set("whitelist", whitelist);
+	object.set("whitelistFile", whitelistFile);
 	object.set("reconnectSeconds", static_cast<double>(reconnectSeconds));
 	object.set("publicListing", publicListing);
 	object.set("directory", directory);
@@ -178,6 +182,10 @@ ServerSettings ServerSettings::loadFile(const std::string& path, uint16_t defaul
 	}
 	if (settings.banFile.empty()) {
 		settings.banFile = std::filesystem::path(path).replace_extension(".bans.json").string();
+	}
+	if (settings.whitelistFile.empty()) {
+		settings.whitelistFile =
+				std::filesystem::path(path).replace_extension(".whitelist.json").string();
 	}
 	return settings;
 }

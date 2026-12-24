@@ -338,6 +338,12 @@ void banAda() {
 void unbanAda() {
   _expect(Net.unban('accounts:ada'), 'was banned');
   _expect(!Net.unban('accounts:ada'), 'no longer banned');
+
+  Net.allow('accounts:ada', name: 'Ada');
+  _expect(Net.allowed['accounts:ada'] == 'Ada', 'allowed ${Net.allowed}');
+  _expectThrows('std::invalid_argument', () => Net.allow('Ada'));
+  _expect(Net.disallow('accounts:ada'), 'was allowed');
+  _expect(Net.allowed.isEmpty && !Net.disallow('accounts:ada'), 'nobody');
 }
 
 @pragma('vm:entry-point')

@@ -15,6 +15,7 @@
 #include "../crypto/Handshake.h"
 #include "../crypto/SecretString.h"
 #include "../identity/BanList.h"
+#include "../identity/Whitelist.h"
 #include "../identity/IdentityProvider.h"
 #include "../recording/SessionRecording.h"
 #include "../rpc/CallLimiter.h"
@@ -83,11 +84,16 @@ class NetSession {
 			PeerReturned,
 			/** The host gives notice to everybody; see announce(). */
 			Notice,
+			/**
+			 * Host: somebody who is not on the whitelist proved an identity and
+			 * was refused; see allow(). `text` is the name, `peerId` is 0.
+			 */
+			PeerRefused,
 		};
 		Kind kind = Kind::Disconnected;
 		uint32_t peerId = 0;
 		std::string text;
-		/** Host, PeerJoined and PeerLeft: see playerId(). */
+		/** Host, PeerJoined, PeerLeft and PeerRefused: see playerId(). */
 		std::string playerId;
 	};
 
@@ -177,6 +183,26 @@ class NetSession {
 	bool unban(const std::string& playerIdOrAddress);
 	/** Host only: everyone banned. @throws std::logic_error unless hosting. */
 	const std::vector<Ban>& bans() const;
+
+	/**
+	 * Host only: admits a player from now on, although the server has a
+	 * whitelist. Ids differ from server to server, so a new player's first
+	 * attempt is refused, and Event::Kind::PeerRefused reports the id.
+	 * @param name For whoever reads the list; proves nothing.
+	 * @throws std::logic_error unless hosting.
+	 * @throws std::invalid_argument unless `playerId` has the form `provider:id`.
+	 * @throws NetError when the list cannot be saved. The entry applies regardless.
+	 */
+	void allow(const std::string& playerId, const std::string& name);
+	/**
+	 * Host only: takes a player off the whitelist, from the next arrival on.
+	 * @return False when the player was not listed.
+	 * @throws std::logic_error unless hosting.
+	 * @throws NetError when the list cannot be saved.
+	 */
+	bool disallow(const std::string& playerId);
+	/** Host only: everyone on the whitelist. @throws std::logic_error unless hosting. */
+	const std::vector<WhitelistEntry>& allowed() const;
 
 	/**
 	 * Host only: number of this player's current connection, which rises when
@@ -474,6 +500,7 @@ class NetSession {
 	uint32_t m_nextPeerId = 1;
 	std::optional<Verification> m_verification;
 	std::unique_ptr<BanList> m_bans;
+	std::unique_ptr<Whitelist> m_whitelist;
 	CallLimiter m_answerLimit{1.0};
 	/** Identity of the host's own player. */
 	std::string m_hostPlayerId;

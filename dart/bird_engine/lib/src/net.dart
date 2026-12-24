@@ -41,9 +41,9 @@ typedef _Values = ffi.Pointer<NativeNetValue>;
 late final _host = b.nativeLib.lookupFunction<
     ffi.Void Function(_Text, _Text, _Text, ffi.Int32, ffi.Int32, ffi.Float,
         _Text, _Text, _Text, _Text, ffi.Float, ffi.Float, _Text, ffi.Bool,
-        _Text, ffi.Float, ffi.Bool, _Text),
+        _Text, ffi.Bool, _Text, ffi.Float, ffi.Bool, _Text),
     void Function(_Text, _Text, _Text, int, int, double, _Text, _Text, _Text,
-        _Text, double, double, _Text, bool, _Text, double, bool,
+        _Text, double, double, _Text, bool, _Text, bool, _Text, double, bool,
         _Text)>('bird_net_host');
 late final _search = b.nativeLib.lookupFunction<
     ffi.Void Function(
@@ -76,6 +76,14 @@ late final _ban = b.nativeLib.lookupFunction<
 late final _unban = b.nativeLib
     .lookupFunction<ffi.Bool Function(_Text), bool Function(_Text)>(
         'bird_net_unban');
+late final _allow = b.nativeLib.lookupFunction<
+    ffi.Void Function(_Text, _Text),
+    void Function(_Text, _Text)>('bird_net_allow');
+late final _disallow = b.nativeLib
+    .lookupFunction<ffi.Bool Function(_Text), bool Function(_Text)>(
+        'bird_net_disallow');
+late final _allowed = b.nativeLib
+    .lookupFunction<_Text Function(), _Text Function()>('bird_net_allowed');
 late final _playerId = b.nativeLib
     .lookupFunction<_Text Function(ffi.Uint32), _Text Function(int)>(
         'bird_net_player_id');
@@ -278,7 +286,9 @@ class NetCall {
 /// `playerId`). When a link fails, `net.peer_lost` (`peerId`, `reason`) occurs
 /// instead, followed by `net.peer_returned` (`peerId`, `name`) or, once the
 /// time to return is over, by `net.peer_left`. `net.notice` (`text`) carries a
-/// message of the host to everybody; see [Net.announce].
+/// message of the host to everybody; see [Net.announce]. On a host with a
+/// whitelist, `net.peer_refused` (`name`, `playerId`) reports whoever was
+/// turned away; see [Net.allow].
 abstract final class Net {
   static final List<NetCall> _calls = [];
   static final List<void Function(Scene level)> _levels = [];
@@ -299,6 +309,9 @@ abstract final class Net {
   /// Players prove who they are through one of the [identityProviders]; see
   /// [registerIdentityProvider]. [allowGuests] also admits players who do not.
   /// Bans are kept in [banFile]; an empty path keeps them for the session.
+  ///
+  /// With a [whitelist], only the players of [whitelistFile] may join, whatever
+  /// password others know; see [allow].
   ///
   /// A player whose link fails keeps their place, objects, and peer id for
   /// [reconnectSeconds]; 0 ends all three at once.
@@ -322,6 +335,8 @@ abstract final class Net {
     List<String> identityProviders = const ['device'],
     bool allowGuests = false,
     String banFile = 'server.bans.json',
+    bool whitelist = false,
+    String whitelistFile = 'server.whitelist.json',
     double reconnectSeconds = 60.0,
     bool publicListing = false,
     String directory = '',
@@ -344,6 +359,8 @@ abstract final class Net {
               text(identityProviders.join('\n')),
               allowGuests,
               text(banFile),
+              whitelist,
+              text(whitelistFile),
               reconnectSeconds,
               publicListing,
               text(directory)));
@@ -525,6 +542,30 @@ abstract final class Net {
   /// there was none.
   static bool unban(String playerIdOrAddress) => using((arena) => _checked(
       () => _unban(playerIdOrAddress.toNativeUtf8(allocator: arena))));
+
+  /// Host only: puts the player with this [playerId] on the whitelist, saved
+  /// at once. The [name] serves whoever reads the list; it proves nothing.
+  ///
+  /// Ids differ from server to server, so a new player's first attempt is
+  /// refused, and `net.peer_refused` reports the id. Throws a
+  /// [b.BirdNativeException] unless hosting, or for anything but a player id.
+  static void allow(String playerId, {String name = ''}) =>
+      using((arena) => _checked(() => _allow(
+          playerId.toNativeUtf8(allocator: arena),
+          name.toNativeUtf8(allocator: arena))));
+
+  /// Host only: takes a player off the whitelist, from the next arrival on.
+  /// Returns false when the player was not listed.
+  static bool disallow(String playerId) => using((arena) =>
+      _checked(() => _disallow(playerId.toNativeUtf8(allocator: arena))));
+
+  /// Host only: names of everyone on the whitelist, by player id.
+  static Map<String, String> get allowed => {
+        for (final line in const LineSplitter()
+            .convert(_checked(_allowed).toDartString()))
+          line.substring(0, line.indexOf('\t')):
+              line.substring(line.indexOf('\t') + 1)
+      };
 
   /// Measurements of the link to [peerId], or null when there is none. A
   /// client has one link: to the host, 0.

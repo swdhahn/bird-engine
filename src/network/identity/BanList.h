@@ -69,7 +69,6 @@ class BanList {
 	static std::string addressOf(const NetEndpoint& endpoint);
 
    private:
-	void load();
 	void save() const;
 
 	std::string m_path;

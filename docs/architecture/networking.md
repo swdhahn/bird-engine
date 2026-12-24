@@ -9,7 +9,7 @@ Bird Engine hosts sessions in which one machine, the host, simulates the world a
 | Socket | `NetSocket` | UDP datagrams, received on a thread of their own; `MemoryHub` replaces them in tests |
 | Connection | `NetConnection` | Encryption, acknowledgement, reliable stream, congestion |
 | Session | `NetSession` | Hosting, joining, passwords, players, clock |
-| Identity | `IdentityProvider`, `BanList` | Who a player is, and who may not enter |
+| Identity | `IdentityProvider`, `BanList`, `Whitelist` | Who a player is, and who may not enter |
 | Replication | `ReplicationSystem` | Spawned objects, their fields, player input, prediction |
 | Calls | `RemoteCalls` | Named functions run on other machines |
 | Discovery | `ServerBrowser`, `ServerDirectory` | Finding servers, near and far |
@@ -35,7 +35,7 @@ No outside party has audited this design. The engine cannot judge the rules of a
 
 ## Identity, Bans, and Returning Players
 
-A server admits a player after five checks, in this order: game version, password, identity, ban, and capacity.
+A server admits a player after six checks, in this order: game version, password, identity, ban, whitelist, and capacity.
 
 **Identity.** An `IdentityProvider` proves who a player is. Its client half answers a challenge that belongs to one connection alone; its host half verifies the answer and returns a stable id. Both halves answer through a future, because external services take time; the host waits at most ten seconds. `ServerSettings::identityProviders` lists the names a server accepts, and `allowGuests` admits players without any.
 
@@ -46,6 +46,8 @@ A server admits a player after five checks, in this order: game version, passwor
 **Returning.** When a link fails, the host keeps the player's place, peer id, and objects for `reconnectSeconds`, 60 by default, while the controls rest. The same identity resumes that place, on the same or on another computer, and receives the world afresh. Leaving deliberately, or removal by the host, ends the place at once. A second arrival of one identity replaces the first.
 
 **Bans.** `NetSession::ban()` names an identity and, on request, a network address, with a reason and a duration. The list is a private file, `server.bans.json` beside `server.json`, and applies from the next arrival. Edit that file only while the server is stopped. A player can delete a device key and return as a stranger; only a ban by address or an external provider hinders that. An IPv6 ban covers the whole `/64` network, since one household commands all of its addresses.
+
+**The whitelist.** With `"whitelist": true`, a server admits only the identities in `server.whitelist.json`, a private file of the same kind, and checks them directly after the bans, before a stranger receives anything about the world. A password, when there is one, is required as well. Since ids differ from server to server, a newcomer's first attempt is refused; the event `net.peer_refused` then tells the host that player's name and id, and `NetSession::allow()` admits them from the next attempt on. Compare notes with that person before you approve: the name is merely a claim. Guests cannot be listed.
 
 ## Finding Servers
 
@@ -63,7 +65,7 @@ A search receives addresses and keys from the service, then asks every server it
 
 ## The Server Console
 
-A dedicated server obeys commands typed into its own terminal: `help`, `players`, `kick`, `ban`, `banip`, `bans`, `unban`, `level`, `say`, and `stop`. No command arrives over the network. For remote administration, use SSH, which authenticates and encrypts already.
+A dedicated server obeys commands typed into its own terminal: `help`, `players`, `kick`, `ban`, `banip`, `bans`, `unban`, `allow`, `disallow`, `allowed`, `level`, `say`, and `stop`. No command arrives over the network. For remote administration, use SSH, which authenticates and encrypts already.
 
 ## Replicated Fields
 
