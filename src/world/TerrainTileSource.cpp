@@ -471,6 +471,31 @@ double TerrainTileSource::heightAt(double worldX, double worldZ) const {
 	const WorldVector3 position(worldX, 0.0, worldZ);
 	const CellCoord coord = grid.cellAt(position);
 	const WorldVector3 local = position - grid.cellOrigin(coord);
+	if (hasCell(0, coord) && !isAuthored(coord, false)) {
+		// Only the four samples around the point: a whole tile takes far longer.
+		const uint32_t quads = m_levels.front().quads;
+		const double spacing = grid.cellSize / quads;
+		std::vector<WorldVector2> corners;
+		interpolate(local.x / spacing, local.z / spacing, quads + 1, quads + 1,
+				[&](int32_t x, int32_t z) {
+					corners.emplace_back((firstIndex(coord.x, quads) + x) * spacing,
+							(firstIndex(coord.z, quads) + z) * spacing);
+					return 0.0f;
+				});
+		const auto [low, high] = std::minmax_element(corners.begin(), corners.end(),
+				[](const WorldVector2& a, const WorldVector2& b) { return a.x + a.y < b.x + b.y; });
+		std::vector<float> samples;
+		Surface(*this, *low, *high, false).heights(corners, samples);
+		return grid.origin.y + interpolate(local.x / spacing, local.z / spacing, quads + 1, quads + 1,
+									   [&](int32_t x, int32_t z) {
+										   const WorldVector2 at(
+												   (firstIndex(coord.x, quads) + x) * spacing,
+												   (firstIndex(coord.z, quads) + z) * spacing);
+										   return samples[static_cast<size_t>(
+												   std::find(corners.begin(), corners.end(), at) -
+												   corners.begin())];
+									   });
+	}
 	return grid.origin.y + tile(0, coord)->heights->getHeightAt(
 								   static_cast<float>(local.x), static_cast<float>(local.z));
 }

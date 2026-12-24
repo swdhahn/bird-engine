@@ -29,7 +29,8 @@ namespace bird {
  * samplers `customTexture0` to `customTexture4`; `standardSurface(i)`
  * returns the standard PBR sample of the Material properties when a shader
  * only wants to adjust it. The vertex stage is the engine's own (rigid or
- * skinned), and shadows use the standard depth path.
+ * skinned) unless setVertexShader() names another, and shadows use the
+ * standard depth path.
  *
  * Shaders live under assets/ and are baked by BuildTools like the engine's
  * own; debug builds hot-reload them.
@@ -55,6 +56,19 @@ class ShaderMaterial : public Material {
 
 	/** Returns the surface shader's asset path. */
 	const std::string& getFragmentShaderPath() const { return m_fragmentShaderPath; }
+
+	/**
+	 * Replaces the vertex stage of rigid meshes, to move their vertices. The
+	 * shader includes `include/mesh_vertex.glsl` and writes all of its outputs.
+	 * Culling and shadows still use the mesh as it was made.
+	 *
+	 * @param path Asset path, e.g. "assets/shaders/water.vert".
+	 * @throws std::invalid_argument when the path is empty.
+	 */
+	ShaderMaterial& setVertexShader(const std::string& path);
+
+	/** Returns the asset path of the vertex stage of rigid meshes. */
+	const std::string& getVertexShaderPath() const { return m_vertexShaderPath; }
 
 	/**
 	 * Sets customParams[index] in the shader.
@@ -101,6 +115,7 @@ class ShaderMaterial : public Material {
 	static uint32_t requireIndex(uint32_t index, uint32_t count, const char* what);
 
 	std::string m_fragmentShaderPath;
+	std::string m_vertexShaderPath;
 	CustomMaterialUBOData m_parameters{};
 	bool m_parametersDirty = true;
 	std::shared_ptr<Shader> m_rigidProgram;

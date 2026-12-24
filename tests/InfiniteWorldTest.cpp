@@ -264,6 +264,24 @@ TEST_F(InfiniteWorld, GeneratedGroundMeetsTerrainFiles) {
 	EXPECT_NEAR(ring->heights->getSample(10, 4), handmade->getSample(4, 8), 1e-3f);
 }
 
+TEST_F(InfiniteWorld, HeightsWithoutATileMatchTheTile) {
+	const auto source = TerrainTileSource::open(directory, blendedWorld());
+	const WorldGrid grid = source->grid(0);
+	// Inside a file, within its blend width, and far beyond.
+	for (const CellCoord coord : {CellCoord{0, 0}, {-1, 0}, {2, 1}, {-1, -1}, {900, -700}}) {
+		const auto tile = source->tile(0, coord);
+		const WorldVector3 corner = grid.cellOrigin(coord);
+		for (const auto& [x, z] :
+				{std::pair{0.0, 0.0}, {13.7, 2.2}, {31.0, 63.9}, {4.0, 8.0}, {63.99, 0.01}}) {
+			EXPECT_NEAR(source->heightAt(corner.x + x, corner.z + z),
+					grid.origin.y + tile->heights->getHeightAt(
+											static_cast<float>(x), static_cast<float>(z)),
+					2e-3)
+					<< coord.x << "." << coord.z << " " << x << "," << z;
+		}
+	}
+}
+
 TEST_F(InfiniteWorld, RejectsGroundThatCannotBeRight) {
 	class Broken : public HalfPlanted {
 	   public:

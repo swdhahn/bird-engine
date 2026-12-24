@@ -4,7 +4,7 @@ add_executable(Bird_unit_tests
   UIInputsV2Test.cpp UITextAreaTest.cpp UIMenuTest.cpp UIListTreeTest.cpp
   UIColorTest.cpp UIRichInputsTest.cpp PhysicsTest.cpp NavigationTest.cpp
   MaterialTest.cpp RenderQueueTest.cpp FrustumCullingTest.cpp IBLTest.cpp ParticleEmitterTest.cpp ShadowTest.cpp ResourceConventionTest.cpp
-  GLCapabilitiesTest.cpp PlatformTest.cpp
+  GLCapabilitiesTest.cpp PlatformTest.cpp ResourceManagerTest.cpp
   AnimationCoreTest.cpp UIAnimationTest.cpp SkeletalAnimationTest.cpp
   SerializationTest.cpp
   EventBusTest.cpp
@@ -27,6 +27,7 @@ add_executable(Bird_unit_tests
   WorldStreamingTest.cpp
   StreamedWorldTest.cpp
   InfiniteWorldTest.cpp
+  LandTerrainTest.cpp
   RenderScaleTest.cpp
   FogTest.cpp
 )

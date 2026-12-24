@@ -105,12 +105,17 @@ FoliageInstanceGpu pack(const FoliageInstance& instance) {
 	gpu.variation[1] = toUnorm8(hashToUnit(instance.id, 1u));  // sway phase
 	gpu.variation[2] = toUnorm8(hashToUnit(instance.id, 2u));  // stiffness
 	gpu.variation[3] = toUnorm8(hashToUnit(instance.id, 3u));  // variant / dither seed
+	if (instance.own > 0.0f) {
+		const long whole = std::clamp(std::lround(instance.own * 65535.0f), 1l, 65535l);
+		gpu.variation[1] = static_cast<uint8_t>(whole >> 8);
+		gpu.variation[2] = static_cast<uint8_t>(whole & 255);
+	}
 	gpu.id = instance.id;
 	return gpu;
 }
 
 FoliageInstance fromFloats(const float* values, const Vector3& groundNormal, uint32_t id) {
-	for (uint32_t i = 0; i < 7; i++) {
+	for (uint32_t i = 0; i < FOLIAGE_INSTANCE_FLOATS; i++) {
 		if (!std::isfinite(values[i])) {
 			throw std::invalid_argument("FoliageSystem: instance values must be finite");
 		}
@@ -132,6 +137,7 @@ FoliageInstance fromFloats(const float* values, const Vector3& groundNormal, uin
 	instance.rotation = glm::normalize(tilt * yaw);
 	instance.scale = values[4];
 	instance.tint = std::clamp(values[5], 0.0f, 1.0f);
+	instance.own = std::clamp(values[7], 0.0f, 1.0f);
 	instance.id = id;
 	// Quantized as the GPU stores it, so CPU prefix counts and shader tests agree.
 	instance.rank = halfToFloat(floatToHalf(rankFromId(id)));
@@ -149,7 +155,7 @@ void toFloats(const FoliageInstance& instance, float* out) {
 	out[5] = instance.tint;
 	const Vector3 up = instance.rotation * Vector3(0.0f, 1.0f, 0.0f);
 	out[6] = up.y < 0.9999f ? 1.0f : 0.0f;
-	out[7] = 0.0f;
+	out[7] = instance.own;
 }
 
 }  // namespace bird::foliage

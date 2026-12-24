@@ -136,6 +136,11 @@ void Application::tick() {
 				});
 				m_physicsServer->step(fixedStep);
 			}
+			// Before events and scripts, which read interpolated positions.
+			const float alpha = m_physicsInterpolation ? m_physicsClock.getAlpha() : 1.0f;
+			for (PhysicsWorld* world : m_physicsServer->getWorlds()) {
+				world->setInterpolationAlpha(alpha);
+			}
 		}
 		if (m_physicsDebugDraw) {
 			Camera* camera = m_graphicsPipeline->getCamera();

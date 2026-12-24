@@ -17,7 +17,7 @@ constexpr const char* kSkinnedVertexShader = "assets/shaders/mesh_skinned.vert";
 }  // namespace
 
 ShaderMaterial::ShaderMaterial(std::string fragmentShaderPath)
-	: m_fragmentShaderPath(std::move(fragmentShaderPath)) {
+	: m_fragmentShaderPath(std::move(fragmentShaderPath)), m_vertexShaderPath(kRigidVertexShader) {
 	if (m_fragmentShaderPath.empty()) {
 		throw std::invalid_argument("ShaderMaterial: fragment shader path is empty");
 	}
@@ -36,6 +36,15 @@ uint32_t ShaderMaterial::requireIndex(uint32_t index, uint32_t count, const char
 								std::to_string(count));
 	}
 	return index;
+}
+
+ShaderMaterial& ShaderMaterial::setVertexShader(const std::string& path) {
+	if (path.empty()) {
+		throw std::invalid_argument("ShaderMaterial: vertex shader path is empty");
+	}
+	m_vertexShaderPath = path;
+	m_rigidProgram = nullptr;
+	return *this;
 }
 
 ShaderMaterial& ShaderMaterial::setParameter(uint32_t index, const Vector4& value) {
@@ -69,7 +78,7 @@ Shader* ShaderMaterial::getSurfaceProgram(bool skinned) {
 		// The ResourceManager caches programs, so materials sharing a
 		// shader share one program (and its hot reloads).
 		program = RESOURCE_MANAGER->loadShader(
-			skinned ? kSkinnedVertexShader : kRigidVertexShader, m_fragmentShaderPath);
+			skinned ? kSkinnedVertexShader : m_vertexShaderPath, m_fragmentShaderPath);
 	}
 	return program.get();
 }

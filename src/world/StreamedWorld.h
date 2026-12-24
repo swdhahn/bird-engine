@@ -18,6 +18,7 @@ class FoliagePrototype;
 class FoliageSystem;
 class ObjectCellLoader;
 class ObjectResidents;
+class ShaderMaterial;
 class TerrainComponent;
 class TerrainTileSet;
 class TerrainTileSource;
@@ -87,6 +88,31 @@ class StreamedWorld : public WorldStreamer {
 	 */
 	double getGroundHeight(double worldX, double worldZ) const;
 	/**
+	 * Number of the landscape at a world XZ position, loaded or not, as the
+	 * world's generator tells them apart (see TerrainGenerator::biomeAt()); -1
+	 * where it names none, and in a handmade world.
+	 */
+	int32_t getBiome(double worldX, double worldZ) const;
+	/**
+	 * Height of the water at a world XZ position, or that it would have if the
+	 * ground were lower: ground below this height lies under water. Minus
+	 * infinity in a world without water.
+	 */
+	double getWaterLevel(double worldX, double worldZ) const;
+	/**
+	 * The river at a world XZ position, for things that ride on it: x meters
+	 * downstream, y meters from the middle, z the angle in radians from +X
+	 * toward +Z in which it runs (see RiverPlace), w its speed in m/s. The
+	 * speed is 0 on lakes, at sea and far from water.
+	 */
+	Vector4 getRiverPlace(double worldX, double worldZ) const;
+	/**
+	 * What all water is drawn with, whose parameters tell of the stones in
+	 * rivers (see water.frag); null in a world without water. The world owns
+	 * it.
+	 */
+	ShaderMaterial* getWaterMaterial() const;
+	/**
 	 * The ground as the terrain and foliage layers see it, for CellLoaders of
 	 * the game's own (see addLayer()). Any thread.
 	 */
@@ -136,6 +162,7 @@ class StreamedWorld : public WorldStreamer {
 	};
 
 	void addTerrainLayers();
+	void addWaterLayer();
 	void addFoliageLayers();
 	void addObjectLayer(const char* name, WorldLayerManifest& manifest, const char* suffix);
 	void saveFoliage();
@@ -148,6 +175,7 @@ class StreamedWorld : public WorldStreamer {
 	std::shared_ptr<TerrainTileSet> m_tiles;
 	std::vector<FoliageLayer> m_foliage;
 	std::vector<ObjectLayer> m_objects;
+	std::shared_ptr<ShaderMaterial> m_waterMaterial;
 	/** Pinned (layer, x, z) cells with unsaved changes. */
 	std::set<std::pair<uint32_t, std::pair<int32_t, int32_t>>> m_editedFoliage;
 	std::set<std::pair<uint32_t, std::pair<int32_t, int32_t>>> m_editedObjects;

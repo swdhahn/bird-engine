@@ -33,6 +33,15 @@ target_link_libraries(BirdBake PUBLIC ${ASSIMP_LIBRARIES} glm
 
 # The world splitter shares its file formats with the runtime.
 add_executable(BuildTools build-tools.cpp
+      WorldMap.cpp WorldMap.h
+      ../platform/VFS.cpp
+      ../terrain/HeightField.cpp
+      ../terrain/LandTerrainGenerator.cpp
+      ../terrain/RegionMap.cpp
+      ../terrain/RiverNetwork.cpp
+      ../terrain/TerrainGenerator.cpp
+      ../terrain/TerrainNoise.cpp
+      ../terrain/TerrainSplatMap.cpp
       ../serialization/Json.cpp
       ../world/WorldManifest.cpp
       ../world/TerrainSplitter.cpp)

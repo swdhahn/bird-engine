@@ -662,9 +662,13 @@ void PhysicsWorld::debugDraw(DebugDrawList& out, const PhysicsDebugSettings& set
 
 // ----------------------------------------------------- render interpolation
 
+void PhysicsWorld::setInterpolationAlpha(float alpha) {
+	m_impl->alpha = glm::clamp(alpha, 0.0f, 1.0f);
+}
+
 void PhysicsWorld::interpolate(float alpha) {
+	setInterpolationAlpha(alpha);
 	PhysicsWorldImpl& impl = *m_impl;
-	impl.alpha = glm::clamp(alpha, 0.0f, 1.0f);
 	for (const auto& pose : impl.interpolants) {
 		const Endpoint endpoint = resolve(impl, pose.id);
 		if (!endpoint) continue;

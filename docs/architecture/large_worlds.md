@@ -48,12 +48,13 @@ The manifest's `mode` states where the ground comes from:
 - `BuildTools --new-world <world-dir> [--seed <n>]` writes a generated world.
 - `--split-terrain ... --surround` writes a blended one.
 - `WorldManifest::makeInfinite` does the same from code.
+- `--world-map <world-dir> <map.bmp> [--size <meters>] [--pixels <n>] [--center <x> <z>] [--seed <n>]` draws generated ground from above, to judge a world or to look for a seed.
 
 Manifests of version 1 open as handmade worlds. Cells are numbered with 32 bits, which permits some 5 x 10^11 m in every direction with 256 m cells.
 
 ### Writing a generator
 
-The engine supplies one simple generator, `"noise"`. Its parameter `mountains` raises highlands where a second, slow noise passes a threshold: `{"seed", "octaves", "frequency", "lacunarity", "gain", "height", "start", "full"}`. The ground begins to rise at the noise value `start` and has gained `height` meters at `full`. Without this parameter there are no mountains.
+The engine supplies two generators. `"land"` makes oceans, regions of seven biomes, rivers and lakes (see below). `"noise"` is simple. Its parameter `mountains` raises highlands where a second, slow noise passes a threshold: `{"seed", "octaves", "frequency", "lacunarity", "gain", "height", "start", "full"}`. The ground begins to rise at the noise value `start` and has gained `height` meters at `full`. Without this parameter there are no mountains.
 
 A game with its own ideas (biomes, islands, craters) derives from `TerrainGenerator` and registers the class **before** opening a world:
 
@@ -80,14 +81,34 @@ bird::TerrainGeneratorRegistry::add("dunes", [](const bird::JsonValue& parameter
 });
 ```
 
-The manifest stores the name and the parameters: `"generator": {"name": "dunes", "parameters": {"seed": 7}}`. Two further functions are optional:
+The manifest stores the name and the parameters: `"generator": {"name": "dunes", "parameters": {"seed": 7}}`. Further functions are optional:
 
 - `groundWeights` chooses the four ground layers. The default applies rules of height and slope (`setGroundRules`).
 - `foliageDensity` thins the plants of a foliage rule, for clearings or biomes. The function applies to generated cells only.
+- `biomeAt` numbers the landscapes. A game reads the number through `StreamedWorld::getBiome(x, z)`, in Dart as well, so that its plants and creatures match the ground.
+- `hasWater` and `waterSurfaceAt` tell where water stands and how it runs. The world then draws it (see below). `StreamedWorld::getWaterLevel(x, z)` hands the level to a game.
 
 **The one obligation:** a result must depend solely on the position and the generator's settings. Neighboring tiles are generated independently, on several threads, and meet without a seam only on that condition. Use `TerrainNoise::sampleWorld`, which neither repeats nor loses precision far from the origin; `sample` does both. `BiomeGenerator` in `test/main.cpp` is a complete example.
 
 Generators are written in C++, because Dart code cannot run on the worker threads. Dart games open worlds whose manifests name a registered generator.
+
+### The land generator
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| `seed` | 1 | Another seed is another world |
+| `regionSize` | 2000 | Typical width of a region of one biome, in meters |
+| `oceanSpacing` | 14000 | Typical distance between oceans, in meters |
+| `riverChance` | 0.6 | Chance that a river springs where one could |
+| `groundRules` | | The four ground layers, as for `"noise"` |
+
+1. **Ocean** (`RegionMap::continent`): one very broad noise decides where the sea is and how high the land lies. The sea stands at height 0.
+2. **Regions** (`RegionMap`): the cells of a hexagonal grid with displaced corners, bent by noise. Uplift, warmth, moisture and height at a region's center choose its biome.
+3. **Rivers** (`RiverNetwork`): three regions meet at each corner. Water there takes the border toward the lowest neighboring corner on the ocean noise, so rivers follow borders, join, widen and reach the sea. Where every neighbor is higher, a lake forms. Chance omits springs only, hence no river breaks off.
+4. **Ground** (`LandTerrainGenerator`): the slow height, the relief of the biomes here (blended near borders), and the valleys that rivers cut. `WaterPiece` holds the level and width of the water.
+5. **Water** (`WaterCellLoader`): one sheet of triangles for each cell follows `waterSurfaceAt`, flat on a sea or lake and sloping along a river, so waters join without gaps or overlaps. Triangles are 4 m wide at sea and 2 m wide near rivers and lakes; where the two meet, the finer sheet drops every other corner of its edge. `water.vert` moves the corners as waves that depend on world coordinates alone, and `water.frag` lights each triangle flat, draws surf at sea, slides finer triangles, waves and foam down each river along its `RiverPlace` (meters downstream and from the middle), and lets that foam gather around the stones that the game names in the parameters of `getWaterMaterial()`. A game needs `water.vert`, `water.frag` and `include/water_noise.glsl` among its own shaders. Water has no effect on physics.
+
+Biomes, by number: 0 meadow, 1 forest, 2 autumn, 3 wetland, 4 deadwood, 5 pine, 6 alpine; by and in the water 7 beach, 8 riverbank, 9 river, 10 lake, 11 sea.
 
 ### Placing things on the ground
 

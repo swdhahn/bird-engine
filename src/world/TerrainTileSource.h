@@ -88,7 +88,8 @@ class TerrainTileSource {
 
 	/**
 	 * Full-detail ground height at a world position, on the same surface the
-	 * terrain shows. Takes some milliseconds when the tile is not remembered.
+	 * terrain shows. Generated ground takes microseconds, for no tile is built;
+	 * within the blend width of a terrain file, up to a millisecond.
 	 * @throws as tile().
 	 */
 	double heightAt(double worldX, double worldZ) const;

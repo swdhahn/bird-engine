@@ -338,6 +338,10 @@ TEST(ShaderMaterial, StoresParametersAndBoundsChecksSlots) {
 	EXPECT_THROW(material.getCustomTexture(5), std::out_of_range);
 	EXPECT_EQ(material.getCustomTexture(2), nullptr);
 	EXPECT_THROW(ShaderMaterial(""), std::invalid_argument);
+	EXPECT_EQ(material.getVertexShaderPath(), "assets/shaders/mesh.vert");
+	material.setVertexShader("assets/shaders/my_waves.vert");
+	EXPECT_EQ(material.getVertexShaderPath(), "assets/shaders/my_waves.vert");
+	EXPECT_THROW(material.setVertexShader(""), std::invalid_argument);
 
 	// The standard Material never replaces the pass program.
 	Material plain;

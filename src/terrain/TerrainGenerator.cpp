@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "../serialization/JsonReader.h"
+#include "LandTerrainGenerator.h"
 
 namespace bird {
 
@@ -40,7 +41,7 @@ TerrainGenerator::GroundRules rulesFromJson(const JsonReader& json) {
 	const JsonValue::Array& list = json.array("groundRules");
 	if (list.size() != rules.size()) json.fail("needs four groundRules");
 	for (size_t i = 0; i < rules.size(); i++) {
-		const JsonReader rule(list[i], "noise terrain generator: a ground rule");
+		const JsonReader rule(list[i], "terrain generator: a ground rule");
 		readReal(rule, "minHeight", rules[i].minHeight);
 		readReal(rule, "maxHeight", rules[i].maxHeight);
 		readReal(rule, "minSlope", rules[i].minSlope);
@@ -88,9 +89,22 @@ std::unique_ptr<TerrainGenerator> createNoiseGenerator(const JsonValue& paramete
 	return generator;
 }
 
+/** Every parameter is optional and defaults to LandSettings. */
+std::unique_ptr<TerrainGenerator> createLandGenerator(const JsonValue& parameters) {
+	const JsonReader json(parameters, "land terrain generator");
+	LandSettings settings;
+	if (json.has("seed")) settings.seed = json.integer<uint32_t>("seed", 0, UINT32_MAX);
+	readReal(json, "regionSize", settings.regionSize);
+	readReal(json, "oceanSpacing", settings.oceanSpacing);
+	readReal(json, "riverChance", settings.riverChance);
+	auto generator = std::make_unique<LandTerrainGenerator>(settings);
+	if (json.has("groundRules")) generator->setGroundRules(rulesFromJson(json));
+	return generator;
+}
+
 std::map<std::string, TerrainGeneratorRegistry::Factory>& factories() {
 	static std::map<std::string, TerrainGeneratorRegistry::Factory> registered{
-			{"noise", createNoiseGenerator}};
+			{"noise", createNoiseGenerator}, {"land", createLandGenerator}};
 	return registered;
 }
 
@@ -111,6 +125,23 @@ Vector4 TerrainGenerator::groundWeights(const TerrainSurfacePoint& point) const 
 float TerrainGenerator::foliageDensity(
 		uint32_t /*prototype*/, const TerrainSurfacePoint& /*point*/) const {
 	return 1.0f;
+}
+
+int32_t TerrainGenerator::biomeAt(const WorldVector2& /*position*/) const {
+	return -1;
+}
+
+bool TerrainGenerator::hasWater() const {
+	return false;
+}
+
+WaterSurface TerrainGenerator::waterSurfaceAt(const WorldVector2& /*position*/) const {
+	return {};
+}
+
+bool TerrainGenerator::hasInlandWater(
+		const WorldVector2& /*low*/, const WorldVector2& /*high*/) const {
+	return false;
 }
 
 void TerrainGenerator::setGroundRules(const GroundRules& rules) {

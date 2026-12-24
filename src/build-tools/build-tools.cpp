@@ -10,6 +10,7 @@
 
 #include "../world/TerrainSplitter.h"
 #include "AssetLoader.h"
+#include "WorldMap.h"
 
 namespace {
 
@@ -17,7 +18,10 @@ void printUsage(const char* argv0) {
 	std::cerr << "Usage: " << argv0 << " [--file <asset-path> | --dir <assets-dir>] [--force]\n"
 			  << "       " << argv0
 			  << " --split-terrain <terrain.bird> <world-dir> [--tile-quads <n>] [--surround]\n"
-			  << "       " << argv0 << " --new-world <world-dir> [--seed <n>]\n";
+			  << "       " << argv0 << " --new-world <world-dir> [--seed <n>]\n"
+			  << "       " << argv0
+			  << " --world-map <world-dir> <map.bmp> [--size <meters>] [--pixels <n>]"
+			  << " [--center <x> <z>] [--seed <n>]\n";
 }
 
 /** Cuts a terrain package, centered on the origin, into a streamed world. */
@@ -82,11 +86,44 @@ int newWorld(int argc, char* argv[]) {
 	}
 }
 
+/** Draws a world's generated ground as seen from above. */
+int worldMap(int argc, char* argv[]) {
+	try {
+		bird::world_map::Settings settings;
+		bool valid = argc >= 4;
+		for (int i = 4; valid && i < argc; i++) {
+			const std::string option = argv[i];
+			if (option == "--size" && i + 1 < argc) {
+				settings.size = std::stod(argv[++i]);
+			} else if (option == "--pixels" && i + 1 < argc) {
+				settings.pixels = std::stoi(argv[++i]);
+			} else if (option == "--center" && i + 2 < argc) {
+				settings.center.x = std::stod(argv[++i]);
+				settings.center.y = std::stod(argv[++i]);
+			} else if (option == "--seed" && i + 1 < argc) {
+				settings.seed = static_cast<uint32_t>(std::stoul(argv[++i]));
+			} else {
+				valid = false;
+			}
+		}
+		if (!valid) {
+			printUsage(argv[0]);
+			return 1;
+		}
+		std::cout << bird::world_map::draw(argv[2], argv[3], settings) << std::endl;
+		return 0;
+	} catch (const std::exception& error) {
+		std::cerr << error.what() << std::endl;
+		return 1;
+	}
+}
+
 }  // namespace
 
 int main(int argc, char* argv[]) {
 	if (argc > 1 && std::string(argv[1]) == "--split-terrain") return splitTerrain(argc, argv);
 	if (argc > 1 && std::string(argv[1]) == "--new-world") return newWorld(argc, argv);
+	if (argc > 1 && std::string(argv[1]) == "--world-map") return worldMap(argc, argv);
 
 	std::string singleFile;
 	std::string directory = "assets";

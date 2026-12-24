@@ -4,6 +4,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <map>
 #include <stdexcept>
 
@@ -18,10 +19,12 @@
 #include "../serialization/SceneSerializer.h"
 #include "../terrain/HeightField.h"
 #include "../terrain/TerrainComponent.h"
+#include "../terrain/TerrainGenerator.h"
 #include "FoliageCellLoader.h"
 #include "ObjectCellLoader.h"
 #include "TerrainCellLoader.h"
 #include "TerrainTileSource.h"
+#include "WaterCellLoader.h"
 
 namespace bird {
 
@@ -77,6 +80,7 @@ StreamedWorld::StreamedWorld(const std::string& directory, uint32_t workerThread
 	  m_source(TerrainTileSource::open(directory, m_manifest)),
 	  m_tiles(std::make_shared<TerrainTileSet>()) {
 	addTerrainLayers();
+	addWaterLayer();
 	addFoliageLayers();
 	addObjectLayer("Objects", m_manifest.objects, WorldManifest::kObjectsSuffix);
 	addObjectLayer("Large Objects", m_manifest.largeObjects, WorldManifest::kLargeObjectsSuffix);
@@ -110,6 +114,19 @@ void StreamedWorld::addTerrainLayers() {
 		finer = std::move(tiles);
 		tiles = std::make_shared<TerrainTileSet>();
 	}
+}
+
+void StreamedWorld::addWaterLayer() {
+	const TerrainGenerator* generator = m_source->generator();
+	if (generator == nullptr || !generator->hasWater()) return;
+	StreamingLayerSettings settings;
+	settings.name = "Water";
+	settings.grid = m_manifest.grid;
+	settings.loadRadius = m_manifest.horizon.loadRadius;
+	auto loader = std::make_unique<WaterCellLoader>(
+			m_source, m_manifest.grid, m_manifest.terrain.cells);
+	m_waterMaterial = loader->material();
+	addLayer(settings, std::move(loader));
 }
 
 void StreamedWorld::addFoliageLayers() {
@@ -179,6 +196,32 @@ double StreamedWorld::getGroundHeight(double worldX, double worldZ) const {
 	const TerrainComponent* loaded = getTerrainAt(WorldVector3(worldX, 0.0, worldZ));
 	return loaded != nullptr ? loaded->getHeightAt(worldX, worldZ)
 							 : m_source->heightAt(worldX, worldZ);
+}
+
+int32_t StreamedWorld::getBiome(double worldX, double worldZ) const {
+	const TerrainGenerator* generator = m_source->generator();
+	return generator != nullptr ? generator->biomeAt({worldX, worldZ}) : -1;
+}
+
+double StreamedWorld::getWaterLevel(double worldX, double worldZ) const {
+	const TerrainGenerator* generator = m_source->generator();
+	if (generator == nullptr || !generator->hasWater()) {
+		return -std::numeric_limits<double>::infinity();
+	}
+	return m_manifest.grid.origin.y + generator->waterSurfaceAt({worldX, worldZ}).level;
+}
+
+Vector4 StreamedWorld::getRiverPlace(double worldX, double worldZ) const {
+	const TerrainGenerator* generator = m_source->generator();
+	if (generator == nullptr || !generator->hasWater()) return Vector4(0.0f);
+	const WaterSurface water = generator->waterSurfaceAt({worldX, worldZ});
+	const RiverPlace& river = water.river;
+	return {river.along, river.across, std::atan2(river.heading.y, river.heading.x),
+			glm::length(water.current)};
+}
+
+ShaderMaterial* StreamedWorld::getWaterMaterial() const {
+	return m_waterMaterial.get();
 }
 
 std::optional<HeightFieldHit> StreamedWorld::raycastTerrain(

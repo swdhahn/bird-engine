@@ -959,6 +959,26 @@ TEST_F(PhysicsTest, InterpolationBlendsTheLastTwoPoses) {
 	EXPECT_EQ(Vector3(ball.object->getTransformMatrix()[3]), Vector3(5, 5, 5));
 }
 
+TEST_F(CharacterTest, InterpolatedPositionGlidesAtAnyFrameRate) {
+	addFloor();
+	Walker w = addCharacter({0, 1, 0});
+	run(30);
+	w.character->setMoveVelocity({6, 0, 0});
+	run(30);
+	// The order of Application::tick at 500 frames per second.
+	FixedStepClock clock;
+	const float frame = 1.0f / 500.0f;
+	double previous = 0.0;
+	for (int i = 0; i < 100; i++) {
+		const int steps = clock.advance(frame);
+		for (int s = 0; s < steps; s++) world().step(clock.getStep());
+		world().setInterpolationAlpha(clock.getAlpha());
+		const double x = w.character->getInterpolatedPosition().x;
+		if (i > 0) EXPECT_NEAR(x - previous, 6.0 * frame, 1e-3) << "frame " << i;
+		previous = x;
+	}
+}
+
 // -------------------------------------------- knockback and resizing
 
 TEST_F(CharacterTest, ImpulseKnocksBackThenFadesOnTheGround) {
