@@ -336,6 +336,8 @@ TEST(NetSession, RejectsMisuse) {
 	join.host = "127.0.0.1";
 	join.playerName = "bad\nname";
 	EXPECT_THROW(session.join(join), std::invalid_argument);
+	join.playerName = "\xC3";  // malformed UTF-8
+	EXPECT_THROW(session.join(join), std::invalid_argument);
 	join.playerName = "Ada";
 	join.fingerprint = "xyz";
 	EXPECT_THROW(session.join(join), std::invalid_argument);

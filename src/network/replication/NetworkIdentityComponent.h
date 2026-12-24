@@ -32,6 +32,9 @@ class NetworkIdentityComponent : public Component {
 	/** Ends replication: removing the object on the host removes it everywhere. */
 	void deinit() override;
 
+	/** The identity of an object, or null when the object is not replicated. */
+	static const NetworkIdentityComponent* find(WorldObject& object);
+
 	/** Same on every machine; never reused within a session. */
 	uint32_t getNetId() const {
 		return m_netId;

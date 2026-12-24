@@ -7,11 +7,24 @@
 #include <iostream>
 
 #include "DartEventBridge.h"
+#include "DartNetBridge.h"
+#include "DartScriptComponent.h"
 #include "../diagnostics/Logger.h"
 
 namespace fs = std::filesystem;
 
 namespace bird {
+
+namespace {
+
+/** Drops every pointer into an isolate that is about to end. */
+void releaseCallbacks() {
+	bird_events_unregister_callbacks();
+	bird_DartScript_setFactory(nullptr);
+	resetDartNetCallbacks();
+}
+
+}  // namespace
 
 DartRuntime::~DartRuntime() {
 	shutdown();
@@ -90,7 +103,7 @@ bool DartRuntime::loadScript(const std::string& scriptPath,
 	if (!m_vmInitialized && !init()) return false;
 
 	if (m_isolate != nullptr) {
-		bird_events_unregister_callbacks();
+		releaseCallbacks();
 		Dart_EnterIsolate(m_isolate);
 		if (m_rootLibrary != nullptr) {
 			Dart_DeletePersistentHandle(m_rootLibrary);
@@ -227,7 +240,7 @@ bool DartRuntime::notifyHotReload() {
 
 void DartRuntime::shutdown() {
 	if (m_isolate != nullptr) {
-		bird_events_unregister_callbacks();
+		releaseCallbacks();
 		Dart_EnterIsolate(m_isolate);
 		if (m_rootLibrary != nullptr) {
 			Dart_DeletePersistentHandle(m_rootLibrary);

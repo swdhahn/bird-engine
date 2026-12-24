@@ -235,6 +235,9 @@ add_library(bird_dart OBJECT
     DartScriptComponent.h
     DartEventBridge.cpp
     DartEventBridge.h
+    DartIsolateScope.h
+    DartNetBridge.cpp
+    DartNetBridge.h
 )
 add_dependencies(bird_dart GenerateDartBindings)
 target_compile_definitions(bird_dart PRIVATE BIRD_ENABLE_DART)

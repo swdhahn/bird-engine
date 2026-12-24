@@ -74,6 +74,19 @@ void readScriptProperties(std::map<std::string, SerializedValue>& props,
 	}
 }
 
+/** Lets the script factory build a serialized Dart script. Null without a factory. */
+_own<Component> createLiveScript(Archive& ar) {
+	const auto& factory = DartScriptRecord::getScriptFactory();
+	if (!factory) return nullptr;
+	std::string scriptClass;
+	std::string scriptPath;
+	ar.field("scriptClass", scriptClass);
+	ar.field("scriptPath", scriptPath);
+	std::map<std::string, SerializedValue> properties;
+	readScriptProperties(properties, ar);
+	return factory(scriptClass, scriptPath, properties);
+}
+
 bool terrainPathIsAbsolute(const std::string& path) {
 	return !path.empty() && path.front() == '/';
 }
@@ -707,17 +720,7 @@ void registerBuiltinComponents() {
 				b.field("scriptPath", &DartScriptRecord::getScriptPath,
 						&DartScriptRecord::setScriptPath);
 				b.factoryFromArchive([](Archive& ar) -> _own<Component> {
-					if (const auto& factory = DartScriptRecord::getScriptFactory()) {
-						std::string scriptClass;
-						std::string scriptPath;
-						ar.field("scriptClass", scriptClass);
-						ar.field("scriptPath", scriptPath);
-						std::map<std::string, SerializedValue> props;
-						readScriptProperties(props, ar);
-						if (auto live = factory(scriptClass, scriptPath, props)) {
-							return live;
-						}
-					}
+					if (auto live = createLiveScript(ar)) return live;
 					return _own_mk<DartScriptRecord>();
 				});
 				b.customSerializer(
@@ -762,6 +765,10 @@ void registerBuiltinComponents() {
 													nullptr);
 			},
 			[](ComponentMetaBuilder<DartScriptComponent>& b) {
+				b.factoryFromArchive([](Archive& ar) -> _own<Component> {
+					if (auto live = createLiveScript(ar)) return live;
+					return _own_mk<DartScriptComponent>(nullptr, nullptr, nullptr, nullptr);
+				});
 				b.field("scriptClass", &DartScriptComponent::getScriptClass,
 						&DartScriptComponent::setScriptClass);
 				b.field("scriptPath", &DartScriptComponent::getScriptPath,

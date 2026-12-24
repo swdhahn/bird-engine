@@ -8,6 +8,7 @@
 #include <thread>
 #include <utility>
 
+#include "../../util/Utf8.h"
 #include "../NetErrors.h"
 #include "../socket/UdpSocket.h"
 #include "../wire/NetBuffer.h"
@@ -85,7 +86,7 @@ double fromBits(uint64_t bits) {
 }
 
 bool validName(const std::string& name) {
-	return !name.empty() && name.size() <= kMaxNameBytes &&
+	return !name.empty() && name.size() <= kMaxNameBytes && utf8::isValid(name) &&
 		   std::none_of(name.begin(), name.end(), [](char character) {
 			   const auto byte = static_cast<unsigned char>(character);
 			   return byte < 0x20 || byte == 0x7f;

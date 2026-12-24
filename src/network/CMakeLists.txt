@@ -48,6 +48,8 @@ add_library(
   session/NetSession.cpp
   wire/NetBuffer.h
   wire/BitBuffer.h
+  wire/NetValue.h
+  wire/NetValue.cpp
   wire/Quantize.h)
 
 target_link_libraries(network PRIVATE glm bird_sodium)

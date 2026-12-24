@@ -233,7 +233,7 @@ class ReplicationSystem {
 	std::vector<uint32_t> m_scratch;
 
 	// Both
-	/** Objects with a NetworkInputComponent. */
+	/** Objects with a NetworkInputSource. */
 	std::vector<uint32_t> m_steered;
 	float m_fixedDelta = 0.0f;
 	uint64_t m_corrections = 0;

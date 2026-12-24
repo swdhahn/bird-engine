@@ -1,0 +1,61 @@
+# Networking
+
+Bird Engine hosts sessions in which one machine, the host, simulates the world and up to `maxPlayers` clients take part. This document describes the finished system; [multiplayer_plan.md](multiplayer_plan.md) records its design history and what remains. For a guided introduction, see [Tutorial 8](../tutorials/08_multiplayer.md).
+
+## Layers
+
+| Layer | Class | Duty |
+|---|---|---|
+| Socket | `NetSocket` | UDP datagrams; `MemoryHub` and `NetSimulator` replace them in tests |
+| Connection | `NetConnection` | Encryption, acknowledgement, reliable stream, congestion |
+| Session | `NetSession` | Hosting, joining, passwords, players, clock |
+| Replication | `ReplicationSystem` | Spawned objects, their fields, player input, prediction |
+| Calls | `RemoteCalls` | Named functions run on other machines |
+| Frame loop | `NetworkSystem` | Receives before physics, transmits after scripts, publishes `net.*` events |
+| Scripts | `DartNetBridge` | Offers the above to Dart |
+
+In C++, `Application` provides `getNetSession()`, `getReplication()`, and `getRemoteCalls()`.
+
+## Security
+
+- **Channel:** a post-quantum hybrid key exchange (X-Wing), then XChaCha20-Poly1305 for every packet, with protection against replay.
+- **Server identity:** an Ed25519 key in a private file. Clients pin the key on their first visit, or verify a fingerprint from an invitation.
+- **Passwords:** sent only inside the encrypted channel and stored as Argon2id hashes. The command line accepts a prompt or a file, never the password itself.
+- **Authority:** clients send controls and requests, never results. The host stamps the origin of every call.
+- **Hostile data:** each decoder rejects whatever its encoder cannot produce, and the offender is removed. This includes player names in malformed UTF-8.
+- **Faults:** an exception provoked by a client's input or call removes that client; the server continues.
+
+No outside party has audited this design. The engine cannot judge the rules of a game: a handler must verify whether a permitted request makes sense.
+
+## Replicated Fields
+
+In C++, append `.replicated()` to a field in the component's registration, with a `NetQuant` to shrink floats. A component whose fields vary from one instance to another implements `ReplicatedFieldSource`; Dart scripts do so for their `NetVar`s.
+
+A field travels as words of at most 32 bits. The host compares words with those each client has acknowledged and sends only the difference, so a lost packet requires no repetition. One object's state may occupy 8000 bits. A hash of the field names and sizes reveals a client whose prefab differs.
+
+## Player Input
+
+A component that implements `NetworkInputSource` steers its object. C++ derives from `PlayerInputComponent<Input>`; Dart overrides `inputTypes`, `sampleInput`, and `simulate` in a `NetworkScript`. An input occupies at most 32 bytes per fixed step. With a `CharacterControllerComponent` on the object, the owner's machine predicts the movement and reconciles that prediction with the host's result.
+
+## Remote Calls
+
+The host examines every call in this order: declared, within its rate, object present, caller permitted, arguments well formed. Excess calls are dropped, and a flood removes the player. Calls keep their order relative to the spawn and despawn of their object.
+
+`declare()` accepts a prototype of the arguments, copied before each decoding. Dart uses this to carry a `NetSchema`, a list of value types known only at run time.
+
+## The Dart Bridge
+
+Dart describes types (`NetInt`, `NetVector3`, and so forth), while `NetValueType` in C++ encodes, decodes, and validates the values. Dart therefore never parses data from another machine. Handwritten bindings record exceptions through `bird_record_current_error()` and throw them through `checkNativeError()`, exactly like generated ones.
+
+`registerScript` installs a factory through which prefabs and scenes bring Dart scripts to life. Without that registration, the log names the missing class and the script does nothing; a client whose replicated fields consequently differ from the host's leaves the session.
+
+| Failure in Dart | Consequence |
+|---|---|
+| `init`, `process`, `sampleInput`, `onChanged`, or one's own `simulate` throws | The script is logged and disabled |
+| `simulate` throws on another player's input, on the host | That player is removed |
+| A call handler throws on the host, for a client's call | That client is removed |
+| A call handler throws otherwise | The error is logged |
+
+## Tests
+
+`Net*` suites run against a simulated network with loss, delay, and reordering, always from fixed seeds. `DartNetwork` drives a host and a client whose scripts share one isolate; `_setDartNetwork()` selects the machine.

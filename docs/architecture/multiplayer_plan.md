@@ -9,7 +9,8 @@
   to Phase 4, where prediction first consumes it.
 - [x] Phase 3: replicated component fields and `ReplicationSystem`, with the departures listed there
 - [x] Phase 4: player input, prediction of characters, and remote calls
-- [ ] Phases 5 and 6
+- [x] Phase 5: the Dart interface, with the departures listed there, and documentation
+- [ ] Phase 6: scale, fairness, tooling
 
 ## Context
 
@@ -375,6 +376,19 @@ Item 2 is `RemoteCalls`, reached through `Application::getRemoteCalls()`:
    `netProcess`.
 2. `docs/architecture/networking.md`, `docs/tutorials/multiplayer.md`, and a networked sample in the
    showcase scene.
+
+Departures from this outline:
+
+- The bridge is handwritten (`src/dart/DartNetBridge.h`) instead of generated from a `Net.h` facade,
+  since callbacks, typed values, and the wiping of passwords exceed what the generator expresses. No
+  `std::vector<uint8_t>` category was needed.
+- `NetVar` objects listed in `netVars` replace `replicated<T>()`: a `late` field that no code touched
+  would never have registered itself. `Net.declareCall` replaces `rpc<T>()`, and `simulate` replaces
+  `netProcess`.
+- Types are described at run time by `NetValueType`; C++ alone decodes and validates.
+- The sample is a separate `test/multiplayer.dart`, not a part of the showcase scene.
+
+[networking.md](networking.md) describes the result.
 
 ### Phase 6: Scale, fairness, tooling
 

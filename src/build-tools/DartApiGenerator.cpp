@@ -1979,6 +1979,8 @@ static void writeFiles(const fs::path& outDir,
 	hdr << "BIRD_C_API const char* bird_error_type(void);\n";
 	hdr << "BIRD_C_API const char* bird_error_message(void);\n";
 	hdr << "BIRD_C_API void bird_error_clear(void);\n";
+	hdr << "// For handwritten wrappers: records the exception being handled.\n";
+	hdr << "void bird_record_current_error(void);\n";
 	hdr << "BIRD_C_API void bird_str_list_free(BStrList list);\n\n";
 
 	// ----- Impl prologue -----
@@ -2081,6 +2083,7 @@ static void writeFiles(const fs::path& outDir,
 	src << "}\n\n";
 	src << "extern \"C\" {\n\n";
 	src << "BIRD_C_API const int32_t* bird_error_pending_flag(void) { return &g_bird_error_pending; }\n";
+	src << "void bird_record_current_error(void) { bird_record_error(std::current_exception()); }\n";
 	src << "BIRD_C_API const char* bird_error_type(void) { return g_bird_error_type.c_str(); }\n";
 	src << "BIRD_C_API const char* bird_error_message(void) { return g_bird_error_message.c_str(); }\n";
 	src << "BIRD_C_API void bird_error_clear(void) {\n";
@@ -2441,6 +2444,10 @@ static void writeFile(const fs::path& outDir, const std::string& libName,
 	  << "  const BirdNativeException(this.type, this.message);\n"
 	  << "  @override\n"
 	  << "  String toString() => 'BirdNativeException($type): $message';\n"
+	  << "}\n\n"
+	  << "/// Throws the error of the latest call, if any. For handwritten bindings.\n"
+	  << "void checkNativeError() {\n"
+	  << "  if (_errorPending.value != 0) _throwPendingNativeError();\n"
 	  << "}\n\n"
 	  << "Never _throwPendingNativeError() {\n"
 	  << "  final type = _bird_error_type().toDartString();\n"

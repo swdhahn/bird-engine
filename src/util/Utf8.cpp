@@ -53,6 +53,15 @@ uint32_t decode(const std::string& text, size_t& index) {
 	return codepoint;
 }
 
+bool isValid(const std::string& text) {
+	for (size_t index = 0; index < text.size();) {
+		const size_t start = index;
+		// A genuine U+FFFD spans three bytes; a malformed one advances by one.
+		if (decode(text, index) == kReplacementCharacter && index == start + 1) return false;
+	}
+	return true;
+}
+
 void append(std::string& out, uint32_t codepoint) {
 	if (codepoint > 0x10FFFF || (codepoint >= 0xD800 && codepoint <= 0xDFFF)) {
 		codepoint = kReplacementCharacter;

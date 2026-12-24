@@ -39,12 +39,20 @@ EntityState::EntityState(WorldObject& object)
 		const ComponentDescriptor* descriptor =
 				ComponentRegistry::instance().findForComponent(*component);
 		if (descriptor == nullptr) continue;
-		for (const FieldDescriptor& field : descriptor->fields) {
-			if (!field.net) continue;
-			m_bindings.push_back({component.get(), field.net, m_bits.size()});
-			m_bits.insert(m_bits.end(), field.net->bits.begin(), field.net->bits.end());
+		const auto bind = [&](const std::string& name,
+								  const std::shared_ptr<const NetFieldCodec>& codec) {
+			m_bindings.push_back({component.get(), codec, m_bits.size()});
+			m_bits.insert(m_bits.end(), codec->bits.begin(), codec->bits.end());
 			hashText(m_hash, descriptor->typeName);
-			hashText(m_hash, field.name);
+			hashText(m_hash, name);
+		};
+		for (const FieldDescriptor& field : descriptor->fields) {
+			if (field.net) bind(field.name, field.net);
+		}
+		if (const auto* source = dynamic_cast<const ReplicatedFieldSource*>(component.get())) {
+			for (const ReplicatedField& field : source->_replicatedFields()) {
+				bind(field.name, field.codec);
+			}
 		}
 	}
 	for (const uint8_t bits : m_bits) m_hash = (m_hash ^ bits) * 16777619u;

@@ -16,6 +16,7 @@ add_executable(Bird_unit_tests
   NetworkReplicationTest.cpp
   NetworkPredictionTest.cpp
   NetworkCallTest.cpp
+  NetworkValueTest.cpp
   HeadlessApplicationTest.cpp
   LaunchOptionsTest.cpp
   PasswordTest.cpp
@@ -81,7 +82,7 @@ target_compile_definitions(Bird_bake_tests PRIVATE
 gtest_discover_tests(Bird_bake_tests)
 
 if(BIRD_ENABLE_DART)
-  add_executable(Bird_dart_tests DartIntegrationTest.cpp)
+  add_executable(Bird_dart_tests DartIntegrationTest.cpp DartNetworkTest.cpp)
   target_include_directories(Bird_dart_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
   target_compile_definitions(Bird_dart_tests PRIVATE
     BIRD_SOURCE_DIR="${CMAKE_SOURCE_DIR}")

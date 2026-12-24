@@ -25,6 +25,7 @@ flowchart TD
     Tut --> T5["Tutorial 5: Rigid-Body Physics"]
     Tut --> T6["Tutorial 6: Scripting Games in Dart"]
     Tut --> T7["Tutorial 7: 3D NavMesh & AI Pathfinding"]
+    Tut --> T8["Tutorial 8: Multiplayer Games in Dart"]
 
     Arch --> A1["Application Lifecycle & Main Loop"]
     Arch --> A2["Memory & Ownership Model"]
@@ -45,6 +46,7 @@ flowchart TD
     Arch --> A17["CPU Billboard Particle System"]
     Arch --> A18["Level Editor & Gizmos"]
     Arch --> A19["Large Worlds & Streaming"]
+    Arch --> A20["Networking"]
 ```
 
 ---
@@ -68,6 +70,7 @@ Hands-on walkthroughs introducing engine systems progressively with complete, ru
 - **[Tutorial 5: Rigid-Body Physics](tutorials/05_rigid_body_physics.md)**: Static floors and falling boxes with `RigidBodyComponent`, forces in `physicsProcess`, contact and trigger events, raycast picking, collision layers, and a walking character controller.
 - **[Tutorial 6: Scripting Games in Dart](tutorials/06_dart_scripting.md)**: Writing and running full 3D, UI, and physics games in Dart with the embedded Dart VM and auto-generated FFI bindings.
 - **[Tutorial 7: 3D NavMesh & AI Pathfinding](tutorials/07_ai_navmesh_pathfinding.md)**: Baking 3D NavMeshes from scene geometry with Recast, saving and loading `.bnav` binary files, querying paths with Detour, steering `NavAgent` crowds in C++ and Dart, and 3D debug visualization.
+- **[Tutorial 8: Multiplayer Games in Dart](tutorials/08_multiplayer.md)**: Hosting and joining, shared values with `NetVar`, predicted player movement, remote calls, and what a host must verify.
 
 ### 3. [Architecture Deep Dives](architecture/lifecycle_and_main_loop.md)
 Under-the-hood technical references detailing internal mechanics and design decisions.
@@ -86,6 +89,7 @@ Under-the-hood technical references detailing internal mechanics and design deci
 - **[Terrain](architecture/terrain.md)**: Chunked height fields, crack-free geomipmap level of detail, splat materials, heightfield colliders, height queries and raycasts, navmesh baking, and the `BTRN` scene package.
 - **[Animation](architecture/animation.md)**: Shared curves, easing and playback clocks; the `AnimationSystem`; UI transitions through `UIAnimator` and the post-layout visual transform; world tweens; and the skeletal runtime with Assimp-based baking.
 - **[Event & Messaging System](architecture/event_bus.md)**: Decoupled C++ and Dart publish-subscribe bus (`EventBus` / `Events`), queued ring-buffer vs. immediate synchronous dispatch, variant `EventPayload` conventions, built-in physics/input/animation events, and automatic entity lifecycle cleanup.
+- **[Networking](architecture/networking.md)**: Encrypted sessions, replicated objects, client prediction, remote calls, the Dart bridge, and the security model.
 - **[Audio System](architecture/audio.md)**: Encapsulated `miniaudio` integration, hierarchical mixing buses (`Master`, `Music`, `SFX`, `Voice`, and custom buses), 2D/streamed music playback, 3D spatialization with `AudioListenerComponent` and `AudioSourceComponent`, and Dart FFI usage.
 - **[Advanced Skeletal Animation](architecture/advanced_animation.md)**: Pose Evaluation Pipeline, cross-fade blending, Animation State Machines and per-entity parameter blackboards, 1D/2D Blend Trees, Bone Masks and Additive layers, Animation Notifies, 2-Bone Analytic IK, Root Motion extraction, debug visualization, and Dart scripting integration.
 - **[Dart Scripting & FFI Codegen](architecture/dart_scripting_and_codegen.md)**: `libclang`-based `DartApiGenerator`, 3-tier C++/C/Dart FFI architecture, Doxygen-to-Dartdoc extraction, ownership rules, embedded `libdart_dll` VM runtime, and troubleshooting.

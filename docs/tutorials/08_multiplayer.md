@@ -1,0 +1,182 @@
+# Tutorial 8: Multiplayer Games in Dart
+
+This tutorial builds the core of [`test/multiplayer.dart`](../../test/multiplayer.dart), a game in which players host, join, run about, and change colour. Read [Tutorial 6](06_dart_scripting.md) first.
+
+---
+
+## Step 1: Try the Sample
+
+Start one window and press **Host**. Then start another and press **Join**:
+
+```bash
+./build/Bird test/multiplayer.dart ""
+```
+
+A dedicated server has no window. Describe one in a `server.json`:
+
+```json
+{ "name": "My server", "port": 7777, "password": "choose a long one" }
+```
+
+```bash
+./build/Bird test/multiplayer.dart "" --server server.json
+./build/Bird test/multiplayer.dart "" --connect 127.0.0.1 --name Ada --ask-password
+```
+
+Players on other networks reach the host only when its router forwards the UDP port.
+
+---
+
+## Step 2: Understand Who Decides
+
+One machine, the **host**, simulates the world. The others, the **clients**, display what the host tells them and send their controls. Every machine runs the same script, hence each part of the code must know its place:
+
+| Question | Ask |
+|---|---|
+| May I change the world here? | `Net.hasAuthority`, or `hasAuthority` in a script |
+| Is this the local player's object? | `isLocallyOwned` |
+| Who am I? | `Net.localPeerId`; the host is 0 |
+
+A game without a session has authority over itself, so the same code also serves a single player.
+
+---
+
+## Step 3: Define What Everyone Shares
+
+A client creates objects from its own prefabs; the host sends merely the name. Therefore every machine registers the same scripts, prefabs, and calls in `appEntry`, before the session begins:
+
+```dart
+registerScript('Player', Player.new);
+definePrefab(
+    'player',
+    WorldObject()
+      ..addComponent(MeshComponent('assets/models/cube.obj'))
+      ..addComponent(CharacterControllerComponent(CharacterSettings()))
+      ..addComponent(Player().createComponent()));
+```
+
+The host creates one object for each player who arrives. That object vanishes everywhere once its owner leaves:
+
+```dart
+Events.subscribe('net.peer_joined', (payload) {
+  if (!Net.hasAuthority) return; // this event also reaches clients
+  Net.spawn('player', Vector3.zero(), owner: payload['peerId'] as int);
+});
+```
+
+Position, rotation, and scale follow the host without further work, and clients display them smoothly.
+
+---
+
+## Step 4: Share Values
+
+Extend `NetworkScript` and list the values that clients must know:
+
+```dart
+class Player extends NetworkScript<WorldObject> {
+  final health = NetVar('health', const NetInt(0, 100), 100,
+      onChanged: (value) => print('Health is now $value'));
+
+  @override
+  List<NetVar<Object>> get netVars => [health];
+}
+```
+
+- Assign `health.value` on the host. An assignment on a client throws, because a client that alters its own health is a cheat.
+- `onChanged` runs on clients only, and not for the value the object starts with; read that in `init()`.
+- A type states its limits. `NetInt(0, 100)` costs 7 bits, and `NetFloat.range(-1, 1, 0.01)` costs 8.
+
+Types: `NetBool`, `NetInt`, `NetFloat`, `NetVector3`, `NetRotation`, and `NetText`. Text is accepted only in remote calls.
+
+---
+
+## Step 5: Let Players Steer
+
+Describe one step of input, read the local controls, and act on them:
+
+```dart
+  @override
+  List<NetType<Object>> get inputTypes =>
+      const [NetFloat.range(-1, 1, 0.01), NetBool()];
+
+  @override
+  List<Object> sampleInput() => [
+        inputManager!.getActionValue('right') - inputManager!.getActionValue('left'),
+        inputManager!.getActionValue('jump') > 0.5,
+      ];
+
+  late final _character =
+      object.findComponent(CharacterControllerComponent.fromHandle)!;
+
+  @override
+  void simulate(List<Object> input, double fixedDelta) {
+    _character.setMoveVelocity(Vector3((input[0] as double) * 6, 0, 0));
+    if (input[1] as bool) _character.jump(6);
+  }
+```
+
+`sampleInput()` runs on the player's own machine. `simulate()` runs there at once, so that controls respond without delay, and again on the host, whose result prevails. For both to agree, let the outcome depend only on the input and the character, never on the clock, on random numbers, or on unshared variables. Movement through `simulate()` also prevents cheating with speed, because a client sends controls and never a position.
+
+Start no sounds while `isReplaying` is true: the machine is then repeating steps after a correction.
+
+---
+
+## Step 6: Call Functions on Other Machines
+
+Values suit lasting state; remote calls suit events and requests:
+
+```dart
+late final NetCall open;
+late final NetCall opened;
+
+void declareCalls() {
+  opened = Net.declareCall('opened',
+      target: NetTarget.everyone,
+      handler: (call, _) => print('Player ${call.caller} hears a creak'));
+
+  open = Net.declareCall('open',
+      types: const [NetInt(0, 9)],
+      openToEveryone: true, // a chest belongs to no player
+      callsPerSecond: 2,
+      handler: (call, arguments) {
+        final chest = call.object;
+        if (chest == null || !isNear(call.caller, chest)) return; // judge first
+        fillInventory(call.caller, arguments[0] as int);
+        opened(chest);
+      });
+}
+
+// Later, on any machine:
+open(chest, [3]);
+```
+
+The engine has already verified that the call is declared, within its rate, permitted, and well formed. **Whether the call makes sense remains your judgement.** Assume that a stranger wrote the request: verify distance, ammunition, cost, and cooldown in the host's handler. If a client's call makes that handler throw, the client is removed and the server continues.
+
+---
+
+## Step 7: Host and Join from a Menu
+
+```dart
+try {
+  Net.host(port: 7777, password: password.getText());
+} on BirdNativeException catch (error) {
+  status.setText(error.message); // for example, the port is taken
+}
+
+Net.join('203.0.113.5', playerName: 'Ada', password: password.getText());
+Events.subscribe('net.connected', (_) => status.setText('Welcome'));
+Events.subscribe('net.failed', (event) => status.setText('${event['reason']}'));
+Events.subscribe('net.disconnected', (event) => status.setText('${event['reason']}'));
+```
+
+- `Net.host` keeps the server's identity in `server.key`. Never share or publish that file.
+- `Net.join` remembers each server's identity in `known_servers.txt` and refuses an impostor on later visits. For certainty on the first visit, include `Net.serverFingerprint` in the invitation and pass that text as `fingerprint`.
+- Set `gameId` to a name and version, such as `'chess-2'`, so that mismatched games refuse one another.
+- Dart cannot erase a string from memory. For the strictest handling of a password, use `--ask-password`.
+
+---
+
+## Further Reading
+
+- **[Networking Architecture](../architecture/networking.md)**: security, replication, prediction, and the C++ interface.
+- **[`test/multiplayer.dart`](../../test/multiplayer.dart)**: the complete sample.

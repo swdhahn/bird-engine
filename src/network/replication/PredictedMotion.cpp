@@ -26,7 +26,7 @@ bool agrees(const CharacterState& left, const CharacterState& right) {
 /** Marks a replay for as long as it lasts, exceptions included. */
 class ReplayScope {
    public:
-	explicit ReplayScope(NetworkInputComponent& input) : m_input(input) {
+	explicit ReplayScope(NetworkInputSource& input) : m_input(input) {
 		m_input._setReplaying(true);
 	}
 	~ReplayScope() {
@@ -36,7 +36,7 @@ class ReplayScope {
 	ReplayScope& operator=(const ReplayScope&) = delete;
 
    private:
-	NetworkInputComponent& m_input;
+	NetworkInputSource& m_input;
 };
 
 }  // namespace
@@ -60,7 +60,7 @@ void PredictedMotion::acknowledge(uint32_t sequence) {
 }
 
 bool PredictedMotion::reconcile(uint32_t sequence, const CharacterState& truth,
-		NetworkInputComponent& input, CharacterControllerComponent& character, float fixedDelta) {
+		NetworkInputSource& input, CharacterControllerComponent& character, float fixedDelta) {
 	while (!m_steps.empty() && m_steps.front().sequence < sequence) m_steps.pop_front();
 	if (!m_steps.empty() && m_steps.front().sequence == sequence) {
 		const bool correct = agrees(m_steps.front().state, truth);

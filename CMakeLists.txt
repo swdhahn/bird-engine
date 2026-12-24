@@ -485,6 +485,8 @@ if(BIRD_ENABLE_DART)
   target_sources(Bird_core PRIVATE $<TARGET_OBJECTS:bird_dart>)
   target_link_libraries(Bird_core PRIVATE dart_dll)
   target_compile_definitions(Bird_core PUBLIC BIRD_ENABLE_DART)
+  # Registers live Dart scripts, so that prefabs and scenes can hold them.
+  target_compile_definitions(serialization PRIVATE BIRD_ENABLE_DART)
   target_include_directories(Bird_core PUBLIC $<BUILD_INTERFACE:${BIRD_DART_GEN_C_DIR}>)
   if(UNIX AND NOT APPLE)
     target_link_options(Bird PRIVATE -Wl,--export-dynamic)

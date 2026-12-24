@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:ffi' as ffi;
 import 'package:ffi/ffi.dart';
 
@@ -319,7 +320,7 @@ class Events {
       (int subscriptionId, ffi.Pointer<ffi.Void> payloadPtr) {
         final DartEventCallback? cb = _callbacks[subscriptionId];
         if (cb == null) return;
-        final Map<String, Object?> decoded = _decodeNativePayload(payloadPtr);
+        final Map<String, Object?> decoded = decodeNativePayload(payloadPtr);
         cb(decoded);
       },
     );
@@ -335,8 +336,15 @@ class Events {
     );
   }
 
-  /// Decodes a borrowed native `bird::EventPayload*` into a Dart map.
-  static Map<String, Object?> _decodeNativePayload(
+  /// Decodes text that may stem from another machine: malformed UTF-8 becomes
+  /// U+FFFD instead of an exception.
+  static String _decodeText(ffi.Pointer<Utf8> text) => utf8.decode(
+      text.cast<ffi.Uint8>().asTypedList(text.length),
+      allowMalformed: true);
+
+  /// Engine-internal: decodes a borrowed native `bird::EventPayload*` into a
+  /// Dart map.
+  static Map<String, Object?> decodeNativePayload(
       ffi.Pointer<ffi.Void> payloadPtr) {
     if (payloadPtr == ffi.nullptr) return <String, Object?>{};
     final int count = _payloadFieldCount(payloadPtr);
@@ -362,7 +370,7 @@ class Events {
             out[key] = _payloadFieldDouble(payloadPtr, i);
             break;
           case 4: // EventValueType::String
-            out[key] = _payloadFieldString(payloadPtr, i).toDartString();
+            out[key] = _decodeText(_payloadFieldString(payloadPtr, i));
             break;
           case 5: // EventValueType::Vector2
             _payloadFieldVec2(payloadPtr, i, floats, floats + 1);

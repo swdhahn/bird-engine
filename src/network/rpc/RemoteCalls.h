@@ -89,16 +89,18 @@ class RemoteCalls : private ReplicationSystem::CallPort {
 	 *         must return false for any value that write() cannot produce.
 	 * @param name Unique name.
 	 * @param handler Runs on the target machines, on the main thread.
+	 * @param prototype Copied before each read(), for arguments that carry their own types.
 	 * @throws std::invalid_argument for an empty or taken name, a rate that is
 	 *         not positive and finite, or an empty handler.
 	 */
 	template <typename Arguments>
 	void declare(const std::string& name, const CallOptions& options,
-			std::function<void(const RemoteCall&, const Arguments&)> handler) {
+			std::function<void(const RemoteCall&, const Arguments&)> handler,
+			const Arguments& prototype = Arguments()) {
 		if (!handler) throw std::invalid_argument("RemoteCalls: '" + name + "' has no handler");
 		add(name, options, typeid(Arguments),
-				[handler = std::move(handler)](BitReader& reader) -> Invocation {
-					Arguments arguments;
+				[handler = std::move(handler), prototype](BitReader& reader) -> Invocation {
+					Arguments arguments = prototype;
 					if (!arguments.read(reader) || !reader.exhausted()) return {};
 					return [&handler, arguments = std::move(arguments)](
 								   const RemoteCall& call) { handler(call, arguments); };

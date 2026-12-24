@@ -8,10 +8,15 @@ import 'generated/bindings.dart' as b;
 import 'generated/component.dart';
 import 'generated/globals.dart';
 import 'generated/input.dart';
+import 'generated/prefab_manager.dart';
 import 'generated/resource_manager.dart';
 import 'generated/scene.dart';
 import 'generated/ui_object.dart';
 import 'generated/world_object.dart';
+import 'net.dart';
+import 'net_types.dart';
+
+part 'network_script.dart';
 
 typedef _NativeInitSig = ffi.Void Function(ffi.Pointer<ffi.Void>);
 typedef _NativeProcessSig = ffi.Void Function(
@@ -222,6 +227,28 @@ abstract class BirdScript<T extends WorldObject> {
   /// synchronized onto the native `DartScriptComponent` when attached.
   Map<String, Object?> get exposedProperties => const {};
 
+  /// Receives the properties saved with a prefab or scene, before the script is
+  /// attached. Override together with [exposedProperties].
+  void restoreProperties(Map<String, Object?> properties) {}
+
+  /// Lets go of everything native once the component is gone.
+  void _release() {
+    final entityId = _host!.getID();
+    Events.unsubscribeByOwner(ownerEntityId: entityId);
+    final scripts = _scriptsByEntity[entityId];
+    scripts?.remove(this);
+    if (scripts != null && scripts.isEmpty) _scriptsByEntity.remove(entityId);
+    _nativeComponentPtr = null;
+    _initCb?.close();
+    _processCb?.close();
+    _physicsProcessCb?.close();
+    _deinitCb?.close();
+    _initCb = null;
+    _processCb = null;
+    _physicsProcessCb = null;
+    _deinitCb = null;
+  }
+
   /// Creates the native `Component` bridge backed by this Dart script instance.
   ///
   /// Pass the returned [Component] directly to `worldObject.addComponent(...)`.
@@ -230,7 +257,8 @@ abstract class BirdScript<T extends WorldObject> {
     _initCb = ffi.NativeCallable<_NativeInitSig>.isolateLocal(
       (ffi.Pointer<ffi.Void> hostPtr) {
         if (_disabled) return;
-        _host = wrapHost(hostPtr);
+        final host = _host = wrapHost(hostPtr);
+        (_scriptsByEntity[host.getID()] ??= []).add(this);
         _runGuarded('init', init);
       },
     );
@@ -256,16 +284,7 @@ abstract class BirdScript<T extends WorldObject> {
             _runGuarded('deinit', deinit);
           }
         } finally {
-          Events.unsubscribeByOwner(ownerEntityId: _host!.getID());
-          _nativeComponentPtr = null;
-          _initCb?.close();
-          _processCb?.close();
-          _physicsProcessCb?.close();
-          _deinitCb?.close();
-          _initCb = null;
-          _processCb = null;
-          _physicsProcessCb = null;
-          _deinitCb = null;
+          _release();
         }
       },
     );
@@ -312,6 +331,81 @@ abstract class BirdScript<T extends WorldObject> {
 
     return Component.fromHandle(ptr, owned: true);
   }
+}
+
+late final _findComponent = b.nativeLib.lookupFunction<
+    ffi.Pointer<ffi.Void> Function(
+        ffi.Pointer<ffi.Void>, ffi.Pointer<pkg_ffi.Utf8>),
+    ffi.Pointer<ffi.Void> Function(ffi.Pointer<ffi.Void>,
+        ffi.Pointer<pkg_ffi.Utf8>)>('bird_WorldObject_findComponent');
+
+/// Typed access to the components of an entity.
+extension ComponentLookup on WorldObject {
+  /// The first engine component of type [C], or null:
+  /// `object.findComponent(CharacterControllerComponent.fromHandle)`.
+  ///
+  /// Finds components that prefabs can hold. For Dart scripts, use [scriptOf].
+  C? findComponent<C extends Component>(
+      C Function(ffi.Pointer<ffi.Void>, {bool owned}) wrap) {
+    final found = pkg_ffi.using((arena) =>
+        _findComponent(handle, '$C'.toNativeUtf8(allocator: arena)));
+    return found == ffi.nullptr ? null : wrap(found, owned: false);
+  }
+}
+
+final Map<int, List<BirdScript>> _scriptsByEntity = {};
+
+/// The attached and initialized script of type [S] on [object], or null.
+S? scriptOf<S extends BirdScript>(WorldObject object) =>
+    _scriptsByEntity[object.getID()]?.whereType<S>().firstOrNull;
+
+typedef _CreateScriptNative = ffi.Pointer<ffi.Void> Function(
+    ffi.Pointer<pkg_ffi.Utf8>, ffi.Pointer<ffi.Void>);
+
+final Map<String, BirdScript Function()> _scriptConstructors = {};
+ffi.NativeCallable<_CreateScriptNative>? _createScriptCb;
+
+/// Lets prefabs and saved scenes bring scripts of one class to life:
+/// `registerScript('Player', Player.new)`.
+///
+/// [className] must equal the script's [BirdScript.scriptClassName]. Call this
+/// before any such prefab or scene is loaded or spawned.
+void registerScript(String className, BirdScript Function() create) {
+  _scriptConstructors[className] = create;
+  if (_createScriptCb != null) return;
+  final callback = _createScriptCb =
+      ffi.NativeCallable<_CreateScriptNative>.isolateLocal(_createScript);
+  b.nativeLib.lookupFunction<
+          ffi.Void Function(
+              ffi.Pointer<ffi.NativeFunction<_CreateScriptNative>>),
+          void Function(ffi.Pointer<ffi.NativeFunction<_CreateScriptNative>>)>(
+      'bird_DartScript_setFactory')(callback.nativeFunction);
+}
+
+/// Returns null, which native code reports, when no script can be made.
+ffi.Pointer<ffi.Void> _createScript(
+    ffi.Pointer<pkg_ffi.Utf8> className, ffi.Pointer<ffi.Void> properties) {
+  final name = className.toDartString();
+  try {
+    final script = _scriptConstructors[name]?.call();
+    if (script == null) return ffi.nullptr;
+    script.restoreProperties(Events.decodeNativePayload(properties));
+    final component = script.createComponent();
+    component.releaseOwnership();
+    return component.handle;
+  } catch (error, stackTrace) {
+    BirdLog.error('DartScript', 'Creating $name threw: $error\n$stackTrace');
+    return ffi.nullptr;
+  }
+}
+
+/// Registers [template] as the prefab [name], then disposes of the template.
+/// Classes of its scripts need [registerScript].
+void definePrefab(String name, WorldObject template) {
+  final defined =
+      PrefabManager.get_()!.registerPrefabFromEntity(name, template);
+  template.dispose();
+  if (!defined) throw ArgumentError.value(name, 'name', 'cannot be a prefab');
 }
 
 /// Converts a raw scene pointer address passed to `appEntry(int sceneAddr)`

@@ -1,0 +1,135 @@
+#ifndef BIRD_DART_NET_BRIDGE_H
+#define BIRD_DART_NET_BRIDGE_H
+
+#include <cstdint>
+
+#include "../network/wire/NetValue.h"
+#include "DartRuntime.h"
+
+#if defined(_WIN32) || defined(_MSC_VER)
+#define BIRD_DART_NET_API __declspec(dllexport)
+#else
+#define BIRD_DART_NET_API __attribute__((visibility("default")))
+#endif
+
+/*
+ * Multiplayer for Dart scripts, wrapped by `net.dart` and `network_script.dart`.
+ *
+ * A function that fails records the C++ exception like a generated wrapper
+ * (see bird_error_pending_flag()) and returns zero. All data from other
+ * machines is decoded and validated here, before Dart sees any value.
+ */
+extern "C" {
+
+/** Mirrors bird::NetValue. `text` is borrowed for the duration of a call. */
+typedef struct BirdNetValue {
+	int64_t integer;
+	double parts[4];
+	const char* text;
+} BirdNetValue;
+
+/** Mirrors bird::NetValueType: `kind` is its Kind. */
+typedef struct BirdNetType {
+	int32_t kind;
+	/** Int: the range. Text: `maximum` is the most bytes. */
+	int64_t minimum;
+	int64_t maximum;
+	/** Float and Vector3: quantized when `precision` is not zero. */
+	float low;
+	float high;
+	float precision;
+} BirdNetType;
+
+/** Runs a declared call. @return False when the Dart handler threw. */
+typedef bool (*BirdDartNetCallFn)(
+		int32_t callIndex, uint32_t caller, void* object, const BirdNetValue* arguments);
+/** Reports a value that arrived from the host. */
+typedef void (*BirdDartNetFieldFn)(void* component, int32_t index, const BirdNetValue* value);
+/** Fills in the local player's input. @return False when Dart threw. */
+typedef bool (*BirdDartNetSampleFn)(void* component, BirdNetValue* out);
+/** Simulates one step of input. @return False when Dart threw. */
+typedef bool (*BirdDartNetSimulateFn)(void* component, const BirdNetValue* input, float fixedDelta);
+
+/** Call once per isolate, before any other function that calls back. */
+BIRD_DART_NET_API void bird_net_register_callbacks(BirdDartNetCallFn onCall,
+		BirdDartNetFieldFn onField, BirdDartNetSampleFn onSample, BirdDartNetSimulateFn onSimulate);
+
+// Session
+BIRD_DART_NET_API void bird_net_host(const char* name, const char* playerName,
+		const char* bindAddress, int32_t port, int32_t maxPlayers, float tickRate,
+		const char* scene, const char* password, const char* gameId, const char* identityFile);
+BIRD_DART_NET_API void bird_net_join(const char* host, int32_t port, const char* playerName,
+		const char* password, const char* gameId, const char* fingerprint,
+		const char* knownServersFile);
+BIRD_DART_NET_API void bird_net_leave(void);
+/** 0 offline, 1 client, 2 host. */
+BIRD_DART_NET_API int32_t bird_net_role(void);
+BIRD_DART_NET_API bool bird_net_active(void);
+BIRD_DART_NET_API uint32_t bird_net_local_peer(void);
+BIRD_DART_NET_API double bird_net_server_seconds(void);
+BIRD_DART_NET_API void bird_net_kick(uint32_t peerId, const char* reason);
+/** Key fingerprint for invitations. Valid until the next call. */
+BIRD_DART_NET_API const char* bird_net_fingerprint(void);
+/** Smallest id of a present player that is at least `from`, or -1. */
+BIRD_DART_NET_API int64_t bird_net_next_player(uint32_t from);
+/** Valid until the next call. */
+BIRD_DART_NET_API const char* bird_net_player_name(uint32_t peerId);
+/** Writes round trip, its variation, and packet loss. @return False without a link. */
+BIRD_DART_NET_API bool bird_net_stats(uint32_t peerId, double* out);
+BIRD_DART_NET_API uint64_t bird_net_corrections(void);
+
+// Objects
+/** @param pose Position x, y, z, then rotation x, y, z, w. */
+BIRD_DART_NET_API void* bird_net_spawn(const char* prefab, const double* pose, uint32_t owner);
+BIRD_DART_NET_API void bird_net_despawn(void* object);
+BIRD_DART_NET_API void* bird_net_find(uint32_t netId);
+/** Writes net id, owner, authority, and local ownership. @return False when not replicated. */
+BIRD_DART_NET_API bool bird_net_identity(void* object, uint32_t* out);
+
+// Remote calls
+BIRD_DART_NET_API void bird_net_declare_call(int32_t callIndex, const char* name,
+		const BirdNetType* types, int32_t count, int32_t target, bool unreliable,
+		bool openToEveryone, float callsPerSecond);
+BIRD_DART_NET_API bool bird_net_call(
+		const char* name, void* object, const BirdNetValue* arguments, int32_t count);
+
+// Scripts, by the pointer from bird_DartScriptComponent_new()
+BIRD_DART_NET_API void bird_net_script_add_field(
+		void* component, const char* name, const BirdNetType* type, const BirdNetValue* initial);
+BIRD_DART_NET_API void bird_net_script_set_field(
+		void* component, int32_t index, const BirdNetValue* value);
+BIRD_DART_NET_API void bird_net_script_set_input(
+		void* component, const BirdNetType* types, int32_t count);
+BIRD_DART_NET_API bool bird_net_script_replaying(void* component);
+}
+
+namespace bird {
+
+class NetworkSystem;
+
+/** The Dart functions that serve multiplayer. Null until Dart registers them. */
+struct DartNetCallbacks {
+	Dart_Isolate isolate = nullptr;
+	BirdDartNetCallFn call = nullptr;
+	BirdDartNetFieldFn field = nullptr;
+	BirdDartNetSampleFn sample = nullptr;
+	BirdDartNetSimulateFn simulate = nullptr;
+};
+
+const DartNetCallbacks& dartNetCallbacks();
+/** Forgets the callbacks of an isolate that is about to end. */
+void resetDartNetCallbacks();
+
+/** Borrows the text of `value`. */
+BirdNetValue toDartValue(const NetValue& value);
+NetValue fromDartValue(const BirdNetValue& value);
+
+/**
+ * Directs scripts to this system instead of the running Application's. For
+ * tests with several machines in one process. Null restores the default.
+ */
+void _setDartNetwork(NetworkSystem* system);
+
+}  // namespace bird
+
+#endif	// BIRD_DART_NET_BRIDGE_H

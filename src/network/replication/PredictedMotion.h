@@ -38,7 +38,7 @@ class PredictedMotion {
 	 * later step. The visible position glides to the corrected one.
 	 * @return True when a correction was necessary.
 	 */
-	bool reconcile(uint32_t sequence, const CharacterState& truth, NetworkInputComponent& input,
+	bool reconcile(uint32_t sequence, const CharacterState& truth, NetworkInputSource& input,
 			CharacterControllerComponent& character, float fixedDelta);
 
 	/** Steps the host has not confirmed, oldest first. */

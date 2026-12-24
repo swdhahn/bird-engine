@@ -31,14 +31,6 @@ uint32_t hashName(const std::string& name) {
 	return hash;
 }
 
-const NetworkIdentityComponent* identityOf(WorldObject& object) {
-	for (const auto& component : object.getComponents()) {
-		const auto* identity = dynamic_cast<const NetworkIdentityComponent*>(component.get());
-		if (identity != nullptr) return identity;
-	}
-	return nullptr;
-}
-
 bool permits(
 		const CallOptions& options, const NetworkIdentityComponent* identity, uint32_t caller) {
 	return options.openToEveryone || (identity != nullptr && identity->getOwnerPeerId() == caller);
@@ -88,7 +80,7 @@ bool RemoteCalls::send(const std::string& name, std::type_index arguments, World
 				"RemoteCalls: '" + name + "' is not declared with these arguments");
 	}
 	const Declaration& declaration = entry->second;
-	const NetworkIdentityComponent* identity = object == nullptr ? nullptr : identityOf(*object);
+	const NetworkIdentityComponent* identity = object == nullptr ? nullptr : NetworkIdentityComponent::find(*object);
 	if (object != nullptr &&
 			(identity == nullptr || m_replication.find(identity->getNetId()) != object)) {
 		throw std::invalid_argument("RemoteCalls: the object was not spawned for the session");
@@ -128,7 +120,7 @@ void RemoteCalls::distribute(uint32_t id, const Declaration& declaration, uint32
 	const CallTarget target = declaration.options.target;
 	bool here = target != CallTarget::Owner;
 	if (target == CallTarget::Owner) {
-		const uint32_t owner = identityOf(*object)->getOwnerPeerId();
+		const uint32_t owner = NetworkIdentityComponent::find(*object)->getOwnerPeerId();
 		here = owner == kHostPeerId;
 		if (!here) enqueue(owner, id, declaration, caller, netId, data, size);
 	} else if (target == CallTarget::Everyone) {
@@ -219,7 +211,7 @@ std::string RemoteCalls::receiveFromClient(uint32_t peerId, const uint8_t* data,
 		// Despawned while the call was under way, unless it never existed.
 		return m_replication._wasSpawned(netId) ? "" : invalid;
 	}
-	const NetworkIdentityComponent* identity = object == nullptr ? nullptr : identityOf(*object);
+	const NetworkIdentityComponent* identity = object == nullptr ? nullptr : NetworkIdentityComponent::find(*object);
 	if (!permits(declaration.options, identity, peerId) ||
 			(identity == nullptr && declaration.options.target == CallTarget::Owner)) {
 		return "forbidden remote call";

@@ -21,16 +21,22 @@ struct NetInput {
 };
 
 /**
- * Steers a spawned object with the input of the player who owns it. Derive
- * from PlayerInputComponent instead of this untyped base.
+ * A component that steers its spawned object with the input of the player who
+ * owns that object. Derive from PlayerInputComponent instead of this untyped base.
  */
-class NetworkInputComponent : public Component {
+class NetworkInputSource {
    public:
-	void init() override {}
-	void deinit() override {}
+	virtual ~NetworkInputSource() = default;
 
-	/** Writes the current input. Runs once per fixed step, on the owner's machine. */
-	virtual void _sample(BitWriter& writer) = 0;
+	/** False for a component that could take input but does not. */
+	virtual bool _takesInput() const {
+		return true;
+	}
+	/**
+	 * Writes the current input. Runs once per fixed step, on the owner's machine.
+	 * @return False when there is none, which skips the step.
+	 */
+	virtual bool _sample(BitWriter& writer) = 0;
 	/** Decodes an input and simulates it. @return False when it is malformed. */
 	virtual bool _apply(BitReader& reader, float fixedDelta) = 0;
 
@@ -62,10 +68,14 @@ class NetworkInputComponent : public Component {
  *         return false for any value that write() cannot produce.
  */
 template <typename Input>
-class PlayerInputComponent : public NetworkInputComponent {
+class PlayerInputComponent : public Component, public NetworkInputSource {
    public:
-	void _sample(BitWriter& writer) final {
+	void init() override {}
+	void deinit() override {}
+
+	bool _sample(BitWriter& writer) final {
 		sampleInput().write(writer);
+		return true;
 	}
 	bool _apply(BitReader& reader, float fixedDelta) final {
 		Input input;

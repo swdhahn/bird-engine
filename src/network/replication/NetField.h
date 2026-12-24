@@ -5,8 +5,10 @@
 #include <cstdint>
 #include <cstring>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <stdexcept>
+#include <string>
 #include <type_traits>
 #include <vector>
 
@@ -35,6 +37,21 @@ struct NetFieldCodec {
 	std::function<bool(const Component&, uint32_t* words)> capture;
 	/** Sets the field. Returns false when no encoder can have produced the words. */
 	std::function<bool(Component&, const uint32_t* words)> apply;
+};
+
+struct ReplicatedField {
+	std::string name;
+	std::shared_ptr<const NetFieldCodec> codec;
+};
+
+/**
+ * A component whose replicated fields differ from one instance to the next,
+ * as in scripts. The fields must be complete when the object is spawned.
+ */
+class ReplicatedFieldSource {
+   public:
+	virtual ~ReplicatedFieldSource() = default;
+	virtual const std::vector<ReplicatedField>& _replicatedFields() const = 0;
 };
 
 namespace net {

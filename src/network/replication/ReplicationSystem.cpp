@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstring>
 #include <exception>
+#include <optional>
 #include <stdexcept>
 #include <utility>
 
@@ -107,10 +108,16 @@ T* findComponent(WorldObject& object) {
 	return nullptr;
 }
 
-NetInput sample(NetworkInputComponent& source) {
+NetworkInputSource* findInput(WorldObject& object) {
+	auto* source = findComponent<NetworkInputSource>(object);
+	return source != nullptr && source->_takesInput() ? source : nullptr;
+}
+
+/** The local player's input for this step, or empty when there is none. */
+std::optional<NetInput> sample(NetworkInputSource& source) {
 	NetInput input;
 	BitWriter writer(input.bytes.data(), input.bytes.size());
-	source._sample(writer);
+	if (!source._sample(writer)) return std::nullopt;
 	if (writer.overflowed()) {
 		throw std::length_error("ReplicationSystem: a player input exceeds 32 bytes");
 	}
@@ -118,7 +125,7 @@ NetInput sample(NetworkInputComponent& source) {
 	return input;
 }
 
-bool apply(NetworkInputComponent& target, const NetInput& input, float fixedDelta) {
+bool apply(NetworkInputSource& target, const NetInput& input, float fixedDelta) {
 	BitReader reader(input.bytes.data(), input.bytes.size());
 	return target._apply(reader, fixedDelta);
 }
@@ -159,6 +166,14 @@ void removeFromScene(WorldObject& object) {
 
 void NetworkIdentityComponent::deinit() {
 	if (m_system != nullptr) std::exchange(m_system, nullptr)->_forget(m_netId, *this);
+}
+
+const NetworkIdentityComponent* NetworkIdentityComponent::find(WorldObject& object) {
+	for (const auto& component : object.getComponents()) {
+		const auto* identity = dynamic_cast<const NetworkIdentityComponent*>(component.get());
+		if (identity != nullptr) return identity;
+	}
+	return nullptr;
 }
 
 ReplicationSystem::ReplicationSystem(NetSession& session) : m_session(session) {
@@ -259,7 +274,7 @@ WorldObject* ReplicationSystem::spawn(const std::string& prefab, const WorldVect
 			*this, netId, ownerPeerId, true, ownerPeerId == kHostPeerId);
 	entity.identity = identity.get();
 	object->addComponent(std::move(identity));
-	if (findComponent<NetworkInputComponent>(*object) != nullptr) m_steered.push_back(netId);
+	if (findInput(*object) != nullptr) m_steered.push_back(netId);
 	WorldObject* spawned = object.get();
 	m_scene->addChild(std::move(object));
 	return spawned;
@@ -465,11 +480,12 @@ void ReplicationSystem::beforeStep(float fixedDelta) {
 
 void ReplicationSystem::steerHosted(uint32_t netId, Hosted& entity, float fixedDelta) {
 	WorldObject& object = entity.state.object();
-	auto* input = findComponent<NetworkInputComponent>(object);
+	auto* input = findInput(object);
 	if (input == nullptr) return;
 	const uint32_t owner = entity.ownerPeerId;
 	if (owner == kHostPeerId) {
-		apply(*input, sample(*input), fixedDelta);
+		const std::optional<NetInput> sampled = sample(*input);
+		if (sampled) apply(*input, *sampled, fixedDelta);
 		return;
 	}
 	NetInput taken[InputQueue::kMaxTaken];
@@ -497,13 +513,14 @@ void ReplicationSystem::steerHosted(uint32_t netId, Hosted& entity, float fixedD
 
 void ReplicationSystem::steerMirrored(Mirrored& entity, float fixedDelta) {
 	WorldObject& object = entity.state.object();
-	auto* input = findComponent<NetworkInputComponent>(object);
+	auto* input = findInput(object);
 	if (input == nullptr) return;
-	const NetInput sampled = sample(*input);
-	entity.prediction->begin(sampled);
+	const std::optional<NetInput> sampled = sample(*input);
+	if (!sampled) return;
+	entity.prediction->begin(*sampled);
 	// Without a character nothing could undo a wrong guess, so the host decides.
 	if (findComponent<CharacterControllerComponent>(object) != nullptr) {
-		apply(*input, sampled, fixedDelta);
+		apply(*input, *sampled, fixedDelta);
 	}
 }
 
@@ -612,7 +629,7 @@ bool ReplicationSystem::receiveResult(const uint8_t* data, size_t size) {
 	entity.confirmedTick = tick;
 	WorldObject& object = entity.state.object();
 	auto* character = findComponent<CharacterControllerComponent>(object);
-	auto* input = findComponent<NetworkInputComponent>(object);
+	auto* input = findInput(object);
 	if (!hasState || character == nullptr || input == nullptr) {
 		entity.prediction->acknowledge(sequence);
 	} else if (entity.prediction->reconcile(sequence, state, *input, *character, m_fixedDelta)) {
@@ -689,7 +706,7 @@ std::string ReplicationSystem::receiveSpawn(const uint8_t* data, size_t size) {
 	}
 	applyPose(*object, pose);
 	const bool locallyOwned = owner == m_session.localPeerId();
-	const bool steered = findComponent<NetworkInputComponent>(*object) != nullptr;
+	const bool steered = findInput(*object) != nullptr;
 	followHost(*object, steered && locallyOwned);
 	if (steered && locallyOwned) {
 		entity.prediction = std::make_unique<PredictedMotion>();
