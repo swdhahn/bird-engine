@@ -1,6 +1,17 @@
 # UDP snapshots, TCP framing, and the socket transport.
 add_library(
   network OBJECT
+  NetErrors.h
+  socket/NetEndpoint.h
+  socket/NetSocket.h
+  socket/UdpSocket.h
+  socket/UdpSocket.cpp
+  socket/MemoryHub.h
+  socket/MemoryHub.cpp
+  socket/NetSimulator.h
+  socket/NetSimulator.cpp
+  wire/BitBuffer.h
+  wire/Quantize.h
   NetTypes.h
   NetBuffer.h
   NetProtocol.h
