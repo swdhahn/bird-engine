@@ -14,6 +14,7 @@
 namespace bird {
 
 class FoliageCellLoader;
+class FoliagePrototype;
 class FoliageSystem;
 class ObjectCellLoader;
 class ObjectResidents;
@@ -59,6 +60,22 @@ class StreamedWorld : public WorldStreamer {
 	BIRD_NO_EXPORT const WorldManifest& getManifest() const {
 		return m_manifest;
 	}
+
+	/**
+	 * Grows prototypes made at run time over the ground, on worker threads:
+	 * rule i scatters prototype i. For plants the world directory's palette
+	 * cannot hold, such as those built from in-memory meshes. They are not
+	 * saved, and a terrain generator's foliageDensity() receives i.
+	 *
+	 * @param loadRadius Distance at which cells load; keep it above the draw
+	 *        distance of every prototype.
+	 * @return The layer's index, for getCellScene(); the prototype ids of each
+	 *         cell's FoliageSystem equal i.
+	 * @throws std::invalid_argument for empty or unequal lists, a null
+	 *         prototype, or a radius that is not positive.
+	 */
+	uint32_t growFoliage(const std::vector<_ref<FoliagePrototype>>& prototypes,
+			const std::vector<FoliageScatterSettings>& rules, float loadRadius);
 
 	/** Full-detail terrain under a position, or null while it is not loaded. */
 	TerrainComponent* getTerrainAt(const WorldVector3& position) const;

@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -77,16 +78,40 @@ class TerrainGenerator {
 	GroundRules m_rules;
 };
 
+/**
+ * Highlands among the hills: where a slow noise passes a threshold, the ground
+ * rises. Everywhere else it stays as it was.
+ */
+struct TerrainMountains {
+	/** Selects where mountains stand. Its amplitude is 1 and its base height 0. */
+	TerrainNoiseSettings noise;
+	/** Height added where the noise reaches `full`, in meters. */
+	float height = 60.0f;
+	/** Noise value, in [-1, 1], where the ground begins to rise. */
+	float start = 0.1f;
+	/** Noise value where the ground has risen by `height`; above `start`. */
+	float full = 0.45f;
+};
+
 /** Rolling ground from TerrainNoise. Registered as "noise". */
 class NoiseTerrainGenerator : public TerrainGenerator {
    public:
 	/** @throws std::invalid_argument on out-of-range settings. */
 	explicit NoiseTerrainGenerator(const TerrainNoiseSettings& settings);
 
+	/**
+	 * Raises mountains. Set before the world uses this.
+	 * @throws std::invalid_argument on out-of-range settings.
+	 */
+	void setMountains(TerrainMountains mountains);
+
 	void heights(const WorldVector2* positions, size_t count, float* out) const override;
 
    private:
 	TerrainNoise m_noise;
+	TerrainMountains m_mountains;
+	/** Empty without mountains. */
+	std::optional<TerrainNoise> m_mountainNoise;
 };
 
 /**

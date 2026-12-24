@@ -140,6 +140,23 @@ void StreamedWorld::addFoliageLayers() {
 	}
 }
 
+uint32_t StreamedWorld::growFoliage(const std::vector<_ref<FoliagePrototype>>& prototypes,
+		const std::vector<FoliageScatterSettings>& rules, float loadRadius) {
+	if (prototypes.empty() || prototypes.size() != rules.size()) {
+		throw std::invalid_argument(
+				"StreamedWorld::growFoliage: needs one rule for each prototype");
+	}
+	std::vector<WorldFoliageRule> grown;
+	for (uint32_t i = 0; i < rules.size(); i++) grown.push_back({i, loadRadius, rules[i]});
+	StreamingLayerSettings settings;
+	settings.name = "Grown foliage";
+	settings.grid = m_manifest.grid;
+	settings.loadRadius = loadRadius;
+	// No directory: painted changes belong to the palette's prototypes.
+	return addLayer(settings, std::make_unique<FoliageCellLoader>("", m_source, prototypes,
+									  std::move(grown), m_manifest.trample));
+}
+
 void StreamedWorld::addObjectLayer(
 		const char* name, WorldLayerManifest& manifest, const char* suffix) {
 	StreamingLayerSettings settings;

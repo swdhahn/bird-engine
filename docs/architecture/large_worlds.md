@@ -53,7 +53,9 @@ Manifests of version 1 open as handmade worlds. Cells are numbered with 32 bits,
 
 ### Writing a generator
 
-The engine supplies one simple generator, `"noise"`. A game with its own ideas (biomes, islands, craters) derives from `TerrainGenerator` and registers the class **before** opening a world:
+The engine supplies one simple generator, `"noise"`. Its parameter `mountains` raises highlands where a second, slow noise passes a threshold: `{"seed", "octaves", "frequency", "lacunarity", "gain", "height", "start", "full"}`. The ground begins to rise at the noise value `start` and has gained `height` meters at `full`. Without this parameter there are no mountains.
+
+A game with its own ideas (biomes, islands, craters) derives from `TerrainGenerator` and registers the class **before** opening a world:
 
 ```cpp
 class DuneGenerator : public bird::TerrainGenerator {
@@ -124,6 +126,7 @@ A new content type needs only a `CellLoader`: `load()` runs on a worker and must
 
 - **Terrain.** Neighboring tiles repeat their border samples and know the next ones (the apron), so heights, normals and layer blending meet without a seam. `TerrainTileSet` selects levels of detail across all loaded tiles at once.
 - **Foliage.** Every cell grows its plants from the manifest's rules on a worker. Instance ids derive from the scatter grid, so the same plants return regardless of load order. Only painted differences are stored.
+- **Foliage from game code.** `StreamedWorld::growFoliage(prototypes, rules, loadRadius)` adds a foliage layer whose prototypes and rules come from the game rather than the manifest, also from Dart. Its cells grow on worker threads like any other; `getCellScene(layer, x, z)` reaches the foliage of a loaded cell, for instance to clear plants from beneath a building. Such changes are not stored.
 - **Objects.** `streamObject` moves an object of the root scene into the world. A dynamic object that crosses a border joins the cell it enters, or the root scene when that cell is not loaded. An object that left its cell is not created a second time when the cell reloads.
 
 `save()` writes edited cells; edited and selected cells stay pinned in the level editor until then.
