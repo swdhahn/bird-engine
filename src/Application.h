@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <atomic>
 #include <functional>
+#include <optional>
 #include <vector>
 
 #include "navigation/NavServer.h"
@@ -240,6 +241,8 @@ class Application {
 	void waitForNextStep() const;
 	/** Hosts or joins the session named by the configuration. */
 	void openConfiguredSession();
+	/** Time of the frame about to begin. @return Empty once a replay is over. */
+	std::optional<double> beginFrame();
 
 	_own<ApplicationConfig> m_config;
 	std::atomic<bool> m_quitRequested{false};
@@ -263,6 +266,10 @@ class Application {
 	/** Tolerates scripts adding or removing scripts (their own included) mid-loop. */
 	IterationSafeList<ProcessScriptComponent> m_processableScripts;
 	double m_startTime = 0.0;
+	/** False until the first frame of a recorded or replayed session. */
+	bool m_recordedFrames = false;
+	/** Difference between the clocks of this machine and the recorded one. */
+	double m_replayOffset = 0.0;
 	float m_lastDelta = 0.0f;
 
 	double m_lastFrameTime = 0.0;	// platform::now() at the previous tick

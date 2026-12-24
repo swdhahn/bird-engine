@@ -3,23 +3,13 @@
 #include <cstring>
 #include <fstream>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 
 #include "../NetErrors.h"
+#include "CryptoText.h"
+#include "PrivateFile.h"
 #include "Sodium.h"
-
-#if defined(_WIN32)
-#define WIN32_LEAN_AND_MEAN
-#define NOMINMAX
-#include <windows.h>
-// After windows.h, which it requires.
-#include <sddl.h>
-#else
-#include <fcntl.h>
-#include <unistd.h>
-
-#include <cerrno>
-#endif
 
 namespace bird {
 namespace {
@@ -31,75 +21,21 @@ static_assert(crypto_aead_xchacha20poly1305_ietf_KEYBYTES == 32 &&
 					  crypto_aead_xchacha20poly1305_ietf_ABYTES == 16,
 		"XChaCha20-Poly1305 sizes");
 
-using Nonce = std::array<uint8_t, crypto_aead_xchacha20poly1305_ietf_NPUBBYTES>;
-
-Nonce nonceFor(uint64_t counter) {
-	Nonce nonce{};
-	for (size_t byte = 0; byte < 8; byte++) {
-		nonce[nonce.size() - 8 + byte] = static_cast<uint8_t>(counter >> (8 * byte));
-	}
-	return nonce;
-}
-
-std::string toHex(const uint8_t* data, size_t size) {
-	std::string text(size * 2 + 1, '\0');
-	sodium_bin2hex(text.data(), text.size(), data, size);
-	text.pop_back();
-	return text;
-}
-
-bool fromHex(const std::string& text, uint8_t* out, size_t size) {
-	size_t written = 0;
-	return text.size() == size * 2 &&
-		   sodium_hex2bin(out, size, text.data(), text.size(), nullptr, &written, nullptr) == 0 &&
-		   written == size;
-}
-
 /**
  * Creates `path` exclusively and writes `text`.
  * @return False when the file already exists.
  */
 bool createPrivateFile(const std::string& path, const std::string& text) {
-#if defined(_WIN32)
-	// Grants access to the owner, administrators, and the system, and
-	// inherits nothing from the folder.
-	PSECURITY_DESCRIPTOR descriptor = nullptr;
-	if (!ConvertStringSecurityDescriptorToSecurityDescriptorA(
-				"D:P(A;;FA;;;OW)(A;;FA;;;BA)(A;;FA;;;SY)", SDDL_REVISION_1, &descriptor, nullptr)) {
-		throw NetCryptoError("ServerIdentity: cannot protect " + path);
-	}
-	SECURITY_ATTRIBUTES attributes{sizeof(attributes), descriptor, FALSE};
-	const HANDLE file = CreateFileA(path.c_str(), GENERIC_WRITE, 0, &attributes, CREATE_NEW,
-			FILE_ATTRIBUTE_NORMAL, nullptr);
-	const DWORD error = GetLastError();
-	LocalFree(descriptor);
-	if (file == INVALID_HANDLE_VALUE) {
-		if (error == ERROR_FILE_EXISTS) return false;
-		throw NetCryptoError("ServerIdentity: cannot create " + path);
-	}
-	DWORD written = 0;
-	const bool stored =
-			WriteFile(file, text.data(), static_cast<DWORD>(text.size()), &written, nullptr) &&
-			written == text.size();
-	if (!CloseHandle(file) || !stored) {
-		DeleteFileA(path.c_str());
-		throw NetCryptoError("ServerIdentity: cannot write " + path);
+	std::optional<PrivateFile> file =
+			PrivateFile::create(path, PrivateAccess::OwnerAndAdministrators);
+	if (!file) return false;
+	try {
+		file->write(text.data(), text.size());
+	} catch (...) {
+		file->discard();
+		throw;
 	}
 	return true;
-#else
-	const int file = ::open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
-	if (file < 0) {
-		if (errno == EEXIST) return false;
-		throw NetCryptoError("ServerIdentity: cannot create " + path);
-	}
-	const ssize_t written = ::write(file, text.data(), text.size());
-	const bool closed = ::close(file) == 0;
-	if (written != static_cast<ssize_t>(text.size()) || !closed) {
-		::unlink(path.c_str());
-		throw NetCryptoError("ServerIdentity: cannot write " + path);
-	}
-	return true;
-#endif
 }
 
 }  // namespace

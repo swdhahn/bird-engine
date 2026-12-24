@@ -20,6 +20,10 @@ struct LaunchOptions {
 	std::optional<JoinSettings> join;
 	/** File that holds the password. Never the password itself: others can read arguments. */
 	std::optional<std::string> passwordFile;
+	/** New file that records the session. */
+	std::string recordingFile;
+	/** Recording to repeat. */
+	std::string replayFile;
 	/** Ask for the password on the terminal. */
 	bool askPassword = false;
 

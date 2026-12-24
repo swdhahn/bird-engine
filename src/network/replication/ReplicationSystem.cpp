@@ -672,7 +672,7 @@ void ReplicationSystem::beforeStep(float fixedDelta) {
 		if (const auto hosted = m_hosted.find(netId); hosted != m_hosted.end()) {
 			steerHosted(netId, hosted->second, fixedDelta);
 		} else if (const auto own = m_mirrored.find(netId); own != m_mirrored.end()) {
-			steerMirrored(own->second, fixedDelta);
+			steerMirrored(netId, own->second, fixedDelta);
 		}
 	}
 }
@@ -683,7 +683,7 @@ void ReplicationSystem::steerHosted(uint32_t netId, Hosted& entity, float fixedD
 	if (input == nullptr) return;
 	const uint32_t owner = entity.ownerPeerId;
 	if (owner == kHostPeerId) {
-		const std::optional<NetInput> sampled = sample(*input);
+		const std::optional<NetInput> sampled = sampleLocal(netId, *input);
 		if (sampled) apply(*input, *sampled, fixedDelta);
 		return;
 	}
@@ -712,11 +712,26 @@ void ReplicationSystem::steerHosted(uint32_t netId, Hosted& entity, float fixedD
 	}
 }
 
-void ReplicationSystem::steerMirrored(Mirrored& entity, float fixedDelta) {
+std::optional<NetInput> ReplicationSystem::sampleLocal(
+		uint32_t netId, NetworkInputSource& source) {
+	if (SessionReplay* recording = m_session.replaying()) {
+		const std::optional<RecordedInput> recorded = recording->takeInput(netId);
+		if (!recorded || recorded->bytes.size() > NetInput::kMaxBytes) return std::nullopt;
+		NetInput input;
+		input.bitCount = recorded->bitCount;
+		std::copy(recorded->bytes.begin(), recorded->bytes.end(), input.bytes.begin());
+		return input;
+	}
+	const std::optional<NetInput> input = sample(source);
+	if (input) m_session._recordInput(netId, input->bytes.data(), input->bitCount);
+	return input;
+}
+
+void ReplicationSystem::steerMirrored(uint32_t netId, Mirrored& entity, float fixedDelta) {
 	WorldObject& object = entity.state.object();
 	auto* input = findInput(object);
 	if (input == nullptr) return;
-	const std::optional<NetInput> sampled = sample(*input);
+	const std::optional<NetInput> sampled = sampleLocal(netId, *input);
 	if (!sampled) return;
 	entity.prediction->begin(*sampled);
 	// Without a character nothing could undo a wrong guess, so the host decides.

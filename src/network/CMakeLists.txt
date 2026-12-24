@@ -18,6 +18,11 @@ add_library(
   socket/NetSimulator.h
   socket/NetSimulator.cpp
   crypto/ReplayWindow.h
+  crypto/CryptoText.h
+  crypto/PrivateFile.h
+  crypto/PrivateFile.cpp
+  crypto/SealedFile.h
+  crypto/SealedFile.cpp
   crypto/NetCrypto.h
   crypto/NetCrypto.cpp
   crypto/SecretString.h
@@ -45,6 +50,8 @@ add_library(
   rpc/CallLimiter.cpp
   rpc/RemoteCalls.h
   rpc/RemoteCalls.cpp
+  recording/SessionRecording.h
+  recording/SessionRecording.cpp
   session/NetClock.h
   session/NetClock.cpp
   session/KnownServers.h

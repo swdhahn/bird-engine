@@ -126,7 +126,7 @@ void Application::start(Script<Scene>* script) {
 void Application::run() {
 	while (!shouldQuit()) {
 		tick();
-		if (isHeadless()) waitForNextStep();
+		if (isHeadless() && m_networkSystem->session().replaying() == nullptr) waitForNextStep();
 	}
 
 	deinit();
@@ -156,7 +156,34 @@ void Application::openConfiguredSession() {
 		session.join(*m_config->join);
 		// Destroying the settings wipes their copy of the password.
 		m_config->join.reset();
+	} else if (!m_config->replayFile.empty()) {
+		session.replay(std::make_unique<SessionReplay>(m_config->replayFile));
+		platform::log(platform::LogLevel::Info, "Replaying " + m_config->replayFile);
 	}
+	if (!m_config->recordingFile.empty()) {
+		session.record(m_config->recordingFile);
+		platform::log(platform::LogLevel::Warning,
+				"Recording this session, player names and messages included, into " +
+						m_config->recordingFile);
+	}
+}
+
+std::optional<double> Application::beginFrame() {
+	const NetSession& session = m_networkSystem->session();
+	double seconds = platform::now();
+	if (SessionReplay* replay = session.replaying()) {
+		if (!replay->nextFrame()) return std::nullopt;
+		if (!m_recordedFrames) m_replayOffset = seconds - replay->seconds();
+		// For an audience, at the original pace; otherwise as fast as possible.
+		if (!isHeadless()) platform::sleep(replay->seconds() + m_replayOffset - seconds);
+		seconds = replay->seconds();
+	}
+	if (!m_recordedFrames && (session.recording() || session.replaying() != nullptr)) {
+		// How long this machine took to load must not influence the simulation.
+		m_recordedFrames = true;
+		m_lastFrameTime = seconds;
+	}
+	return seconds;
 }
 
 void Application::startPlaytest(int players) {
@@ -205,7 +232,13 @@ void Application::tick() {
 	}
 #endif
 
-	const double frameTime = platform::now();
+	const std::optional<double> begun = beginFrame();
+	if (!begun) {
+		platform::log(platform::LogLevel::Info, "The replay is over");
+		requestQuit();
+		return;
+	}
+	const double frameTime = *begun;
 	const float delta = static_cast<float>(frameTime - m_lastFrameTime);
 	m_lastFrameTime = frameTime;
 	m_lastDelta = delta;

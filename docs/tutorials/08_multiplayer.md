@@ -223,6 +223,17 @@ application!.setNetworkStatsVisible(true);
 
 ---
 
+## Step 11: Capture a Fault
+
+A fault that appears once an hour is hard to study. Record the session in which it may appear, then repeat that session at will:
+
+```
+Bird test/multiplayer.dart "" --connect play.example --record fault.birdrec
+Bird test/multiplayer.dart "" --replay fault.birdrec
+```
+
+The recording contains what players wrote to each other. Ask them beforehand, and delete both files, `fault.birdrec` and `fault.birdrec.key`, afterwards. The [networking reference](../architecture/networking.md) lists what a replay can and cannot repeat.
+
 ## Further Reading
 
 - **[Networking Architecture](../architecture/networking.md)**: security, replication, prediction, and the C++ interface.

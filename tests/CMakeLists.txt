@@ -17,6 +17,7 @@ add_executable(Bird_unit_tests
   NetworkPredictionTest.cpp
   NetworkCallTest.cpp
   NetworkValueTest.cpp
+  NetworkRecordingTest.cpp
   HeadlessApplicationTest.cpp
   LaunchOptionsTest.cpp
   PasswordTest.cpp

@@ -31,6 +31,12 @@ TEST(LaunchOptions, ReadsServerAndClientModes) {
 	EXPECT_FALSE(client.passwordFile);
 }
 
+TEST(LaunchOptions, ReadsRecordings) {
+	const auto recording = LaunchOptions::parse({"game", "--connect", "host", "--record", "r"});
+	EXPECT_EQ(recording.recordingFile, "r");
+	EXPECT_EQ(LaunchOptions::parse({"game", "--replay", "r"}).replayFile, "r");
+}
+
 TEST(LaunchOptions, ReadsPasswordSources) {
 	EXPECT_TRUE(LaunchOptions::parse({"--ask-password", "game", "--connect", "host"}).askPassword);
 	EXPECT_EQ(LaunchOptions::parse({"game", "--connect", "host", "--password-file", "p.txt"})
@@ -58,7 +64,9 @@ TEST(LaunchOptions, RejectsMistakes) {
 			{"game", "--connect", ":80"}, {"game", "--connect", "[::1"},
 			{"game", "--connect", "[::1]80"}, {"game", "--name", "Ada"},
 			{"game", "--server", "s.json", "--connect", "host"}, {"game", "--ask-password"},
-			{"game", "--password-file", "p.txt"},
+			{"game", "--password-file", "p.txt"}, {"game", "--record", "r"},
+			{"game", "--replay", "r", "--record", "s"},
+			{"game", "--replay", "r", "--connect", "host"},
 			{"game", "--connect", "host", "--password-file"},
 			{"game", "--connect", "host", "--password", "secret"},
 			{"game", "--connect", "host", "--ask-password", "--password-file", "p.txt"}};

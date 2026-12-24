@@ -14,6 +14,7 @@
 #include "../connection/NetConnection.h"
 #include "../crypto/Handshake.h"
 #include "../crypto/SecretString.h"
+#include "../recording/SessionRecording.h"
 #include "../socket/NetSimulator.h"
 #include "../socket/NetSocket.h"
 #include "KnownServers.h"
@@ -114,6 +115,34 @@ class NetSession {
 	 * @throws NetError when no socket is available or the pinned-key file is malformed.
 	 */
 	void join(const JoinSettings& settings);
+
+	/**
+	 * Records what this session receives; see SessionRecorder. Call directly
+	 * after host() or join(). The recording ends with the session.
+	 *
+	 * Reserved for whoever operates this machine: games must not record players
+	 * on their own accord, hence scripts have no access.
+	 * @throws std::logic_error without a session, or after the first poll().
+	 * @throws NetCryptoError when the file exists already or cannot be created.
+	 */
+	void record(const std::string& path);
+	bool recording() const {
+		return m_recorder != nullptr;
+	}
+
+	/**
+	 * Begins a session that repeats a recorded one, without a network. Call
+	 * SessionReplay::nextFrame() before each poll(), and pass its time.
+	 * Afterwards this object refuses host() and join().
+	 * @throws std::logic_error when a session is already active.
+	 */
+	void replay(std::unique_ptr<SessionReplay> recording);
+	/** The recording being repeated, or null. Outlives the session it describes. */
+	SessionReplay* replaying() const {
+		return m_replay.get();
+	}
+	/** Engine-internal: stores one step of local input when recording. */
+	void _recordInput(uint32_t netId, const uint8_t* bytes, uint16_t bitCount);
 
 	/** Receives and dispatches everything waiting. */
 	void poll(double nowSeconds);
@@ -228,6 +257,8 @@ class NetSession {
 		/** Decided fates not yet taken. */
 		std::vector<NetConnection::Outcome> gameOutcomes;
 		std::vector<NetConnection::Outcome> replicationOutcomes;
+		/** Round trip according to the recording being repeated. */
+		double recordedDelay = 0.0;
 		/** Login or closing deadline. */
 		double deadline = 0.0;
 	};
@@ -245,6 +276,10 @@ class NetSession {
 	static void sortOutcomes(Peer& peer);
 	void openSocket(const std::string& bindAddress, uint16_t port);
 	void receiveDatagrams(double nowSeconds);
+	/** Repeats what the recorded machine received in this frame. */
+	void receiveRecorded(double nowSeconds);
+	/** Notes the measured delay of a player, on which fair hits depend. */
+	void recordDelay(const Peer& peer);
 	Peer& addPeer(
 			uint32_t id, const NetEndpoint& endpoint, const SessionKeys& keys, double nowSeconds);
 	void dispatch(
@@ -288,6 +323,10 @@ class NetSession {
 	double m_now = 0.0;
 	double m_simulationSeconds = 0.0;
 	bool m_dispatching = false;
+	bool m_polling = false;
+	bool m_polled = false;
+	std::unique_ptr<SessionRecorder> m_recorder;
+	std::unique_ptr<SessionReplay> m_replay;
 	std::optional<std::string> m_pendingEnd;  // session end requested during dispatch
 
 	// Host

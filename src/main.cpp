@@ -134,6 +134,11 @@ bird::ApplicationConfig configure(const bird::LaunchOptions& options) {
 	config.join = options.join;
 	config.application = options.application;
 	config.resourceDirectory = options.resourceDirectory;
+	config.recordingFile = options.recordingFile;
+	config.replayFile = options.replayFile;
+	if (!config.replayFile.empty()) {
+		config.headless = bird::SessionReplay(config.replayFile).header().settings.dedicated;
+	}
 	if (options.passwordFile) {
 		config.join->password = bird::readPasswordFile(*options.passwordFile);
 	} else if (options.askPassword) {

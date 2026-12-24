@@ -301,7 +301,9 @@ class ReplicationSystem {
 	bool writeUpdate(BitWriter& writer, uint32_t netId, const Hosted& entity, const View& view);
 
 	void steerHosted(uint32_t netId, Hosted& entity, float fixedDelta);
-	void steerMirrored(Mirrored& entity, float fixedDelta);
+	void steerMirrored(uint32_t netId, Mirrored& entity, float fixedDelta);
+	/** The local player's input for this step, live or recorded; empty when there is none. */
+	std::optional<NetInput> sampleLocal(uint32_t netId, NetworkInputSource& source);
 	void sendInputs();
 	/** Tells an owner how far its input was simulated, and with what result. */
 	void sendResult(uint32_t peerId, uint32_t netId, Hosted& entity);

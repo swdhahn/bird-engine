@@ -80,6 +80,21 @@ Dart describes types (`NetInt`, `NetVector3`, and so forth), while `NetValueType
 - **Statistics:** `Application::setNetworkStatsVisible(true)` shows delays, losses, traffic, and how many objects each player sees.
 - **Poor connections:** `NetSession::setSimulatedConditions()` adds delay, jitter, loss, and duplicates to whatever this machine sends. Set both ends to degrade both directions.
 
+## Recording and Replaying a Session
+
+`Bird game --server server.json --record fault.birdrec`, or `--connect` instead of `--server`, writes everything that machine receives into a new file. `Bird game --replay fault.birdrec` repeats the session without a network, frame by frame, as often as a fault requires. Attach a debugger, or add output, and replay again. A dedicated server replays as fast as the computer allows.
+
+**A recording contains private data: player names, chat, and every other message.** Therefore:
+
+- Only the command line starts one. Scripts have no access, and the log announces each recording.
+- Logins, passwords, password hashes, keys, and network addresses are never stored.
+- The file is encrypted (XChaCha20-Poly1305) under a key of its own, stored beside it as `fault.birdrec.key`. Only the account that made the recording can open either file; on Windows, administrators can still take possession of them. A drive that ignores access rules, such as a FAT memory stick, is refused. Whoever receives both files can read everything, so send them separately, and delete the key once the fault is solved.
+- An existing file is never replaced, and a recording ends at 256 MiB, while the session continues. Every frame takes about 30 bytes, so a window without a frame limit may fill the file within an hour; vertical synchronization prevents that.
+
+`SessionRecorder` stores each message before the engine acts upon it, so the message that caused a crash is the last one in the file. `SessionReplay` supplies the original frame times, messages, delays, and inputs of the local player.
+
+A replay repeats the network and `PlayerInputComponent` (in Dart, `NetworkInput`), not the rest of the computer. A script that reads the keyboard elsewhere, the clock, or an unseeded random generator may take another course. Replay with the same game, assets, and engine version that made the recording. Sessions that a game opens from its own menu cannot be recorded; start them from the command line.
+
 ## Tests
 
 `Net*` suites run against a simulated network with loss, delay, and reordering, always from fixed seeds. `DartNetwork` drives a host and a client whose scripts share one isolate; `_setDartNetwork()` selects the machine.

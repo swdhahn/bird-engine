@@ -2,8 +2,10 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <deque>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <random>
@@ -140,6 +142,7 @@ class NetPrediction : public ::testing::Test {
 					std::make_unique<Machine>(hub, conditions, static_cast<uint32_t>(index + 1)));
 		}
 		host().system.session().host(settings);
+		if (!recording.empty() && recordHost) host().system.session().record(recording);
 		const NetEndpoint address = host().socket.localEndpoint();
 		const std::string text = address.toString();
 		JoinSettings join;
@@ -147,14 +150,23 @@ class NetPrediction : public ::testing::Test {
 		join.port = address.port;
 		for (size_t index = 1; index <= clients; index++) {
 			machines[index]->system.session().join(join);
+			if (!recording.empty() && !recordHost && index == 1) {
+				player().system.session().record(recording);
+			}
 			run(3.0);
 			ASSERT_TRUE(machines[index]->system.session().active());
 		}
-		truth = host().replication().spawn("walker", WorldVector3(0.0, 0.05, 0.0), {1, 0, 0, 0},
-				player().system.session().localPeerId());
+		spawnFrame = frames;
+		truth = spawnWalker(player().system.session().localPeerId());
 		run(1.0);
 		mine = copyOn(player());
 		ASSERT_NE(mine, nullptr);
+	}
+
+	/** A script would do this; hence a replay of the host must repeat the call. */
+	WorldObject* spawnWalker(uint32_t owner) {
+		return host().replication().spawn(
+				"walker", WorldVector3(0.0, 0.05, 0.0), {1, 0, 0, 0}, owner);
 	}
 
 	Machine& host() {
@@ -185,6 +197,7 @@ class NetPrediction : public ::testing::Test {
 				machine->events.dispatchQueued();
 				machine->system.transmit(now, now);
 			}
+			frames++;
 			eachFrame();
 		}
 	}
@@ -199,6 +212,11 @@ class NetPrediction : public ::testing::Test {
 	double now = 1000.0;
 	WorldObject* truth = nullptr;
 	WorldObject* mine = nullptr;
+	/** Unless empty, start() records the host or the first client. */
+	std::string recording;
+	bool recordHost = false;
+	size_t frames = 0;
+	size_t spawnFrame = 0;
 };
 
 constexpr NetConditions kGoodLink{0.05, 0.0, 0.0, 0.0};
@@ -513,6 +531,68 @@ TEST_F(NetPrediction, RewindingHitsWhatThePlayerSaw) {
 		EXPECT_GT(fairHits[index], shots * 9 / 10) << targets[index].prefab;
 	}
 }
+
+class NetRecording : public NetPrediction, public ::testing::WithParamInterface<bool> {
+   protected:
+	void SetUp() override {
+		NetPrediction::SetUp();
+		const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+		recording = (std::filesystem::temp_directory_path() /
+					 ("bird-replay" + std::to_string(stamp)))
+							.string();
+		recordHost = GetParam();
+	}
+	void TearDown() override {
+		NetPrediction::TearDown();
+		std::filesystem::remove(recording);
+		std::filesystem::remove(recording + ".key");
+	}
+};
+
+TEST_P(NetRecording, AReplayRepeatsEveryStep) {
+	start(1, kBadLink);
+	WorldObject* watched = recordHost ? truth : mine;
+	std::vector<WorldVector3> path;
+	run(4.0, [&] {
+		const double angle = now * 2.0;
+		const bool jump = std::fmod(now, 1.0) < 0.1;
+		keyboard = [angle, jump] {
+			return WalkInput{
+					static_cast<float>(std::cos(angle)), static_cast<float>(std::sin(angle)), jump};
+		};
+		path.push_back(watched->getWorldPosition());
+	});
+	keyboard = nullptr;	 // nobody plays during the replay
+	const uint64_t corrections =
+			(recordHost ? host() : player()).replication().correctionCount();
+	machines.clear();
+
+	machines.push_back(std::make_unique<Machine>(hub, kGoodLink, 9u));
+	Machine& machine = *machines.front();
+	NetSession& session = machine.system.session();
+	session.replay(std::make_unique<SessionReplay>(recording));
+	std::vector<WorldVector3> repeated;
+	for (size_t frame = 0; session.replaying()->nextFrame(); frame++) {
+		if (recordHost && frame == spawnFrame) spawnWalker(1);
+		const double seconds = session.replaying()->seconds();
+		machine.system.receive(seconds);
+		machine.replication().beforeStep(kStep);
+		physics.step(kStep);
+		machine.replication().afterStep();
+		machine.events.dispatchQueued();
+		machine.system.transmit(seconds, seconds);
+		if (WorldObject* object = copyOn(machine)) repeated.push_back(object->getWorldPosition());
+	}
+	ASSERT_GE(repeated.size(), path.size());
+	repeated.erase(repeated.begin(), repeated.end() - static_cast<ptrdiff_t>(path.size()));
+	for (size_t frame = 0; frame < path.size(); frame++) {
+		ASSERT_EQ(repeated[frame], path[frame]) << "frame " << frame;
+	}
+	EXPECT_EQ(machine.replication().correctionCount(), corrections);
+}
+
+INSTANTIATE_TEST_SUITE_P(BothRoles, NetRecording, ::testing::Bool(),
+		[](const auto& info) { return info.param ? "Host" : "Client"; });
 
 TEST_F(NetPrediction, RewindingHasLimits) {
 	settings.maxRewind = 0.2f;

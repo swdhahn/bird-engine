@@ -63,5 +63,8 @@ crashes/
 # Server keys pinned by `Bird --connect`
 known_servers.txt
 
-# Private keys of servers, created beside their settings files
+# Session recordings (`Bird --record`) hold decrypted traffic
+*.birdrec
+
+# Private keys: of recordings, and of servers beside their settings files
 *.key

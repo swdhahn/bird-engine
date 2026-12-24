@@ -11,7 +11,7 @@
 - [x] Phase 4: player input, prediction of characters, and remote calls
 - [x] Phase 5: the Dart interface, with the departures listed there, and documentation
 - [x] Phase 6: scale, fairness, tooling, with the departures listed there
-- [ ] Packet capture and replay: awaits a decision, because a capture stores decrypted traffic
+- [x] Recording and replay of sessions, encrypted and started from the command line only
 
 ## Context
 
@@ -399,6 +399,8 @@ capture and replay.
 
 Departures from this outline:
 
+- A recording holds decrypted messages, not packets, and is encrypted anew under its own key; see
+  "Recording and Replaying a Session" in `networking.md`.
 - `ReplicationSystem::rewind()` replaces a `LagCompensator`. The history consists of the same
   `SnapshotInterpolator` that clients display from, so both compute the same past.
 - The network thread only receives. Sending never blocks, and encryption stays on the main thread:

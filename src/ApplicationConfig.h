@@ -20,6 +20,10 @@ struct ApplicationConfig {
 	std::optional<ServerSettings> server;
 	/** Joins this session from the start. Excludes `server`. */
 	std::optional<JoinSettings> join;
+	/** Records the session above into this new file; see NetSession::record(). */
+	std::string recordingFile;
+	/** Repeats this recording instead of hosting or joining, then quits. */
+	std::string replayFile;
 	/** Game library or script, as given on the command line; test players run the same. */
 	std::string application;
 	std::string resourceDirectory;

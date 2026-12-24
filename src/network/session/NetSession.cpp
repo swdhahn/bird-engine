@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <iterator>
 #include <stdexcept>
 #include <thread>
 #include <utility>
@@ -43,6 +44,25 @@ constexpr int kFarewellCopies = 3;
 constexpr uint32_t kSimulatorSeed = 1;
 /** Marks the tags of replication messages within a connection. */
 constexpr uint32_t kReplicationTag = NetSession::kMaxTag + 1u;
+
+/** What a recording may contain. Anything else, above all a login, stays out. */
+bool recordable(NetRole role, uint8_t kind) {
+	switch (static_cast<Envelope>(kind)) {
+		case Envelope::Game:
+		case Envelope::Replication:
+			return true;
+		case Envelope::Welcome:
+		case Envelope::PeerJoined:
+		case Envelope::PeerLeft:
+		case Envelope::Disconnect:
+		case Envelope::ClockPong:
+			return role == NetRole::Client;
+		case Envelope::Login:
+		case Envelope::ClockPing:
+			break;
+	}
+	return false;
+}
 
 void requireSendable(NetChannel channel, const uint8_t* data, size_t size, uint32_t tag) {
 	const size_t limit = channel == NetChannel::Reliable ? NetSession::kMaxReliable
@@ -162,6 +182,8 @@ void NetSession::requireOffline() const {
 	if (m_role != NetRole::Offline) {
 		throw std::logic_error("NetSession: a session is already active");
 	}
+	// A game that reconnects by itself must not reach the network from a replay.
+	if (m_replay) throw std::logic_error("NetSession: a replay opens no other session");
 }
 
 void NetSession::openSocket(const std::string& bindAddress, uint16_t port) {
@@ -220,6 +242,53 @@ void NetSession::join(const JoinSettings& settings) {
 	m_resolution = resolveLater(settings.host, settings.port);
 }
 
+void NetSession::record(const std::string& path) {
+	if (m_role == NetRole::Offline || m_polled || m_replay) {
+		throw std::logic_error("NetSession: recording must begin together with a session");
+	}
+	RecordingHeader header;
+	header.hosting = m_role == NetRole::Host;
+	if (header.hosting) {
+		header.settings = m_settings;
+		const auto local = m_roster.find(kHostPeerId);
+		if (local != m_roster.end()) header.playerName = local->second;
+	} else {
+		header.settings.port = m_join.port;
+		header.settings.gameId = m_join.gameId;
+	}
+	m_recorder = std::make_unique<SessionRecorder>(path, header);
+}
+
+void NetSession::replay(std::unique_ptr<SessionReplay> recording) {
+	requireOffline();
+	if (!recording) throw std::invalid_argument("NetSession: no recording to replay");
+	const RecordingHeader& header = recording->header();
+	m_settings = header.settings;
+	m_localPeerId = kHostPeerId;
+	m_epoch++;
+	if (header.hosting) {
+		m_role = NetRole::Host;
+		if (!m_settings.dedicated) m_roster[kHostPeerId] = header.playerName;
+	} else {
+		m_role = NetRole::Client;
+		m_join = JoinSettings();
+		m_join.port = m_settings.port;
+		m_join.gameId = m_settings.gameId;
+		addPeer(kHostPeerId, NetEndpoint(), SessionKeys(), 0.0);
+	}
+	m_replay = std::move(recording);
+}
+
+void NetSession::_recordInput(uint32_t netId, const uint8_t* bytes, uint16_t bitCount) {
+	if (m_recorder) m_recorder->input(netId, bytes, bitCount);
+}
+
+void NetSession::recordDelay(const Peer& peer) {
+	if (m_recorder && m_role == NetRole::Host && peer.state == PeerState::Joined) {
+		m_recorder->delay(peer.id, peer.connection->stats().rttSeconds);
+	}
+}
+
 NetSession::Peer& NetSession::addPeer(
 		uint32_t id, const NetEndpoint& endpoint, const SessionKeys& keys, double nowSeconds) {
 	NetConnectionSettings settings;
@@ -231,7 +300,7 @@ NetSession::Peer& NetSession::addPeer(
 	peer->deadline = nowSeconds + kLoginSeconds;
 	peer->connection = std::make_unique<NetConnection>(
 			keys, nowSeconds, settings, [this, endpoint](const uint8_t* data, size_t size) {
-				m_socket->send(endpoint, data, size);
+				if (m_socket) m_socket->send(endpoint, data, size);	 // none in a replay
 			});
 	Peer& stored = *peer;
 	m_peers[id] = std::move(peer);
@@ -244,23 +313,31 @@ void NetSession::poll(double nowSeconds) {
 	}
 	if (m_role == NetRole::Offline) return;
 	if (m_dispatching) throw std::logic_error("NetSession: poll() called from a message handler");
+	struct FlagScope {
+		bool& flag;
+		explicit FlagScope(bool& target) : flag(target) {
+			flag = true;
+		}
+		~FlagScope() {
+			flag = false;
+		}
+	};
+	const FlagScope polling(m_polling);
+	m_polled = true;
 	m_now = nowSeconds;
-	m_socket->update(nowSeconds);
+	if (m_recorder) m_recorder->frame(nowSeconds);
+	if (m_socket) m_socket->update(nowSeconds);
 	if (m_role == NetRole::Client) advanceJoin(nowSeconds);
 	if (m_role == NetRole::Offline) return;
 
 	{
 		// Handlers may end the session; that takes effect once dispatch is over.
-		struct DispatchScope {
-			bool& flag;
-			explicit DispatchScope(bool& target) : flag(target) {
-				flag = true;
-			}
-			~DispatchScope() {
-				flag = false;
-			}
-		} scope(m_dispatching);
-		receiveDatagrams(nowSeconds);
+		const FlagScope dispatching(m_dispatching);
+		if (m_replay) {
+			receiveRecorded(nowSeconds);
+		} else {
+			receiveDatagrams(nowSeconds);
+		}
 		deliverLocalMessages();
 	}
 	if (m_pendingEnd.has_value()) {
@@ -274,6 +351,38 @@ void NetSession::poll(double nowSeconds) {
 	}
 	if (m_role == NetRole::Host) advanceVerification(nowSeconds);
 	removeDeparted(nowSeconds);
+	for (const auto& [id, peer] : m_peers) recordDelay(*peer);
+}
+
+void NetSession::receiveRecorded(double nowSeconds) {
+	for (const RecordedEvent& event : m_replay->events()) {
+		if (m_pendingEnd.has_value()) return;
+		if (event.kind == RecordedEvent::Kind::Ended) {
+			m_pendingEnd = event.text;
+			return;
+		}
+		if (event.kind == RecordedEvent::Kind::Joined && m_role == NetRole::Host &&
+				m_peers.count(event.peerId) == 0) {
+			Peer& peer = addPeer(event.peerId, NetEndpoint(), SessionKeys(), nowSeconds);
+			peer.name = event.text;
+			admit(peer, nowSeconds);
+			continue;
+		}
+		const auto entry = m_peers.find(event.peerId);
+		if (entry == m_peers.end()) continue;
+		Peer& peer = *entry->second;
+		if (event.kind == RecordedEvent::Kind::Delay) {
+			peer.recordedDelay = event.seconds;
+		} else if (event.kind == RecordedEvent::Kind::Left) {
+			announceDeparture(peer, event.text);
+			peer.state = PeerState::Closing;
+		} else if (event.kind == RecordedEvent::Kind::Message &&
+				   recordable(m_role, event.envelope)) {
+			std::vector<uint8_t> message{event.envelope};
+			message.insert(message.end(), event.bytes.begin(), event.bytes.end());
+			dispatch(peer, event.channel, message.data(), message.size(), nowSeconds);
+		}
+	}
 }
 
 void NetSession::receiveDatagrams(double nowSeconds) {
@@ -334,6 +443,11 @@ void NetSession::dispatch(
 		Peer& peer, NetChannel channel, const uint8_t* data, size_t size, double nowSeconds) {
 	if (peer.state == PeerState::Closing) return;
 	const uint8_t kind = data[0];
+	if (m_recorder && recordable(m_role, kind) &&
+			(m_role == NetRole::Client || peer.state == PeerState::Joined)) {
+		recordDelay(peer);
+		m_recorder->message(peer.id, channel, kind, data + 1, size - 1);
+	}
 	if (m_role == NetRole::Host) {
 		dispatchOnHost(peer, kind, channel, data + 1, size - 1, nowSeconds);
 	} else {
@@ -439,6 +553,7 @@ void NetSession::admit(Peer& peer, double nowSeconds) {
 	}
 	peer.state = PeerState::Joined;
 	m_roster[peer.id] = peer.name;
+	if (m_recorder) m_recorder->joined(peer.id, peer.name);
 
 	ByteWriter welcome = beginMessage(Envelope::Welcome);
 	welcome.u32(peer.id);
@@ -537,6 +652,7 @@ void NetSession::advanceJoin(double nowSeconds) {
 		m_clock.update(nowSeconds);
 		return;
 	}
+	if (m_replay) return;  // the recording knows how the attempt ended
 	if (nowSeconds > m_joinDeadline) {
 		endClientSession("timeout");
 		return;
@@ -615,7 +731,7 @@ void NetSession::pingClock(double nowSeconds) {
 }
 
 void NetSession::flush(double nowSeconds) {
-	if (m_role == NetRole::Offline) return;
+	if (m_role == NetRole::Offline || m_replay) return;
 	if (m_role == NetRole::Client) pingClock(nowSeconds);
 	for (auto& [id, peer] : m_peers) peer->connection->flush(nowSeconds);
 }
@@ -642,7 +758,7 @@ void NetSession::sendReplication(
 void NetSession::transmit(uint32_t peerId, uint8_t kind, NetChannel channel, const uint8_t* data,
 		size_t size, uint32_t tag) {
 	const auto peer = m_peers.find(peerId);
-	if (peer == m_peers.end() || peer->second->state != PeerState::Joined) return;
+	if (m_replay || peer == m_peers.end() || peer->second->state != PeerState::Joined) return;
 	ByteWriter message;
 	message.reserve(size + 1);
 	message.u8(kind);
@@ -683,6 +799,7 @@ void NetSession::beginClosing(Peer& peer, const std::string& reason, double nowS
 
 void NetSession::announceDeparture(const Peer& peer, const std::string& reason) {
 	if (peer.state != PeerState::Joined) return;
+	if (m_recorder) m_recorder->left(peer.id, reason, !m_polling);
 	m_roster.erase(peer.id);
 	m_events.push_back({Event::Kind::PeerLeft, peer.id, reason});
 	for (auto& [id, other] : m_peers) {
@@ -695,6 +812,13 @@ void NetSession::announceDeparture(const Peer& peer, const std::string& reason) 
 }
 
 void NetSession::removeDeparted(double nowSeconds) {
+	if (m_replay) {
+		for (auto entry = m_peers.begin(); entry != m_peers.end();) {
+			const bool gone = entry->second->state == PeerState::Closing;
+			entry = gone ? m_peers.erase(entry) : std::next(entry);
+		}
+		return;
+	}
 	if (m_role == NetRole::Client) {
 		if (m_peers.empty()) return;
 		const std::string reason = m_peers.begin()->second->connection->failureReason(nowSeconds);
@@ -743,6 +867,7 @@ void NetSession::close() {
 
 void NetSession::endClientSession(const std::string& reason) {
 	const uint32_t heldId = m_localPeerId;	// reset() clears it
+	if (m_recorder) m_recorder->ended(reason);
 	reset();
 	m_events.push_back({Event::Kind::Disconnected, heldId, reason});
 }
@@ -766,6 +891,8 @@ void NetSession::reset() {
 	m_joinStarted = false;
 	m_admitted = false;
 	m_simulationSeconds = 0.0;
+	m_polled = false;
+	m_recorder.reset();
 	m_socket.reset();
 	m_ownedSocket.reset();
 }
@@ -773,10 +900,13 @@ void NetSession::reset() {
 std::optional<NetStats> NetSession::stats(uint32_t peerId) const {
 	const auto peer = m_peers.find(peerId);
 	if (peer == m_peers.end()) return std::nullopt;
-	return peer->second->connection->stats();
+	NetStats stats = peer->second->connection->stats();
+	if (m_replay) stats.rttSeconds = peer->second->recordedDelay;
+	return stats;
 }
 
 size_t NetSession::unreliableBudget(uint32_t peerId, double nowSeconds) const {
+	if (m_replay) return 0;
 	if (m_role == NetRole::Host && peerId == kHostPeerId) return kLocalBudget;
 	const auto peer = m_peers.find(peerId);
 	return peer == m_peers.end() ? 0 : peer->second->connection->unreliableBudget(nowSeconds);

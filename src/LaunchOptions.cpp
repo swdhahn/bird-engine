@@ -44,7 +44,8 @@ void parseAddress(const std::string& text, JoinSettings& join) {
 const char* LaunchOptions::usage() {
 	return "Usage: Bird <app_library | script.dart | script.dill> [resource_directory] "
 		   "[--server settings.json | --connect host[:port] [--name player] [--game-id id] "
-		   "[--fingerprint key] [--ask-password | --password-file file]]";
+		   "[--fingerprint key] [--ask-password | --password-file file] | "
+		   "--replay recording] [--record recording]";
 }
 
 LaunchOptions LaunchOptions::parse(const std::vector<std::string>& arguments) {
@@ -66,7 +67,8 @@ LaunchOptions LaunchOptions::parse(const std::vector<std::string>& arguments) {
 		}
 		const bool known = argument == "--server" || argument == "--connect" ||
 						   argument == "--name" || argument == "--game-id" ||
-						   argument == "--password-file" || argument == "--fingerprint";
+						   argument == "--password-file" || argument == "--fingerprint" ||
+						   argument == "--record" || argument == "--replay";
 		if (!known) throw std::invalid_argument("unknown option " + argument);
 		if (index + 1 == arguments.size() || arguments[index + 1].empty()) {
 			throw std::invalid_argument(argument + " needs a value");
@@ -79,6 +81,10 @@ LaunchOptions LaunchOptions::parse(const std::vector<std::string>& arguments) {
 			connect = true;
 		} else if (argument == "--password-file") {
 			options.passwordFile = value;
+		} else if (argument == "--record") {
+			options.recordingFile = value;
+		} else if (argument == "--replay") {
+			options.replayFile = value;
 		} else if (argument == "--fingerprint") {
 			join.fingerprint = value;
 			// The invitation proves who the server is, so nothing needs remembering.
@@ -94,6 +100,13 @@ LaunchOptions LaunchOptions::parse(const std::vector<std::string>& arguments) {
 	}
 	if (connect && options.serverSettingsFile) {
 		throw std::invalid_argument("--server and --connect exclude each other");
+	}
+	const bool session = connect || options.serverSettingsFile;
+	if (!options.replayFile.empty() && (session || !options.recordingFile.empty())) {
+		throw std::invalid_argument("--replay excludes --server, --connect, and --record");
+	}
+	if (!options.recordingFile.empty() && !session) {
+		throw std::invalid_argument("--record requires --server or --connect");
 	}
 	if (describesPlayer && !connect) {
 		throw std::invalid_argument("--name and --game-id require --connect");
