@@ -2,7 +2,11 @@
 #define BIRD_FIXEDSTEPCLOCK_H
 
 #include <algorithm>
+#include <cmath>
+#include <cstdint>
 #include <stdexcept>
+
+#include "../util/Constants.h"
 
 namespace bird {
 
@@ -34,12 +38,12 @@ class FixedStepClock {
 	}
 
 	/**
-	 * Adds one frame's elapsed time.
+	 * Adds one frame's elapsed time, multiplied by the time scale.
 	 * @param frameDelta Seconds since the previous frame (negative counts as 0).
 	 * @return Number of fixed steps to simulate now.
 	 */
 	int advance(double frameDelta) {
-		m_accumulator += std::clamp(frameDelta, 0.0, double(m_maxFrameTime));
+		m_accumulator += std::clamp(frameDelta, 0.0, double(m_maxFrameTime)) * m_timeScale;
 		// The epsilon keeps a frame of exactly one step from rounding to 0.
 		int steps = static_cast<int>((m_accumulator + 1e-7) / m_step);
 		if (steps > m_maxSteps) {
@@ -50,6 +54,38 @@ class FixedStepClock {
 		}
 		return steps;
 	}
+
+	/**
+	 * Numbers the step about to be simulated. The frame loop calls this once
+	 * for each step advance() granted, before simulating that step.
+	 */
+	BIRD_NO_EXPORT void beginStep() {
+		m_tick++;
+		m_simulatedSeconds += m_step;
+	}
+
+	/** Steps begun so far: inside a step, the number of that step, from 1. */
+	uint64_t getTick() const { return m_tick; }
+
+	/**
+	 * Simulated time in seconds, including the part of a step still waiting.
+	 * Dropped backlog and pauses do not count.
+	 */
+	double getSimulationSeconds() const { return m_simulatedSeconds + m_accumulator; }
+
+	/**
+	 * Runs the simulation faster or slower than real time without changing
+	 * the step length. A network client uses small corrections to stay
+	 * aligned with its server.
+	 * @throws std::invalid_argument unless the scale is positive and finite.
+	 */
+	void setTimeScale(double scale) {
+		if (!(scale > 0.0) || !std::isfinite(scale)) {
+			throw std::invalid_argument("FixedStepClock: time scale must be positive and finite");
+		}
+		m_timeScale = scale;
+	}
+	double getTimeScale() const { return m_timeScale; }
 
 	/** @throws std::invalid_argument for a non-positive step. */
 	void setStep(float step) {
@@ -71,6 +107,9 @@ class FixedStepClock {
 	int m_maxSteps = 8;
 	float m_maxFrameTime = 0.25f;
 	double m_accumulator = 0.0;
+	double m_timeScale = 1.0;
+	double m_simulatedSeconds = 0.0;
+	uint64_t m_tick = 0;
 };
 
 }  // namespace bird
