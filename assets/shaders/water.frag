@@ -15,8 +15,8 @@ const vec3 SEA_DEEP = vec3(0.010, 0.10, 0.20);
 const vec3 INLAND_SHALLOW = vec3(0.07, 0.27, 0.27);
 const vec3 INLAND_DEEP = vec3(0.012, 0.095, 0.14);
 // The sky and the depths, as the surface shows them from beneath.
-const vec3 SKY_BELOW = vec3(0.22, 0.52, 0.66);
-const vec3 DEPTHS_BELOW = vec3(0.006, 0.05, 0.10);
+const vec3 SKY_BELOW = vec3(0.30, 0.66, 0.82);
+const vec3 DEPTHS_BELOW = vec3(0.012, 0.10, 0.19);
 const vec3 FOAM = vec3(0.88, 0.95, 0.96);
 
 // Meters at which the bottom is out of sight.
@@ -195,9 +195,10 @@ SurfaceSample surface(SurfaceInput i) {
         // Seen from below: the sky shows only through a round window overhead,
         // since flatter looks are reflected (Snell's law, 48.6 degrees).
         s.normal = -s.normal;
-        float window = smoothstep(0.50, 0.85, dot(s.normal, view));
+        float window = smoothstep(0.35, 0.80, dot(s.normal, view));
         s.albedo = vec4(0.0, 0.0, 0.0, 0.94);
-        s.emissive = mix(DEPTHS_BELOW, SKY_BELOW, window) * mix(1.0, 0.6, foam);
+        s.emissive = mix(DEPTHS_BELOW * (0.5 + shade), SKY_BELOW, window) *
+                     mix(1.0, 0.6, foam);
         s.roughness = 1.0;
         s.metallic = 0.0;
         return s;
