@@ -1,6 +1,7 @@
 #ifndef BIRD_NETWORK_NETWORKSYSTEM_H
 #define BIRD_NETWORK_NETWORKSYSTEM_H
 
+#include "level/LevelSystem.h"
 #include "replication/ReplicationSystem.h"
 #include "rpc/RemoteCalls.h"
 #include "session/NetSession.h"
@@ -22,6 +23,8 @@ class EventBus;
  * - `net.failed`: `reason`. A join ended before admission.
  * - `net.peer_joined`: `peerId`, `name`.
  * - `net.peer_left`: `peerId`, `reason`.
+ *
+ * LevelSystem adds the events of level changes.
  */
 class NetworkSystem {
    public:
@@ -39,9 +42,19 @@ class NetworkSystem {
 	RemoteCalls& calls() {
 		return m_calls;
 	}
+	LevelSystem& levels() {
+		return m_levels;
+	}
+
+	/** Root scene for spawned objects and levels. Null before one exists. */
+	void setScene(Scene* scene) {
+		m_replication.setScene(scene);
+		m_levels.setScene(scene);
+	}
 
 	/**
-	 * Dispatches arrived messages, moves mirrored objects, and queues session events.
+	 * Dispatches arrived messages, moves mirrored objects, queues session events, and
+	 * loads levels.
 	 * @param nowSeconds Monotonic time.
 	 */
 	void receive(double nowSeconds);
@@ -61,6 +74,7 @@ class NetworkSystem {
 	NetSession m_session;
 	ReplicationSystem m_replication{m_session};
 	RemoteCalls m_calls{m_session, m_replication};
+	LevelSystem m_levels{m_session, m_replication, m_events};
 	double m_nextTransmit = 0.0;
 };
 

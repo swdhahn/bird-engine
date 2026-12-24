@@ -199,6 +199,20 @@ class NetSession {
 		return m_conditions;
 	}
 
+	/** Host: names the scene that players who join from now on are told. */
+	void setScene(const std::string& scene) {
+		m_settings.scene = scene;
+	}
+
+	/** Engine-internal: tolerates ServerSettings::loadSeconds of silence from a loading peer. */
+	void _setPatient(uint32_t peerId, bool patient);
+	/** Engine-internal: discards measurements of the host's clock, which has jumped. */
+	void _resetClock() {
+		m_clock.reset();
+	}
+	/** Engine-internal: leaves the session for a reason that the game is told. */
+	void _abandon(const std::string& reason);
+
 	NetRole role() const {
 		return m_role;
 	}

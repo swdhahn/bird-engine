@@ -49,10 +49,13 @@ typedef void (*BirdDartNetFieldFn)(void* component, int32_t index, const BirdNet
 typedef bool (*BirdDartNetSampleFn)(void* component, BirdNetValue* out);
 /** Simulates one step of input. @return False when Dart threw. */
 typedef bool (*BirdDartNetSimulateFn)(void* component, const BirdNetValue* input, float fixedDelta);
+/** Fills the scene of a declared level. @return False when Dart threw. */
+typedef bool (*BirdDartNetLevelFn)(int32_t levelIndex, void* scene);
 
 /** Call once per isolate, before any other function that calls back. */
 BIRD_DART_NET_API void bird_net_register_callbacks(BirdDartNetCallFn onCall,
-		BirdDartNetFieldFn onField, BirdDartNetSampleFn onSample, BirdDartNetSimulateFn onSimulate);
+		BirdDartNetFieldFn onField, BirdDartNetSampleFn onSample, BirdDartNetSimulateFn onSimulate,
+		BirdDartNetLevelFn onLevel);
 
 // Session
 BIRD_DART_NET_API void bird_net_host(const char* name, const char* playerName,
@@ -97,6 +100,15 @@ BIRD_DART_NET_API void bird_net_end_rewind(void);
 BIRD_DART_NET_API void bird_net_simulate(
 		double latency, double jitter, double loss, double duplicates);
 
+// Levels
+BIRD_DART_NET_API void bird_net_declare_level(int32_t levelIndex, const char* name);
+BIRD_DART_NET_API void bird_net_declare_level_file(const char* name, const char* path);
+BIRD_DART_NET_API void bird_net_change_level(const char* name);
+/** The loaded level, or empty. Valid until the next call. */
+BIRD_DART_NET_API const char* bird_net_level(void);
+BIRD_DART_NET_API bool bird_net_level_loading(void);
+BIRD_DART_NET_API void bird_net_set_persistent(void* object, bool persistent);
+
 // Remote calls
 BIRD_DART_NET_API void bird_net_declare_call(int32_t callIndex, const char* name,
 		const BirdNetType* types, int32_t count, int32_t target, bool unreliable,
@@ -125,6 +137,7 @@ struct DartNetCallbacks {
 	BirdDartNetFieldFn field = nullptr;
 	BirdDartNetSampleFn sample = nullptr;
 	BirdDartNetSimulateFn simulate = nullptr;
+	BirdDartNetLevelFn level = nullptr;
 };
 
 const DartNetCallbacks& dartNetCallbacks();

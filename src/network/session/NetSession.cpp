@@ -206,7 +206,8 @@ void NetSession::host(const ServerSettings& settings, const std::string& playerN
 	if (!(settings.tickRate > 0.0f) || !(settings.timeoutSeconds > 0.0f) ||
 			!(settings.interpolationDelay >= 0.0f) || !(settings.viewDistance >= 0.0f) ||
 			!std::isfinite(settings.viewDistance) || !(settings.maxRewind >= 0.0f) ||
-			!(settings.maxRewind <= 1.0f) || settings.maxPlayers == 0) {
+			!(settings.maxRewind <= 1.0f) || !(settings.loadSeconds > 0.0f) ||
+			!std::isfinite(settings.loadSeconds) || settings.maxPlayers == 0) {
 		throw std::invalid_argument("NetSession: invalid server settings");
 	}
 	if (!settings.dedicated) requireName(playerName);
@@ -559,6 +560,7 @@ void NetSession::admit(Peer& peer, double nowSeconds) {
 	welcome.u32(peer.id);
 	welcome.f32(m_settings.tickRate);
 	welcome.f32(m_settings.interpolationDelay);
+	welcome.f32(m_settings.loadSeconds);
 	welcome.u16(m_settings.maxPlayers);
 	welcome.str16(m_settings.name);
 	welcome.str16(m_settings.scene);
@@ -591,7 +593,7 @@ void NetSession::dispatchOnClient(Peer& peer, uint8_t kind, NetChannel channel, 
 			uint16_t count = 0;
 			bool valid = !m_admitted && reader.u32(id) && id != kHostPeerId &&
 						 reader.f32(settings.tickRate) && reader.f32(settings.interpolationDelay) &&
-						 reader.u16(settings.maxPlayers) && reader.str16(settings.name) &&
+						 reader.f32(settings.loadSeconds) && reader.u16(settings.maxPlayers) && reader.str16(settings.name) &&
 						 reader.str16(settings.scene) && reader.u16(count);
 			for (uint16_t index = 0; valid && index < count; index++) {
 				uint32_t other = 0;
@@ -600,7 +602,8 @@ void NetSession::dispatchOnClient(Peer& peer, uint8_t kind, NetChannel channel, 
 			}
 			if (!valid || !reader.exhausted() || !std::isfinite(settings.tickRate) ||
 					!(settings.tickRate > 0.0f) || !std::isfinite(settings.interpolationDelay) ||
-					!(settings.interpolationDelay >= 0.0f)) {
+					!(settings.interpolationDelay >= 0.0f) ||
+					!(settings.loadSeconds > 0.0f) || !std::isfinite(settings.loadSeconds)) {
 				m_pendingEnd = "invalid welcome";
 				return;
 			}
@@ -863,6 +866,25 @@ void NetSession::close() {
 	}
 	sendFarewells();
 	reset();
+}
+
+void NetSession::_setPatient(uint32_t peerId, bool patient) {
+	const auto peer = m_peers.find(peerId);
+	if (peer == m_peers.end()) return;
+	const float usual =
+			m_role == NetRole::Host ? m_settings.timeoutSeconds : m_join.timeoutSeconds;
+	peer->second->connection->setTimeout(
+			patient ? std::max(usual, m_settings.loadSeconds) : usual);
+}
+
+void NetSession::_abandon(const std::string& reason) {
+	if (m_role != NetRole::Client) return;
+	if (m_dispatching) {
+		m_pendingEnd = reason;
+		return;
+	}
+	sendFarewells();
+	endClientSession(reason);
 }
 
 void NetSession::endClientSession(const std::string& reason) {

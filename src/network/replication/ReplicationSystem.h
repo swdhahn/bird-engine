@@ -2,6 +2,7 @@
 #define BIRD_NETWORK_REPLICATION_REPLICATIONSYSTEM_H
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -62,6 +63,10 @@ class ReplicationSystem {
 		virtual void beforeDespawn(uint32_t netId) = 0;
 	};
 
+	/** Engine-internal: handles a level message. @return Why the link must end, or empty. */
+	using LevelHandler =
+			std::function<std::string(uint32_t peerId, const uint8_t* data, size_t size)>;
+
 	/** @param session Must outlive this object, which takes its replication messages. */
 	explicit ReplicationSystem(NetSession& session);
 	~ReplicationSystem();
@@ -94,6 +99,12 @@ class ReplicationSystem {
 	 * @throws std::invalid_argument when the object was not spawned here.
 	 */
 	void despawn(WorldObject* object);
+
+	/**
+	 * Host or offline: whether an object survives a change of level, everywhere.
+	 * @throws std::invalid_argument when the object was not spawned here.
+	 */
+	void setPersistent(WorldObject* object, bool persistent);
 
 	/**
 	 * Host: how near a player must be to receive an object, instead of
@@ -195,6 +206,15 @@ class ReplicationSystem {
 		return netId != 0 && netId < m_nextNetId;
 	}
 
+	/** Engine-internal: `accepts` tells whether a client is ready for objects. */
+	void _setLevelPort(LevelHandler handler, std::function<bool(uint32_t)> accepts);
+	/** Engine-internal: sends a level message to a peer, in order with spawns. */
+	void _sendLevel(uint32_t peerId, const uint8_t* data, size_t size);
+	/** Engine-internal: removes the objects of the level from one client. */
+	void _concealLevel(uint32_t peerId);
+	/** Engine-internal: despawns every object that is not persistent. */
+	void _clearLevel();
+
 	/** Engine-internal: an object's identity left its scene. */
 	void _forget(uint32_t netId, const NetworkIdentityComponent& identity);
 
@@ -221,6 +241,7 @@ class ReplicationSystem {
 		uint32_t newestInput = 0;
 		/** Replaces ServerSettings::viewDistance. */
 		std::optional<float> viewDistance;
+		bool persistent = false;
 		WorldVector3 position{0.0};
 		/** Poses as clients display them, for rewind(). */
 		SnapshotInterpolator past;
@@ -286,6 +307,10 @@ class ReplicationSystem {
 	void dropMirrored();
 	void dropHosted();
 
+	/** True when the client has loaded the level its objects belong to. */
+	bool accepts(uint32_t peerId) const {
+		return !m_accepts || m_accepts(peerId);
+	}
 	void updateClients();
 	void settleDatagrams(uint32_t peerId, Client& client);
 	void captureAll();
@@ -296,6 +321,7 @@ class ReplicationSystem {
 	void announce(uint32_t peerId, Client& client, uint32_t netId, const Hosted& entity);
 	/** Removes an object from a client that has it. */
 	void conceal(uint32_t peerId, Client& client, uint32_t netId);
+	void removeHosted(const std::vector<uint32_t>& netIds);
 	Hosted& hostedEntry(const WorldObject* object);
 	void sendUpdates(uint32_t peerId, Client& client, double nowSeconds);
 	bool writeUpdate(BitWriter& writer, uint32_t netId, const Hosted& entity, const View& view);
@@ -322,6 +348,8 @@ class ReplicationSystem {
 
 	NetSession& m_session;
 	CallPort* m_callPort = nullptr;
+	LevelHandler m_levelHandler;
+	std::function<bool(uint32_t)> m_accepts;
 	Scene* m_scene = nullptr;
 	uint32_t m_sessionEpoch = 0;
 

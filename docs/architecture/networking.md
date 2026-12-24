@@ -11,10 +11,11 @@ Bird Engine hosts sessions in which one machine, the host, simulates the world a
 | Session | `NetSession` | Hosting, joining, passwords, players, clock |
 | Replication | `ReplicationSystem` | Spawned objects, their fields, player input, prediction |
 | Calls | `RemoteCalls` | Named functions run on other machines |
+| Levels | `LevelSystem` | Moves all players to another level |
 | Frame loop | `NetworkSystem` | Receives before physics, transmits after scripts, publishes `net.*` events |
 | Scripts | `DartNetBridge` | Offers the above to Dart |
 
-In C++, `Application` provides `getNetSession()`, `getReplication()`, and `getRemoteCalls()`.
+In C++, `Application` provides `getNetSession()`, `getReplication()`, `getRemoteCalls()`, and `getLevels()`.
 
 ## Security
 
@@ -56,6 +57,18 @@ A component that implements `NetworkInputSource` steers its object. C++ derives 
 The host examines every call in this order: declared, within its rate, object present, caller permitted, arguments well formed. Excess calls are dropped, and a flood removes the player. Calls keep their order relative to the spawn and despawn of their object.
 
 `declare()` accepts a prototype of the arguments, copied before each decoding. Dart uses this to carry a `NetSchema`, a list of value types known only at run time.
+
+## Levels
+
+`LevelSystem::change()` moves everybody to another registered level. A level is a scene below the root scene; its removal takes everything it contains, bodies and streamed worlds included. The host sends only a name and the number of the change, so a client never loads a file because a server named one.
+
+1. The host removes the level's objects from every client and announces the change, all within the reliable stream. Objects marked `setPersistent()` remain.
+2. Half a second later the host loads. Clients load as soon as the announcement arrives, after two frames in which to show a notice.
+3. Each client reports that it has loaded. Only then does that client receive objects, and `net.player_ready` occurs on the host.
+
+While a machine loads, its peers tolerate `loadSeconds` of silence instead of `timeoutSeconds`. A client that takes longer, or lacks the level, leaves the session; the others continue. Simulated time stands still while the host loads, so clients measure the host's clock afresh afterwards.
+
+A dedicated server that hosts a streamed world has no camera. Give every player's prefab a `StreamingSource`, or the ground around the players never loads.
 
 ## The Dart Bridge
 

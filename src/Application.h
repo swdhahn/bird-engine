@@ -31,6 +31,7 @@ namespace bird {
 
 class UIManager;
 class AudioSystem;
+class LevelSystem;
 class NetSession;
 class RemoteCalls;
 class ReplicationSystem;
@@ -101,6 +102,9 @@ class Application {
 
 	/** Spawns objects that exist on every machine of the session. Valid after start(). */
 	BIRD_NO_EXPORT ReplicationSystem& getReplication();
+
+	/** Changes the level for every player. Valid after start(). */
+	BIRD_NO_EXPORT LevelSystem& getLevels();
 
 	/** Functions that machines of the session run on one another. Valid after start(). */
 	BIRD_NO_EXPORT RemoteCalls& getRemoteCalls();

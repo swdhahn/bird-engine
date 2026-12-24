@@ -46,6 +46,8 @@ add_library(
   replication/PredictedMotion.cpp
   replication/ReplicationSystem.h
   replication/ReplicationSystem.cpp
+  level/LevelSystem.h
+  level/LevelSystem.cpp
   rpc/CallLimiter.h
   rpc/CallLimiter.cpp
   rpc/RemoteCalls.h

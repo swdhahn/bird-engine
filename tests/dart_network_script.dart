@@ -245,3 +245,30 @@ void hostOwnsBrokenPlayer() {
   _throttle = double.nan;
   Net.spawn('player', Vector3.zero());
 }
+
+/// On each machine.
+@pragma('vm:entry-point')
+void declareLevels() {
+  Net.declareLevel('cave', (level) {
+    level.addChild(WorldObject()..setName('stalactite'));
+    _log.add('built');
+  });
+  _expectThrows('std::invalid_argument', () => Net.declareLevel('cave', (_) {}));
+}
+
+@pragma('vm:entry-point')
+void changeLevel() {
+  _log.clear();
+  _expect(Net.level.isEmpty && !Net.isLoadingLevel, 'no level yet');
+  _expectThrows('std::invalid_argument', () => Net.changeLevel('missing'));
+  Net.setPersistent(Net.find(1)!, true);
+  Net.changeLevel('cave');
+  _expect(Net.isLoadingLevel, 'loading');
+}
+
+@pragma('vm:entry-point')
+void levelChanged() {
+  _expect(Net.level == 'cave' && !Net.isLoadingLevel, 'level ${Net.level}');
+  _expect(Net.find(1) != null, 'the persistent player remains');
+  if (Net.hasAuthority) _expectLog(['built', 'built']);
+}

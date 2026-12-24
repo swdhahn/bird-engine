@@ -103,6 +103,11 @@ ServerSettings ServerSettings::fromJson(const std::string& text) {
 	if (!(settings.maxRewind >= 0.0f) || settings.maxRewind > 1.0f) {
 		throw std::invalid_argument("ServerSettings: maxRewind must be in [0, 1]");
 	}
+	settings.loadSeconds =
+			static_cast<float>(requireNumber(*parsed, "loadSeconds", settings.loadSeconds));
+	if (!(settings.loadSeconds > 0.0f) || !std::isfinite(settings.loadSeconds)) {
+		throw std::invalid_argument("ServerSettings: loadSeconds must be positive");
+	}
 	return settings;
 }
 
@@ -122,6 +127,7 @@ std::string ServerSettings::toJson() const {
 	object.set("interpolationDelay", static_cast<double>(interpolationDelay));
 	object.set("viewDistance", static_cast<double>(viewDistance));
 	object.set("maxRewind", static_cast<double>(maxRewind));
+	object.set("loadSeconds", static_cast<double>(loadSeconds));
 	return object.dump(2);
 }
 

@@ -5,6 +5,7 @@ import 'package:ffi/ffi.dart';
 import 'bird_diagnostics.dart';
 import 'generated/bindings.dart' as b;
 import 'generated/math.dart';
+import 'generated/scene.dart';
 import 'generated/world_object.dart';
 import 'net_types.dart';
 
@@ -67,6 +68,23 @@ late final _setViewDistance = b.nativeLib.lookupFunction<
 late final _setViewpoint = b.nativeLib.lookupFunction<
     ffi.Void Function(ffi.Uint32, ffi.Pointer<ffi.Double>),
     void Function(int, ffi.Pointer<ffi.Double>)>('bird_net_set_viewpoint');
+late final _declareLevel = b.nativeLib.lookupFunction<
+    ffi.Void Function(ffi.Int32, _Text),
+    void Function(int, _Text)>('bird_net_declare_level');
+late final _declareLevelFile = b.nativeLib.lookupFunction<
+    ffi.Void Function(_Text, _Text),
+    void Function(_Text, _Text)>('bird_net_declare_level_file');
+late final _changeLevel = b.nativeLib
+    .lookupFunction<ffi.Void Function(_Text), void Function(_Text)>(
+        'bird_net_change_level');
+late final _level = b.nativeLib
+    .lookupFunction<_Text Function(), _Text Function()>('bird_net_level');
+late final _levelLoading = b.nativeLib
+    .lookupFunction<ffi.Bool Function(), bool Function()>(
+        'bird_net_level_loading');
+late final _setPersistent = b.nativeLib.lookupFunction<
+    ffi.Void Function(_Handle, ffi.Bool),
+    void Function(_Handle, bool)>('bird_net_set_persistent');
 late final _beginRewind = b.nativeLib
     .lookupFunction<ffi.Void Function(ffi.Uint32), void Function(int)>(
         'bird_net_begin_rewind');
@@ -196,6 +214,7 @@ class NetCall {
 /// (`peerId`, `name`), and `net.peer_left` (`peerId`, `reason`).
 abstract final class Net {
   static final List<NetCall> _calls = [];
+  static final List<void Function(Scene level)> _levels = [];
 
   /// Accepts players on UDP [port]. This machine becomes peer 0.
   ///
@@ -334,6 +353,46 @@ abstract final class Net {
   static void despawn(WorldObject object) =>
       _checked(() => _despawn(object.handle));
 
+  /// Declares a level that code builds. Declare the same levels on every
+  /// machine, in `appEntry`: the host sends only the name.
+  ///
+  /// [build] fills a new, empty scene, which the next change of level removes.
+  static void declareLevel(String name, void Function(Scene level) build) {
+    using((arena) => _checked(() =>
+        _declareLevel(_levels.length, name.toNativeUtf8(allocator: arena))));
+    _levels.add(build);
+  }
+
+  /// Declares a level saved in a scene file.
+  static void declareLevelFile(String name, String path) =>
+      using((arena) => _checked(() => _declareLevelFile(
+          name.toNativeUtf8(allocator: arena),
+          path.toNativeUtf8(allocator: arena))));
+
+  /// Moves every player to another level. Throws on a client.
+  ///
+  /// The previous level disappears, and so does every spawned object that is
+  /// not persistent. `net.level_loading` (`level`) occurs first, on every
+  /// machine, and leaves two frames in which to show a notice. Then follow
+  /// `net.level_ready` (`level`) on each machine that has loaded, and
+  /// `net.player_ready` (`peerId`, `level`) on the host once for each player:
+  /// the moment to spawn that player's object.
+  ///
+  /// Also works offline. A session begins in the level named by `scene` in
+  /// [host] or in the server's settings, when such a level is declared.
+  static void changeLevel(String name) => using((arena) =>
+      _checked(() => _changeLevel(name.toNativeUtf8(allocator: arena))));
+
+  /// The loaded level, or an empty text.
+  static String get level => _checked(_level).toDartString();
+
+  /// True from the announcement of a level until this machine has loaded.
+  static bool get isLoadingLevel => _checked(_levelLoading);
+
+  /// Host only: whether [object] accompanies the players into the next level.
+  static void setPersistent(WorldObject object, bool persistent) =>
+      _checked(() => _setPersistent(object.handle, persistent));
+
   /// Host only: how near a player must be to receive [object], instead of the
   /// session's view distance. 0 shows the object to everyone, wherever they
   /// are. The owner always receives it.
@@ -436,6 +495,16 @@ abstract final class Net {
     return call;
   }
 
+  static bool _buildLevel(int index, _Handle scene) {
+    try {
+      _levels[index](Scene.fromHandle(scene));
+      return true;
+    } catch (error, stackTrace) {
+      BirdLog.error('Net', 'A level threw while loading: $error\n$stackTrace');
+      return false;
+    }
+  }
+
   static bool _runCall(int index, int caller, _Handle object, _Values from) {
     final call = _calls[index];
     try {
@@ -470,6 +539,7 @@ typedef _CallNative = ffi.Bool Function(
 typedef _FieldNative = ffi.Void Function(_Handle, ffi.Int32, _Values);
 typedef _SampleNative = ffi.Bool Function(_Handle, _Values);
 typedef _SimulateNative = ffi.Bool Function(_Handle, _Values, ffi.Float);
+typedef _LevelNative = ffi.Bool Function(ffi.Int32, _Handle);
 
 ffi.NativeCallable<_CallNative>? _onCall;
 
@@ -493,17 +563,23 @@ void registerNetCallbacks() {
               ?.simulateNetInput(input, fixedDelta) ??
           false,
       exceptionalReturn: false);
+  final onLevel = ffi.NativeCallable<_LevelNative>.isolateLocal(
+      Net._buildLevel,
+      exceptionalReturn: false);
   b.nativeLib.lookupFunction<
           ffi.Void Function(
               ffi.Pointer<ffi.NativeFunction<_CallNative>>,
               ffi.Pointer<ffi.NativeFunction<_FieldNative>>,
               ffi.Pointer<ffi.NativeFunction<_SampleNative>>,
-              ffi.Pointer<ffi.NativeFunction<_SimulateNative>>),
+              ffi.Pointer<ffi.NativeFunction<_SimulateNative>>,
+              ffi.Pointer<ffi.NativeFunction<_LevelNative>>),
           void Function(
               ffi.Pointer<ffi.NativeFunction<_CallNative>>,
               ffi.Pointer<ffi.NativeFunction<_FieldNative>>,
               ffi.Pointer<ffi.NativeFunction<_SampleNative>>,
-              ffi.Pointer<ffi.NativeFunction<_SimulateNative>>)>(
+              ffi.Pointer<ffi.NativeFunction<_SimulateNative>>,
+              ffi.Pointer<ffi.NativeFunction<_LevelNative>>)>(
       'bird_net_register_callbacks')(onCall.nativeFunction,
-      onField.nativeFunction, onSample.nativeFunction, onSimulate.nativeFunction);
+      onField.nativeFunction, onSample.nativeFunction, onSimulate.nativeFunction,
+      onLevel.nativeFunction);
 }

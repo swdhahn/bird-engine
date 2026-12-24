@@ -20,7 +20,7 @@ namespace {
 struct Machine {
 	explicit Machine(MemoryHub& hub) : socket(hub.open()), system(events, *socket) {
 		scene.init(nullptr);
-		system.replication().setScene(&scene);
+		system.setScene(&scene);
 		events.subscribe("net.disconnected",
 				[this](const EventPayload& payload) { ending = payload.getString("reason"); });
 	}
@@ -105,6 +105,13 @@ TEST_F(DartNetwork, ScriptsShareAWorld) {
 	on(*host, "hostChecksChanges");
 	run(0.5);
 	on(*client, "clientSeesChanges");
+
+	on(*host, "declareLevels");
+	on(*client, "declareLevels");
+	on(*host, "changeLevel");
+	run(2.0);
+	on(*host, "levelChanged");
+	on(*client, "levelChanged");
 
 	// A handler that throws costs the caller its place, never the host.
 	on(*host, "breakHandler");

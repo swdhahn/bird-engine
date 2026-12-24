@@ -26,7 +26,8 @@ enum class Message : uint8_t {
 	Despawn = 2,
 	Inputs = 3,
 	Result = 4,
-	Call = 5
+	Call = 5,
+	Level = 6
 };
 
 /** Wide enough for EntityState::kMaxBits. */
@@ -252,6 +253,46 @@ void ReplicationSystem::_sendCall(
 	m_session.sendReplication(peerId, channel, message.data().data(), message.data().size());
 }
 
+void ReplicationSystem::_setLevelPort(
+		LevelHandler handler, std::function<bool(uint32_t)> accepts) {
+	m_levelHandler = std::move(handler);
+	m_accepts = std::move(accepts);
+}
+
+void ReplicationSystem::_sendLevel(uint32_t peerId, const uint8_t* data, size_t size) {
+	ByteWriter message;
+	message.reserve(size + 1);
+	message.u8(static_cast<uint8_t>(Message::Level));
+	message.bytes(data, size);
+	m_session.sendReplication(
+			peerId, NetChannel::Reliable, message.data().data(), message.data().size());
+}
+
+void ReplicationSystem::_concealLevel(uint32_t peerId) {
+	const auto client = m_clients.find(peerId);
+	if (client == m_clients.end()) return;
+	std::vector<uint32_t> leaving;
+	for (const auto& [netId, view] : client->second.views) {
+		if (!view.entity->persistent) leaving.push_back(netId);
+	}
+	for (const uint32_t netId : leaving) conceal(peerId, client->second, netId);
+}
+
+void ReplicationSystem::_clearLevel() {
+	std::vector<uint32_t> leaving;
+	for (const auto& [netId, entity] : m_hosted) {
+		if (!entity.persistent) leaving.push_back(netId);
+	}
+	removeHosted(leaving);
+}
+
+void ReplicationSystem::removeHosted(const std::vector<uint32_t>& netIds) {
+	// By id: removing one object may remove others along with it.
+	for (const uint32_t netId : netIds) {
+		if (WorldObject* object = find(netId)) removeFromScene(*object);
+	}
+}
+
 // ------------------------------------------------------------------- session
 
 void ReplicationSystem::followSession() {
@@ -322,6 +363,10 @@ ReplicationSystem::Hosted& ReplicationSystem::hostedEntry(const WorldObject* obj
 	return entry->second;
 }
 
+void ReplicationSystem::setPersistent(WorldObject* object, bool persistent) {
+	hostedEntry(object).persistent = persistent;
+}
+
 void ReplicationSystem::setViewDistance(WorldObject* object, float metres) {
 	if (!(metres >= 0.0f) || !std::isfinite(metres)) {
 		throw std::invalid_argument("ReplicationSystem: invalid view distance");
@@ -355,12 +400,13 @@ void ReplicationSystem::replicate(double nowSeconds, double tickSeconds) {
 	locateObjects();
 	for (auto& [peerId, client] : m_clients) {
 		settleDatagrams(peerId, client);
+		if (!accepts(peerId)) continue;
 		updateViews(peerId, client);
 		sendUpdates(peerId, client, nowSeconds);
 	}
 	for (const uint32_t netId : m_steered) {
 		Hosted& entity = m_hosted.at(netId);
-		if (entity.ownerPeerId != kHostPeerId) sendResult(entity.ownerPeerId, netId, entity);
+		if (entity.ownerPeerId != kHostPeerId && accepts(entity.ownerPeerId)) sendResult(entity.ownerPeerId, netId, entity);
 	}
 }
 
@@ -381,10 +427,7 @@ void ReplicationSystem::updateClients() {
 		for (auto& [netId, entity] : m_hosted) {
 			if (entity.ownerPeerId == departed) orphans.push_back(netId);
 		}
-		// By id: removing one object may remove others along with it.
-		for (const uint32_t netId : orphans) {
-			if (WorldObject* orphan = find(netId)) removeFromScene(*orphan);
-		}
+		removeHosted(orphans);
 	}
 }
 
@@ -869,6 +912,9 @@ std::string ReplicationSystem::receive(uint32_t peerId, const uint8_t* data, siz
 		return m_callPort == nullptr ? "unknown remote call"
 									 : m_callPort->receiveCall(peerId, data + 1, size - 1);
 	}
+	if (size > 0 && data[0] == static_cast<uint8_t>(Message::Level)) {
+		return m_levelHandler ? m_levelHandler(peerId, data + 1, size - 1) : "unknown level";
+	}
 	if (m_session.role() == NetRole::Client) return receiveFromHost(data, size);
 	const bool valid = size > 0 && data[0] == static_cast<uint8_t>(Message::Inputs) &&
 					   receiveInputs(peerId, data + 1, size - 1);
@@ -889,6 +935,7 @@ std::string ReplicationSystem::receiveFromHost(const uint8_t* data, size_t size)
 			return receiveResult(data + 1, size - 1) ? "" : malformed;
 		case Message::Inputs:
 		case Message::Call:
+		case Message::Level:
 			break;
 	}
 	return malformed;

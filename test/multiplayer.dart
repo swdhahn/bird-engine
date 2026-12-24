@@ -4,8 +4,8 @@
 /// Join:                Bird test/multiplayer.dart "" --connect 127.0.0.1 --name Ada
 /// Dedicated server:    Bird test/multiplayer.dart "" --server server.json
 ///
-/// Controls: WASD to move, Space to jump, E to change colour, F3 for network
-/// statistics.
+/// Controls: WASD to move, Space to jump, E to change colour, N for the next
+/// level (host only), F3 for network statistics.
 library;
 
 import 'dart:ffi' as ffi;
@@ -96,6 +96,12 @@ class Player extends NetworkScript<WorldObject> {
   }
 }
 
+/// Every level by name, with the colour of its ground.
+final Map<String, Vector4> _levels = {
+  'slate': Vector4(0.16, 0.19, 0.24, 1.0),
+  'desert': Vector4(0.62, 0.48, 0.27, 1.0),
+};
+
 /// Host: the cube of every player, by peer id.
 final Map<int, Player> _players = {};
 
@@ -115,6 +121,7 @@ class Game extends BirdScript<Camera> {
   String _message = '';
   bool _colourHeld = false;
   bool _statisticsHeld = false;
+  bool _levelHeld = false;
 
   @override
   Camera wrapHost(ffi.Pointer<ffi.Void> ptr) =>
@@ -149,7 +156,17 @@ class Game extends BirdScript<Camera> {
   void process(double delta) {
     final offline = Net.role == NetRole.offline;
     _menu.setVisible(offline);
-    _status.setText(offline ? _message : Net.players.values.join('   '));
+    _status.setText(Net.isLoadingLevel
+        ? 'Loading...'
+        : offline
+            ? _message
+            : '${Net.level}:   ${Net.players.values.join('   ')}');
+
+    final levelKey = inputManager!.getActionValue('level') > 0.5;
+    if (levelKey && !_levelHeld && !offline && Net.hasAuthority) {
+      Net.changeLevel(_levels.keys.firstWhere((name) => name != Net.level));
+    }
+    _levelHeld = levelKey;
 
     final statisticsKey = inputManager!.getActionValue('statistics') > 0.5;
     if (statisticsKey && !_statisticsHeld) {
@@ -170,33 +187,35 @@ class Game extends BirdScript<Camera> {
   }
 }
 
-void _addPlatform(Scene scene) {
-  final slate = Material.create()!;
-  slate.object.setBaseColor(Vector4(0.16, 0.19, 0.24, 1.0));
+void _buildLevel(Scene level, Vector4 colour) {
+  final ground = Material.create()!;
+  ground.object.setBaseColor(colour);
   final floor = MeshComponent('assets/models/cube.obj')
-    ..setAllMaterials(slate);
-  scene.addChild(WorldObject()
+    ..setAllMaterials(ground);
+  level.addChild(WorldObject()
     ..addComponent(floor)
     ..setScale(Vector3(15, 0.5, 15))
     ..setWorldPosition(Vector3(0, -0.5, 0)));
   // Half a cube above what is seen: a character stands on its position, while
   // the cube mesh is centred on it.
   final solid = RigidBodySettings()..motionType = MotionType.Static;
-  scene.addChild(WorldObject()
+  level.addChild(WorldObject()
     ..addComponent(
         RigidBodyComponent(CollisionShape.box(Vector3(15, 0.5, 15)), solid))
     ..setWorldPosition(Vector3.zero()));
   final sun = LightComponent(LightType.Directional)
     ..setIntensity(3.0)
     ..setCastsShadows(true);
-  scene.addChild(WorldObject()
+  level.addChild(WorldObject()
     ..addComponent(sun)
     ..setWorldRotation(fromAngleAxis(0.6, Vector3(0, 1, 0)) *
         fromAngleAxis(-0.9, Vector3(1, 0, 0))));
 }
 
-/// What every machine must agree on: scripts, prefabs, and calls.
+/// What every machine must agree on: levels, scripts, prefabs, and calls.
 void _defineWorld() {
+  _levels.forEach((name, colour) =>
+      Net.declareLevel(name, (level) => _buildLevel(level, colour)));
   registerScript('Player', Player.new);
   definePrefab(
       'player',
@@ -224,22 +243,30 @@ void appEntry(int sceneAddr) {
     ..addAction(Action('right')..addKey(KEY_D))
     ..addAction(Action('jump')..addKey(KEY_SPACE))
     ..addAction(Action('colour')..addKey(KEY_E))
+    ..addAction(Action('level')..addKey(KEY_N))
     ..addAction(Action('statistics')..addKey(KEY_F3));
 
   final scene = sceneFromAddress(sceneAddr);
   _defineWorld();
-  _addPlatform(scene);
 
-  // These two events occur on every machine; only the host creates cubes.
-  Events.subscribe('net.peer_joined', (payload) {
-    if (Net.hasAuthority) _addPlayer(payload['peerId'] as int);
-  });
+  // The cubes of the previous level are gone, whichever machine this is.
+  Events.subscribe('net.level_ready', (_) => _players.clear());
+  // Occurs on the host, once for each player in every level.
+  Events.subscribe('net.player_ready',
+      (payload) => _addPlayer(payload['peerId'] as int));
   Events.subscribe('net.peer_left', (payload) {
     if (Net.hasAuthority) _players.remove(payload['peerId']);
   });
 
   final ui = application!.getUIManager();
-  if (ui == null) return; // a dedicated server has no window
+  if (ui == null) {
+    // A dedicated server whose settings name no level.
+    Events.subscribe('net.peer_joined', (_) {
+      if (Net.level.isEmpty && !Net.isLoadingLevel) Net.changeLevel('slate');
+    });
+    return;
+  }
+  if (Net.role == NetRole.offline) Net.changeLevel('slate');
   _addMenuAndCamera(scene, ui);
 }
 
@@ -265,12 +292,10 @@ void _addMenuAndCamera(Scene scene, UIManager ui) {
 
   menu.add(UIButton('Host')).setOnClick(() => attempt(() {
         Net.host(playerName: name.getText());
-        _addPlayer(Net.localPeerId);
       }));
   // Two more windows join by themselves; closing this one closes them.
   menu.add(UIButton('Try with 2 test players')).setOnClick(() => attempt(() {
         application!.startPlaytest(2);
-        _addPlayer(Net.localPeerId);
       }));
   menu.add(UIButton('Join')).setOnClick(() => attempt(
       () => Net.join(address.getText(), playerName: name.getText())));

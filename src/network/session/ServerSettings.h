@@ -22,6 +22,7 @@ struct ServerSettings {
 	uint16_t port = 7777;
 	uint16_t maxPlayers = 16;
 	float tickRate = 30.0f;
+	/** Level in which the session begins; see LevelSystem. */
 	std::string scene;
 	/** Argon2id hash; empty admits everyone. Set through setPassword(). */
 	std::string passwordHash;
@@ -47,6 +48,8 @@ struct ServerSettings {
 	 * to players on slow links, and less so to those they shoot at.
 	 */
 	float maxRewind = 0.3f;
+	/** Most seconds a player may take to load a level. */
+	float loadSeconds = 60.0f;
 
 	/** Replaces the password. Empty removes the password. Takes tens of milliseconds. */
 	void setPassword(const std::string& password);

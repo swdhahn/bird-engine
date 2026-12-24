@@ -15,7 +15,7 @@ Start the game and press **Try with 2 test players**: two more windows open and 
 A dedicated server has no window. Describe one in a `server.json`:
 
 ```json
-{ "name": "My server", "port": 7777, "password": "choose a long one" }
+{ "name": "My server", "port": 7777, "scene": "slate", "password": "choose a long one" }
 ```
 
 ```bash
@@ -233,6 +233,25 @@ Bird test/multiplayer.dart "" --replay fault.birdrec
 ```
 
 The recording contains what players wrote to each other. Ask them beforehand, and delete both files, `fault.birdrec` and `fault.birdrec.key`, afterwards. The [networking reference](../architecture/networking.md) lists what a replay can and cannot repeat.
+
+## Step 12: Change Levels
+
+Declare every level on every machine, then let the host move everybody at once:
+
+```dart
+Net.declareLevel('arena', (level) => level.addChild(buildArena()));
+Net.declareLevelFile('harbour', 'levels/harbour.scene');
+
+Events.subscribe('net.player_ready', (event) => addPlayer(event['peerId'] as int));
+
+Net.host(scene: 'arena'); // begins there
+Net.changeLevel('harbour'); // later, on the host
+```
+
+- Spawn each player's object on `net.player_ready`, not on `net.peer_joined`: that event follows for every player in every level, once both machines have loaded.
+- Spawned objects disappear with their level. `Net.setPersistent(object, true)` lets one accompany the players.
+- `net.level_loading` leaves two frames in which to show a notice before the machine stops to load; `Net.isLoadingLevel` is true meanwhile.
+- `Net.changeLevel` also works offline, so a game needs no second mechanism for a single player.
 
 ## Further Reading
 

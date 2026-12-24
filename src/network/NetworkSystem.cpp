@@ -15,6 +15,7 @@ void NetworkSystem::receive(double nowSeconds) {
 	m_session.poll(nowSeconds);
 	m_replication.present();
 	for (const NetSession::Event& event : m_session.takeEvents()) publish(event);
+	m_levels.update(nowSeconds);
 }
 
 void NetworkSystem::transmit(double nowSeconds, double simulationSeconds) {

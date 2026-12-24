@@ -13,6 +13,7 @@
 #include "../Application.h"
 #include "../network/NetworkSystem.h"
 #include "../network/replication/NetworkIdentityComponent.h"
+#include "../scene/Scene.h"
 #include "../scene/WorldObject.h"
 #include "DartIsolateScope.h"
 #include "DartScriptComponent.h"
@@ -39,6 +40,10 @@ ReplicationSystem& replication() {
 }
 RemoteCalls& remoteCalls() {
 	return chosenNetwork != nullptr ? chosenNetwork->calls() : application().getRemoteCalls();
+}
+
+LevelSystem& levels() {
+	return chosenNetwork != nullptr ? chosenNetwork->levels() : application().getLevels();
 }
 
 /** Runs `body`, and turns an exception into a recorded error: none may cross Dart. */
@@ -125,6 +130,12 @@ void runCall(int32_t callIndex, const RemoteCall& call, const NetValues& values)
 	}
 }
 
+void buildLevel(int32_t levelIndex, Scene& scene) {
+	if (callbacks.level == nullptr) return;	 // the isolate has ended
+	const DartIsolateScope scope(callbacks.isolate);
+	if (!callbacks.level(levelIndex, &scene)) throw std::runtime_error("the Dart builder threw");
+}
+
 }  // namespace
 
 namespace bird {
@@ -157,8 +168,9 @@ void _setDartNetwork(NetworkSystem* system) {
 extern "C" {
 
 void bird_net_register_callbacks(BirdDartNetCallFn onCall, BirdDartNetFieldFn onField,
-		BirdDartNetSampleFn onSample, BirdDartNetSimulateFn onSimulate) {
-	callbacks = {Dart_CurrentIsolate(), onCall, onField, onSample, onSimulate};
+		BirdDartNetSampleFn onSample, BirdDartNetSimulateFn onSimulate,
+		BirdDartNetLevelFn onLevel) {
+	callbacks = {Dart_CurrentIsolate(), onCall, onField, onSample, onSimulate, onLevel};
 }
 
 void bird_net_host(const char* name, const char* playerName, const char* bindAddress, int32_t port,
@@ -313,6 +325,37 @@ void bird_net_end_rewind(void) {
 
 void bird_net_simulate(double latency, double jitter, double loss, double duplicates) {
 	guarded([&] { session().setSimulatedConditions({latency, jitter, loss, duplicates}); });
+}
+
+void bird_net_declare_level(int32_t levelIndex, const char* name) {
+	guarded([&] {
+		levels().registerLevel(
+				textOf(name), [levelIndex](Scene& scene) { buildLevel(levelIndex, scene); });
+	});
+}
+
+void bird_net_declare_level_file(const char* name, const char* path) {
+	guarded([&] { levels().registerLevelFile(textOf(name), textOf(path)); });
+}
+
+void bird_net_change_level(const char* name) {
+	guarded([&] { levels().change(textOf(name)); });
+}
+
+const char* bird_net_level(void) {
+	return guarded([]() -> const char* {
+		static std::string current;
+		current = levels().current();
+		return current.c_str();
+	});
+}
+
+bool bird_net_level_loading(void) {
+	return guarded([] { return levels().loading(); });
+}
+
+void bird_net_set_persistent(void* object, bool persistent) {
+	guarded([&] { replication().setPersistent(&objectOf(object), persistent); });
 }
 
 void bird_net_declare_call(int32_t callIndex, const char* name, const BirdNetType* types,

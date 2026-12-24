@@ -112,7 +112,7 @@ void Application::start(Script<Scene>* script) {
 	openConfiguredSession();
 
 	m_scene = new Scene();
-	m_networkSystem->replication().setScene(m_scene);
+	m_networkSystem->setScene(m_scene);
 	m_scene->addComponent(std::unique_ptr<Script<Scene>>(script));
 	stage("loading scene");
 	m_scene->init(nullptr);
@@ -217,6 +217,11 @@ NetSession& Application::getNetSession() {
 RemoteCalls& Application::getRemoteCalls() {
 	if (!m_networkSystem) throw std::logic_error("Application: no remote calls before start()");
 	return m_networkSystem->calls();
+}
+
+LevelSystem& Application::getLevels() {
+	if (!m_networkSystem) throw std::logic_error("Application: no levels before start()");
+	return m_networkSystem->levels();
 }
 
 ReplicationSystem& Application::getReplication() {
@@ -405,7 +410,7 @@ void Application::removeProcessableScript(ProcessScriptComponent* script) {
 
 void Application::deinit() {
 	m_scene->deinit();
-	m_networkSystem->replication().setScene(nullptr);
+	m_networkSystem->setScene(nullptr);
 	// Scenes own their physics and nav worlds, which must die before the servers.
 	delete m_scene;
 	m_scene = nullptr;

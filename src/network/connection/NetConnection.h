@@ -117,6 +117,11 @@ class NetConnection {
 	/** Moves out the fates decided since the previous call. */
 	std::vector<Outcome> takeOutcomes();
 
+	/** Changes how long the peer may stay silent. */
+	void setTimeout(double seconds) {
+		m_settings.timeoutSeconds = seconds;
+	}
+
 	/** True once the peer has been silent for the timeout, or broke protocol. */
 	bool failed(double nowSeconds) const;
 	/** "timeout", "protocol", "overflow", or empty. */
