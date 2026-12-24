@@ -15,6 +15,7 @@
 #include <navigation/NavAgent.h>
 #include <navigation/NavMesh.h>
 #include <navigation/NavWorld.h>
+#include <network/session/NetSession.h>
 #include <physics/CharacterControllerComponent.h>
 #include <physics/CollisionShape.h>
 #include <physics/PhysicsWorld.h>
