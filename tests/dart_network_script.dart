@@ -72,6 +72,18 @@ void _expectLog(List<String> expected) {
   _log.clear();
 }
 
+/// Gives the player a skeleton, as a script does in init().
+SkeletalAnimationComponent _rig() {
+  final rig =
+      SkeletalAnimationComponent.fromStrList_UInt32List_FloatList_FloatList(
+          ['root'],
+          [SkeletalAnimationComponent.kRootParent],
+          [0, 0, 0],
+          [0, 0, 0, 1]);
+  _player().object.addComponent(rig);
+  return rig;
+}
+
 Player _player() => scriptOf<Player>(Net.find(1)!)!;
 
 /// Once for the whole isolate.
@@ -81,6 +93,9 @@ void defineWorld() {
   final template = WorldObject();
   template.addComponent(LightComponent(LightType.Point)..setRange(7));
   template.addComponent((Player()..team = 3).createComponent());
+  template.addComponent(NetworkAnimationComponent()
+    ..shareFloat('speed')
+    ..shareTrigger('jump'));
   definePrefab('player', template);
 }
 
@@ -211,6 +226,9 @@ void hostChecksChanges() {
       () => Net.simulateConditions(loss: 2));
   Net.simulateConditions();
   player.alive.value = false;
+  _rig()
+    ..setFloat('speed', 2.5)
+    ..setTrigger('jump');
 }
 
 @pragma('vm:entry-point')
@@ -219,6 +237,12 @@ void clientSeesChanges() {
   final aim = player.aim.value;
   _expect(aim.y == -1 && (aim.z - 0.12).abs() < 0.001, 'quantized aim $aim');
   _expect(!player.alive.value, 'alive');
+  final rig = _rig();
+  final shared =
+      player.object.findComponent(NetworkAnimationComponent.fromHandle)!;
+  shared.process(0.01);
+  _expect(rig.getFloat('speed') == 2.5 && rig.isTriggerSet('jump'), 'animation');
+  _expectThrows('std::logic_error', () => shared.shareInt('late'));
 }
 
 @pragma('vm:entry-point')

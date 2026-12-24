@@ -8,9 +8,11 @@
 #include <typeinfo>
 #include <utility>
 
+#include "../animation/skeletal/SkeletalAnimationComponent.h"
 #include "../audio/AudioSourceComponent.h"
 #include "../foliage/FoliageInteractor.h"
 #include "../foliage/FoliageSystem.h"
+#include "../network/replication/NetworkAnimationComponent.h"
 #include "../physics/CharacterControllerComponent.h"
 #include "../physics/RigidBodyComponent.h"
 #include "../renders/generic/Material.h"
@@ -315,6 +317,76 @@ void registerPhysicsComponents(ComponentRegistry& reg) {
 			});
 }
 
+_own<Component> readNetworkAnimation(Archive& ar) {
+	auto animation = _own_mk<NetworkAnimationComponent>();
+	bool ownerDrives = false;
+	ar.field("ownerDrives", ownerDrives);
+	animation->setOwnerDrives(ownerDrives);
+	size_t count = 0;
+	if (!ar.beginArray("shared", count)) return animation;
+	for (size_t i = 0; i < count; i++) {
+		if (!ar.beginArrayElement(i)) continue;
+		NetworkAnimationComponent::Shared shared;
+		ar.fieldEnum("kind", shared.kind);
+		ar.field("name", shared.name);
+		animation->share(shared.kind, shared.name);
+		ar.endArrayElement();
+	}
+	ar.endArray();
+	return animation;
+}
+
+void writeNetworkAnimation(const NetworkAnimationComponent& animation, Archive& ar) {
+	bool ownerDrives = animation.getOwnerDrives();
+	ar.field("ownerDrives", ownerDrives);
+	size_t count = animation.getShared().size();
+	if (!ar.beginArray("shared", count)) return;
+	for (size_t i = 0; i < count; i++) {
+		if (!ar.beginArrayElement(i)) continue;
+		NetworkAnimationComponent::Shared shared = animation.getShared()[i];
+		ar.fieldEnum("kind", shared.kind);
+		ar.field("name", shared.name);
+		ar.endArrayElement();
+	}
+	ar.endArray();
+}
+
+void registerAnimationComponents(ComponentRegistry& reg) {
+	// A skeleton built in code has no file from which to load again.
+	reg.registerComponent<SkeletalAnimationComponent>(
+			"SkeletalAnimationComponent", {},
+			[](ComponentMetaBuilder<SkeletalAnimationComponent>& b) {
+				b.serializableWhen([](const SkeletalAnimationComponent& animation) {
+					return !animation.getModelPath().empty();
+				});
+				b.factoryFromArchive([](Archive& ar) -> _own<Component> {
+					std::string modelPath;
+					bool rootMotion = false;
+					ar.field("modelPath", modelPath);
+					ar.field("autoApplyRootMotion", rootMotion);
+					auto animation = _own_mk<SkeletalAnimationComponent>(modelPath);
+					animation->setAutoApplyRootMotion(rootMotion);
+					return animation;
+				});
+				b.customSerializer(
+						[](const SkeletalAnimationComponent& animation, Archive& ar) {
+							std::string modelPath = animation.getModelPath();
+							bool rootMotion = animation.isAutoApplyRootMotionEnabled();
+							ar.field("modelPath", modelPath);
+							ar.field("autoApplyRootMotion", rootMotion);
+						},
+						[](SkeletalAnimationComponent&, Archive&) {});
+			});
+	reg.registerComponent<NetworkAnimationComponent>(
+			"NetworkAnimationComponent",
+			[]() -> _own<Component> { return _own_mk<NetworkAnimationComponent>(); },
+			[](ComponentMetaBuilder<NetworkAnimationComponent>& b) {
+				b.factoryFromArchive(readNetworkAnimation);
+				b.customSerializer(
+						writeNetworkAnimation, [](NetworkAnimationComponent&, Archive&) {});
+			});
+}
+
 void registerEffectComponents(ComponentRegistry& reg) {
 	// The texture of an emitter has no file name and is not saved.
 	reg.registerComponent<ParticleEmitter>(
@@ -507,6 +579,7 @@ void registerBuiltinComponents() {
 
 		registerPhysicsComponents(reg);
 		registerEffectComponents(reg);
+		registerAnimationComponents(reg);
 
 		// ------------------------------------------------------ StreamedWorld
 		reg.registerComponent<StreamedWorld>(

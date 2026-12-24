@@ -118,6 +118,16 @@ void PlaybackClock::seek(float time) {
 	m_finished = false;
 }
 
+void PlaybackClock::seekPhase(float phase) {
+	const bool returning = m_loopMode == LoopMode::PingPong && phase > m_duration;
+	seek(returning ? 2.0f * m_duration - phase : phase);
+	m_reversed = returning;
+}
+
+float PlaybackClock::getPhase() const {
+	return m_reversed ? 2.0f * m_duration - m_position : m_position;
+}
+
 void PlaybackClock::restart() {
 	m_position = m_speed < 0.0f ? m_duration : 0.0f;
 	m_reversed = false;

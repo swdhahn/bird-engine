@@ -144,10 +144,7 @@ class Game extends BirdScript<Camera> {
 
   WorldObject? _localCube() {
     for (final child in scene!.getChildren()) {
-      if (Net.identityOf(child) != null &&
-          scriptOf<Player>(child)!.isLocallyOwned) {
-        return child;
-      }
+      if (scriptOf<Player>(child)?.isLocallyOwned ?? false) return child;
     }
     return null;
   }

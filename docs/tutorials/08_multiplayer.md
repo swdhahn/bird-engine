@@ -253,6 +253,25 @@ Net.changeLevel('harbour'); // later, on the host
 - `net.level_loading` leaves two frames in which to show a notice before the machine stops to load; `Net.isLoadingLevel` is true meanwhile.
 - `Net.changeLevel` also works offline, so a game needs no second mechanism for a single player.
 
+## Step 13: Share Animations
+
+Place a `NetworkAnimationComponent` beside the skeleton in the prefab, and declare the names to share:
+
+```dart
+definePrefab('knight', WorldObject()
+  ..addComponent(MeshComponent('assets/models/knight.gltf'))
+  ..addComponent(SkeletalAnimationComponent('assets/models/knight.gltf'))
+  ..addComponent(NetworkAnimationComponent()
+    ..shareFloat('speed')
+    ..shareTrigger('jump')
+    ..setOwnerDrives(true))
+  ..addComponent(Knight().createComponent()));
+```
+
+- On the host, call `play`, `crossFade`, `setFloat`, and `setTrigger` as usual. Every machine follows, and a late arrival joins the clip midway.
+- The clip is always shared; parameters, triggers, and layer weights only after their declaration.
+- `setOwnerDrives(true)` makes the owning player's machine ignore the host's animation. Animate from `simulate()`, which runs on both machines, and that player sees no delay.
+
 ## Further Reading
 
 - **[Networking Architecture](../architecture/networking.md)**: security, replication, prediction, and the C++ interface.

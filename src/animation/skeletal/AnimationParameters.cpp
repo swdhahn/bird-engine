@@ -52,8 +52,14 @@ int32_t AnimationParameters::getInt(const std::string& name,
 
 void AnimationParameters::setTrigger(const std::string& name) {
 	Entry& entry = m_entries[name];
+	if (entry.type != AnimationParameterType::Trigger || !entry.boolValue) entry.triggerCount++;
 	entry.type = AnimationParameterType::Trigger;
 	entry.boolValue = true;
+}
+
+uint32_t AnimationParameters::getTriggerCount(const std::string& name) const {
+	const auto it = m_entries.find(name);
+	return it != m_entries.end() ? it->second.triggerCount : 0;
 }
 
 void AnimationParameters::resetTrigger(const std::string& name) {

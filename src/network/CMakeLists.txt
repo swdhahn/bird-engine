@@ -38,6 +38,8 @@ add_library(
   replication/SnapshotInterpolator.cpp
   replication/NetworkIdentityComponent.h
   replication/NetworkInputComponent.h
+  replication/NetworkAnimationComponent.h
+  replication/NetworkAnimationComponent.cpp
   replication/InterestGrid.h
   replication/InterestGrid.cpp
   replication/InputQueue.h

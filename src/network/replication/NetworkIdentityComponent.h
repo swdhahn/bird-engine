@@ -2,6 +2,7 @@
 #define BIRD_NETWORK_REPLICATION_NETWORKIDENTITYCOMPONENT_H
 
 #include <cstdint>
+#include <optional>
 
 #include "../../scene/components/Component.h"
 
@@ -55,6 +56,12 @@ class NetworkIdentityComponent : public Component {
 	bool isLocallyOwned() const {
 		return m_locallyOwned;
 	}
+
+	/**
+	 * Engine-internal: the moment of server time this machine shows for the
+	 * object. Empty until the host's clock is known.
+	 */
+	std::optional<double> _shownSeconds() const;
 
 	/** Engine-internal: the system is being destroyed first. */
 	void _detach() {

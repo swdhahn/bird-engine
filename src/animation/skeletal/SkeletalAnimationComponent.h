@@ -86,6 +86,9 @@ class SkeletalAnimationComponent : public ProcessScriptComponent {
 	void deinit() override;
 	void process(float delta) override;
 
+	/** The model this component was loaded from; empty for a skeleton built in code. */
+	const std::string& getModelPath() const { return m_modelPath; }
+
 	// ---- Direct clip playback ----
 
 	/**
@@ -371,6 +374,7 @@ class SkeletalAnimationComponent : public ProcessScriptComponent {
 	void detachAllAttachments();
 
 	std::shared_ptr<const SkeletalAsset> m_asset;
+	std::string m_modelPath;
 	SkeletalAnimator m_animator;
 	std::vector<BoneAttachmentComponent*> m_attachments;
 	bool m_autoApplyRootMotion = false;

@@ -190,6 +190,11 @@ void NetworkIdentityComponent::deinit() {
 	if (m_system != nullptr) std::exchange(m_system, nullptr)->_forget(m_netId, *this);
 }
 
+std::optional<double> NetworkIdentityComponent::_shownSeconds() const {
+	if (m_system == nullptr) return std::nullopt;
+	return m_system->_shownSeconds(m_netId);
+}
+
 const NetworkIdentityComponent* NetworkIdentityComponent::find(WorldObject& object) {
 	for (const auto& component : object.getComponents()) {
 		const auto* identity = dynamic_cast<const NetworkIdentityComponent*>(component.get());
@@ -1078,6 +1083,14 @@ bool ReplicationSystem::applyUpdate(
 	}
 	entity.motion.push(tickSeconds, pose);
 	return true;
+}
+
+std::optional<double> ReplicationSystem::_shownSeconds(uint32_t netId) const {
+	if (m_session.role() != NetRole::Client) return m_session.serverSeconds();
+	if (!m_session.clock().synchronized()) return std::nullopt;
+	const auto entry = m_mirrored.find(netId);
+	const bool predicted = entry != m_mirrored.end() && entry->second.prediction != nullptr;
+	return predicted ? m_session.serverSeconds() : m_shownSeconds;
 }
 
 void ReplicationSystem::present() {

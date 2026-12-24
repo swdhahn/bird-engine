@@ -70,6 +70,18 @@ While a machine loads, its peers tolerate `loadSeconds` of silence instead of `t
 
 A dedicated server that hosts a streamed world has no camera. Give every player's prefab a `StreamingSource`, or the ground around the players never loads.
 
+## Animations
+
+`NetworkAnimationComponent`, placed beside a `SkeletalAnimationComponent`, repeats the host's animation on every machine. The host sends the position of the clip at one moment of server time, together with the speed, and sends both again only when reality departs from that prediction by 50 ms. A steady loop therefore costs one bit for each word and update, and a late arrival computes the present position by itself.
+
+- Clips begin on observers when the displayed moment reaches the start on the host, so that they agree with movement, which appears equally late. Small differences are corrected by running up to 10 percent faster or slower.
+- Clips travel as a position in the sorted list of clip names. An unknown position ends the session, as does any value that is not finite.
+- Triggers travel as counters: two within one transmission arrive as two, and past ones do not fire for a late arrival.
+- Parameters and layer weights are sent only when declared, before the spawn. Pose graphs are not sent; each machine assigns its own, and a late arrival enters a state machine at its initial state.
+- Automatic root motion is disabled on clients, because the host or prediction moves the object there.
+
+Both animation components can be part of a prefab, except for a skeleton built in code.
+
 ## The Dart Bridge
 
 Dart describes types (`NetInt`, `NetVector3`, and so forth), while `NetValueType` in C++ encodes, decodes, and validates the values. Dart therefore never parses data from another machine. Handwritten bindings record exceptions through `bird_record_current_error()` and throw them through `checkNativeError()`, exactly like generated ones.

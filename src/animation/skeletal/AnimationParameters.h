@@ -105,6 +105,9 @@ class AnimationParameters {
 	 */
 	bool isTriggerSet(const std::string& name) const;
 
+	/** @return How often the trigger went from disarmed to armed. */
+	uint32_t getTriggerCount(const std::string& name) const;
+
 	/**
 	 * Checks whether a trigger is armed and atomically resets it to false.
 	 * Called by AnimationStateMachine when a transition using the trigger fires.
@@ -134,6 +137,7 @@ class AnimationParameters {
 		float floatValue = 0.0f;
 		int32_t intValue = 0;
 		bool boolValue = false;
+		uint32_t triggerCount = 0;
 	};
 
 	std::unordered_map<std::string, Entry> m_entries;

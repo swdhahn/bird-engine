@@ -100,6 +100,7 @@ set(BIRD_SCRIPT_HEADERS
     ${CMAKE_SOURCE_DIR}/src/animation/skeletal/SkeletalAnimationComponent.h
     ${CMAKE_SOURCE_DIR}/src/animation/skeletal/SkinnedMeshArrays.h
     ${CMAKE_SOURCE_DIR}/src/animation/skeletal/BoneAttachmentComponent.h
+    ${CMAKE_SOURCE_DIR}/src/network/replication/NetworkAnimationComponent.h
     ${CMAKE_SOURCE_DIR}/src/serialization/PrefabManager.h
     ${CMAKE_SOURCE_DIR}/src/serialization/SceneSerializer.h
     ${CMAKE_SOURCE_DIR}/src/serialization/SaveGame.h

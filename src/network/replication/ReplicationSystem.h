@@ -215,6 +215,8 @@ class ReplicationSystem {
 	/** Engine-internal: despawns every object that is not persistent. */
 	void _clearLevel();
 
+	/** Engine-internal: see NetworkIdentityComponent::_shownSeconds(). */
+	std::optional<double> _shownSeconds(uint32_t netId) const;
 	/** Engine-internal: an object's identity left its scene. */
 	void _forget(uint32_t netId, const NetworkIdentityComponent& identity);
 

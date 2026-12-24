@@ -12,7 +12,7 @@
 - [x] Phase 5: the Dart interface, with the departures listed there, and documentation
 - [x] Phase 6: scale, fairness, tooling, with the departures listed there
 - [x] Phase 7: level changes for all players
-- [ ] Phase 8: shared animations
+- [x] Phase 8: shared animations
 - [ ] Phase 9: identity, bans, and returning players
 - [ ] Phase 10: finding and running servers
 - [ ] Phase 11: vehicles and predicted physics
