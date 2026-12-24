@@ -38,6 +38,14 @@ Application& application() {
 NetSession& session() {
 	return chosenNetwork != nullptr ? chosenNetwork->session() : application().getNetSession();
 }
+NetworkSystem& network() {
+	return chosenNetwork != nullptr ? *chosenNetwork : application().getNetworkSystem();
+}
+const ServerBrowser& searched() {
+	const ServerBrowser* browser = network().browser();
+	if (browser == nullptr) throw std::logic_error("Net: no search has begun");
+	return *browser;
+}
 ReplicationSystem& replication() {
 	return chosenNetwork != nullptr ? chosenNetwork->replication() : application().getReplication();
 }
@@ -188,7 +196,7 @@ void bird_net_host(const char* name, const char* playerName, const char* bindAdd
 		int32_t maxPlayers, float tickRate, const char* scene, const char* password,
 		const char* gameId, const char* identityFile, float viewDistance, float maxRewind,
 		const char* identityProviders, bool allowGuests, const char* banFile,
-		float reconnectSeconds) {
+		float reconnectSeconds, bool publicListing, const char* directory) {
 	guarded([&] {
 		ServerSettings settings;
 		settings.name = textOf(name);
@@ -205,6 +213,8 @@ void bird_net_host(const char* name, const char* playerName, const char* bindAdd
 		settings.allowGuests = allowGuests;
 		settings.banFile = textOf(banFile);
 		settings.reconnectSeconds = reconnectSeconds;
+		settings.publicListing = publicListing;
+		settings.directory = textOf(directory);
 		const SecretString secret(password);
 		settings.setPassword(secret.text());
 		session().host(settings, textOf(playerName));
@@ -226,6 +236,56 @@ void bird_net_join(const char* host, int32_t port, const char* playerName, const
 		settings.identityProvider = textOf(identityProvider);
 		session().join(settings);
 	});
+}
+
+void bird_net_search(const char* gameId, bool nearby, int32_t nearbyPort, const char* directory,
+		const char* directoryKey, const char* knownServersFile, double seconds) {
+	guarded([&] {
+		ServerSearch search;
+		search.gameId = textOf(gameId);
+		search.nearby = nearby;
+		search.nearbyPort = checkedUint16(nearbyPort, "nearbyPort");
+		search.directory = textOf(directory);
+		search.directoryKey = textOf(directoryKey);
+		search.knownServersFile = textOf(knownServersFile);
+		search.seconds = seconds;
+		network().search(search);
+	});
+}
+
+int32_t bird_net_search_result() {
+	return guarded([&]() -> int32_t {
+		const ServerBrowser& browser = searched();
+		return browser.finished() ? static_cast<int32_t>(browser.servers().size()) : -1;
+	});
+}
+
+const char* bird_net_search_problem() {
+	static std::string problem;
+	return guarded([&]() -> const char* {
+		problem = searched().problem();
+		return problem.c_str();
+	});
+}
+
+void bird_net_found_server(int32_t index, BirdNetServer* out) {
+	static std::string address;
+	static std::string fingerprint;
+	static query::ServerInfo info;
+	guarded([&] {
+		const ServerListing& server = searched().servers().at(static_cast<size_t>(index));
+		address = server.endpoint.toString();
+		address.resize(address.rfind(':'));
+		fingerprint = toFingerprint(server.key);
+		info = server.info;
+		*out = {info.name.c_str(), info.level.c_str(), address.c_str(), fingerprint.c_str(),
+				server.delaySeconds, server.endpoint.port, info.players, info.maxPlayers,
+				info.passwordRequired, server.nearby};
+	});
+}
+
+void bird_net_announce(const char* text) {
+	guarded([&] { session().announce(textOf(text)); });
 }
 
 void bird_net_rejoin(const char* password) {

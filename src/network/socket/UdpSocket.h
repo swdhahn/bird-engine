@@ -28,6 +28,8 @@ class UdpSocket final : public NetSocket {
 
 	bool send(const NetEndpoint& to, const uint8_t* data, size_t size) override;
 	bool receive(NetEndpoint& from, uint8_t* buffer, size_t capacity, size_t& size) override;
+	/** Permits send() to address every machine of a local network at once. */
+	void allowBroadcast();
 	/** Waits until a datagram or an error is waiting. @return False after the timeout. */
 	bool waitReadable(int milliseconds) const;
 	NetEndpoint localEndpoint() const override {

@@ -65,12 +65,39 @@ BIRD_DART_NET_API void bird_net_register_callbacks(BirdDartNetCallFn onCall,
 		BirdDartNetLevelFn onLevel, BirdDartNetIdentityFn onIdentity);
 
 // Session
+/** One server that a search found. */
+struct BirdNetServer {
+	const char* name;
+	const char* level;
+	const char* address;
+	const char* fingerprint;
+	double delaySeconds;
+	int32_t port;
+	int32_t players;
+	int32_t maxPlayers;
+	bool passwordRequired;
+	bool nearby;
+};
+
 /** `identityProviders` holds one name per line. */
 BIRD_DART_NET_API void bird_net_host(const char* name, const char* playerName,
 		const char* bindAddress, int32_t port, int32_t maxPlayers, float tickRate,
 		const char* scene, const char* password, const char* gameId, const char* identityFile,
 		float viewDistance, float maxRewind, const char* identityProviders, bool allowGuests,
-		const char* banFile, float reconnectSeconds);
+		const char* banFile, float reconnectSeconds, bool publicListing,
+		const char* directory);
+/** Begins a search for servers, in place of an earlier one. */
+BIRD_DART_NET_API void bird_net_search(const char* gameId, bool nearby, int32_t nearbyPort,
+		const char* directory, const char* directoryKey, const char* knownServersFile,
+		double seconds);
+/** @return Number of servers found once the search is over, and -1 before. */
+BIRD_DART_NET_API int32_t bird_net_search_result();
+/** Why the list service could not be used, or empty. Valid until the next call. */
+BIRD_DART_NET_API const char* bird_net_search_problem();
+/** Copies one server that was found. Its texts are valid until the next call. */
+BIRD_DART_NET_API void bird_net_found_server(int32_t index, BirdNetServer* out);
+/** Shows a notice to every player. */
+BIRD_DART_NET_API void bird_net_announce(const char* text);
 BIRD_DART_NET_API void bird_net_join(const char* host, int32_t port, const char* playerName,
 		const char* password, const char* gameId, const char* fingerprint,
 		const char* knownServersFile, const char* identityProvider);

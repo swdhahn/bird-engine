@@ -25,7 +25,7 @@ A dedicated server has no window. Describe one in a `server.json`:
 
 The server recognizes a computer by its key, so a second player on the same computer needs `--temporary-identity`.
 
-Players on other networks reach the host only when its router forwards the UDP port.
+Players on other networks reach the host only when its router forwards the UDP port; see [Tutorial 9](09_dedicated_server.md).
 
 ---
 
@@ -292,7 +292,26 @@ Net.unban(playerId);
 - After `net.disconnected`, `Net.rejoin()` returns to the same place, provided that time remains.
 - For accounts elsewhere, implement `IdentityProvider`, register one instance on clients and servers alike through `Net.registerIdentityProvider`, and name the provider in `identityProviders` and `Net.join`. Read the warning about tokens in its documentation first.
 
+## Step 15: Offer a Server Browser
+
+```dart
+final servers = await Net.findServers(
+    gameId: 'chess-2', directory: 'list.example.com', directoryKey: '5f1c...');
+for (final server in servers) {
+  print('${server.name}: ${server.players}/${server.maxPlayers}, ${server.delay}');
+}
+Net.join(servers.first.address,
+    port: servers.first.port, fingerprint: servers.first.fingerprint);
+```
+
+- Without `directory`, the search covers the local network alone. A host appears once it passes `publicListing: true`.
+- Always pass the `fingerprint`: no impostor can then replace the chosen server.
+- Names of servers are chosen by their owners. Display them, but never trust them.
+- `Net.announce('...')` shows a line to every player through the event `net.notice`.
+
 ## Further Reading
+
+- **[Tutorial 9](09_dedicated_server.md)**: how players and publishers run servers.
 
 - **[Networking Architecture](../architecture/networking.md)**: security, replication, prediction, and the C++ interface.
 - **[`test/multiplayer.dart`](../../test/multiplayer.dart)**: the complete sample.

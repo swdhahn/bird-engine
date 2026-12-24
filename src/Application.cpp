@@ -17,6 +17,7 @@
 #include "events/EventBus.h"
 #include "LocalPlaytest.h"
 #include "NetworkStatsPanel.h"
+#include "ServerConsole.h"
 #include "network/NetErrors.h"
 #include "network/NetworkSystem.h"
 #include "network/identity/DeviceIdentity.h"
@@ -161,6 +162,10 @@ void Application::openConfiguredSession() {
 				"Hosting '" + session.settings().name + "' at " +
 						session.localEndpoint().toString() + ", key " +
 						session.serverFingerprint());
+		if (isHeadless()) {
+			m_console = _own_mk<ServerConsole>(*m_networkSystem, [this] { requestQuit(); });
+			m_console->open();
+		}
 	} else if (m_config->join) {
 		session.join(*m_config->join);
 		// Destroying the settings wipes their copy of the password.
@@ -218,6 +223,11 @@ bool Application::isHeadless() const {
 	return m_config->headless;
 }
 
+NetworkSystem& Application::getNetworkSystem() {
+	if (!m_networkSystem) throw std::logic_error("Application: no network before start()");
+	return *m_networkSystem;
+}
+
 NetSession& Application::getNetSession() {
 	if (!m_networkSystem) throw std::logic_error("Application: no session before start()");
 	return m_networkSystem->session();
@@ -270,6 +280,7 @@ void Application::tick() {
 	{
 		PROFILE_SCOPE("NetworkReceive");
 		m_networkSystem->receive(frameTime);
+		if (m_console) m_console->update();
 	}
 
 	// PHYSICS SECTION: zero or more fixed steps (skipped while paused)

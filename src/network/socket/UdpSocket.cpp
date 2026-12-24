@@ -293,6 +293,10 @@ bool UdpSocket::send(const NetEndpoint& to, const uint8_t* data, size_t size) {
 	return sent >= 0 && static_cast<size_t>(sent) == size;
 }
 
+void UdpSocket::allowBroadcast() {
+	setOption(m_handle, SOL_SOCKET, SO_BROADCAST, 1);
+}
+
 bool UdpSocket::waitReadable(int milliseconds) const {
 #if defined(_WIN32)
 	WSAPOLLFD state{native(m_handle), POLLRDNORM, 0};

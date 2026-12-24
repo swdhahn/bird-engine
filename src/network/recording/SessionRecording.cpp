@@ -98,6 +98,7 @@ SessionRecorder::SessionRecorder(
 	settings.passwordHash.clear();
 	settings.identityFile.clear();
 	settings.banFile.clear();
+	settings.directory.clear();
 	settings.bindAddress.clear();
 	settings.port = std::max<uint16_t>(settings.port, 1);  // 0 chose any port
 	ByteWriter entry;

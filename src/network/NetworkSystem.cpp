@@ -16,6 +16,8 @@ void NetworkSystem::receive(double nowSeconds) {
 	m_replication.present();
 	for (const NetSession::Event& event : m_session.takeEvents()) publish(event);
 	m_levels.update(nowSeconds);
+	m_announcer.update(nowSeconds);
+	if (m_browser) m_browser->update(nowSeconds);
 }
 
 void NetworkSystem::transmit(double nowSeconds, double simulationSeconds) {
@@ -60,6 +62,10 @@ void NetworkSystem::publish(const NetSession::Event& event) {
 		case Kind::PeerReturned:
 			payload.set("peerId", peerId).set("name", event.text);
 			m_events.emit("net.peer_returned", std::move(payload));
+			return;
+		case Kind::Notice:
+			payload.set("text", event.text);
+			m_events.emit("net.notice", std::move(payload));
 			return;
 	}
 }

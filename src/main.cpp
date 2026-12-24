@@ -12,6 +12,10 @@
 #include "PasswordInput.h"
 #include "diagnostics/CrashHandler.h"
 #include "diagnostics/Logger.h"
+#include "network/discovery/DirectoryProtocol.h"
+#include "network/discovery/ServerDirectory.h"
+#include "platform/Clock.h"
+#include "platform/Log.h"
 #include "scene/Scene.h"
 #include "scene/components/Script.h"
 #include "util/ResourceManager.h"
@@ -108,6 +112,7 @@ static bool hasSuffix(const std::string& str, const std::string& suffix) {
 namespace {
 
 std::atomic<bird::Application*> runningServer{nullptr};
+std::atomic<bool> directoryStopping{false};
 
 void stopServer(int) {
 	if (bird::Application* server = runningServer.load()) server->requestQuit();
@@ -152,6 +157,22 @@ bird::ApplicationConfig configure(const bird::LaunchOptions& options) {
 	return config;
 }
 
+/** Runs the list service until the terminal or a service manager ends it. */
+void runDirectory(const std::string& settingsFile) {
+	bird::ServerDirectory directory(
+			bird::ServerSettings::loadFile(settingsFile, bird::directory::kDefaultPort));
+	bird::platform::log(bird::platform::LogLevel::Info,
+			"Directory at " + directory.localEndpoint().toString() + ", key " +
+					directory.fingerprint());
+	const auto stop = [](int) { directoryStopping = true; };
+	std::signal(SIGINT, stop);
+	std::signal(SIGTERM, stop);
+	while (!directoryStopping) {
+		directory.update(bird::platform::now());
+		bird::platform::sleep(0.01);
+	}
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -159,6 +180,10 @@ int main(int argc, char** argv) {
 	bird::ApplicationConfig config;
 	try {
 		options = bird::LaunchOptions::parse(std::vector<std::string>(argv + 1, argv + argc));
+		if (options.directorySettingsFile) {
+			runDirectory(*options.directorySettingsFile);
+			return 0;
+		}
 		config = configure(options);
 	} catch (const std::exception& e) {
 		std::cerr << "Bird: " << e.what() << std::endl

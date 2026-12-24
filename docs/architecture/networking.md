@@ -12,6 +12,7 @@ Bird Engine hosts sessions in which one machine, the host, simulates the world a
 | Identity | `IdentityProvider`, `BanList` | Who a player is, and who may not enter |
 | Replication | `ReplicationSystem` | Spawned objects, their fields, player input, prediction |
 | Calls | `RemoteCalls` | Named functions run on other machines |
+| Discovery | `ServerBrowser`, `ServerDirectory` | Finding servers, near and far |
 | Levels | `LevelSystem` | Moves all players to another level |
 | Frame loop | `NetworkSystem` | Receives before physics, transmits after scripts, publishes `net.*` events |
 | Scripts | `DartNetBridge` | Offers the above to Dart |
@@ -43,6 +44,24 @@ A server admits a player after five checks, in this order: game version, passwor
 **Returning.** When a link fails, the host keeps the player's place, peer id, and objects for `reconnectSeconds`, 60 by default, while the controls rest. The same identity resumes that place, on the same or on another computer, and receives the world afresh. Leaving deliberately, or removal by the host, ends the place at once. A second arrival of one identity replaces the first.
 
 **Bans.** `NetSession::ban()` names an identity and, on request, a network address, with a reason and a duration. The list is a private file, `server.bans.json` beside `server.json`, and applies from the next arrival. Edit that file only while the server is stopped. A player can delete a device key and return as a stranger; only a ban by address or an external provider hinders that. An IPv6 ban covers the whole `/64` network, since one household commands all of its addresses.
+
+## Finding Servers
+
+A server remains silent until its settings contain `"publicListing": true`. From then on, it describes itself to anybody who asks: name, level, players, capacity, and whether a password is required.
+
+**Question and answer** (`ServerQuery`). One datagram asks and one answers, without a connection. The question measures 512 bytes, and no answer is larger; a forged sender address therefore gains nothing. The server signs its answer together with the random id of the question, and gives at most 100 answers per second.
+
+**Nearby** (`ServerBrowser`). The search sends its question to the broadcast address of every IPv4 network of this computer, on eight consecutive ports. Networks that offer IPv6 alone are not covered.
+
+**Everywhere** (`ServerDirectory`). A list service, started through `Bird --directory directory.json`, collects public servers. A server whose settings name that service keeps an encrypted link to it. The service accepts a port, a key, and a game id, but never an address: it uses the address of the connection, contacts that place from a separate socket, and lists the server only while signed answers arrive under the announced key. Nobody can thus list another's address, and a server behind a closed router receives an explanation in its log. The service permits 8 servers and 16 connections per address, and conceals its visitors from one another.
+
+A search receives addresses and keys from the service, then asks every server itself. Each `ServerListing` contains a verified fingerprint; pass that to `join()`, and even the first visit is protected against impostors. The search reveals no identity.
+
+**A limit to know:** whoever floods a server with questions can exhaust its 100 answers per second and so hide that server from searches. Players who are connected, or who join by address, remain unaffected.
+
+## The Server Console
+
+A dedicated server obeys commands typed into its own terminal: `help`, `players`, `kick`, `ban`, `banip`, `bans`, `unban`, `level`, `say`, and `stop`. No command arrives over the network. For remote administration, use SSH, which authenticates and encrypts already.
 
 ## Replicated Fields
 

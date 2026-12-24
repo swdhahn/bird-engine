@@ -64,7 +64,7 @@ void ServerSettings::setPassword(const std::string& password) {
 	passwordHash = password.empty() ? std::string() : hashPassword(password);
 }
 
-ServerSettings ServerSettings::fromJson(const std::string& text) {
+ServerSettings ServerSettings::fromJson(const std::string& text, uint16_t defaultPort) {
 	std::string error;
 	const std::optional<JsonValue> parsed = JsonValue::parse(text, &error);
 	if (!parsed.has_value()) {
@@ -82,11 +82,13 @@ ServerSettings ServerSettings::fromJson(const std::string& text) {
 	settings.dedicated = requireBool(*parsed, "dedicated", settings.dedicated);
 	settings.allowGuests = requireBool(*parsed, "allowGuests", settings.allowGuests);
 	settings.banFile = requireString(*parsed, "banFile", settings.banFile);
+	settings.publicListing = requireBool(*parsed, "publicListing", settings.publicListing);
+	settings.directory = requireString(*parsed, "directory", settings.directory);
 	if (const JsonValue* providers = field(*parsed, "identityProviders")) {
 		settings.identityProviders = requireStrings(*providers, "identityProviders");
 	}
 
-	const double port = requireNumber(*parsed, "port", settings.port);
+	const double port = requireNumber(*parsed, "port", defaultPort);
 	if (port < 1.0 || port > 65535.0 || port != static_cast<double>(static_cast<uint16_t>(port))) {
 		throw std::invalid_argument("ServerSettings: port must be an integer from 1 to 65535");
 	}
@@ -160,15 +162,17 @@ std::string ServerSettings::toJson() const {
 	object.set("allowGuests", allowGuests);
 	object.set("banFile", banFile);
 	object.set("reconnectSeconds", static_cast<double>(reconnectSeconds));
+	object.set("publicListing", publicListing);
+	object.set("directory", directory);
 	return object.dump(2);
 }
 
-ServerSettings ServerSettings::loadFile(const std::string& path) {
+ServerSettings ServerSettings::loadFile(const std::string& path, uint16_t defaultPort) {
 	std::ifstream input(path);
 	if (!input) throw std::runtime_error("ServerSettings: cannot read " + path);
 	std::ostringstream buffer;
 	buffer << input.rdbuf();
-	ServerSettings settings = fromJson(buffer.str());
+	ServerSettings settings = fromJson(buffer.str(), defaultPort);
 	if (settings.identityFile.empty()) {
 		settings.identityFile = std::filesystem::path(path).replace_extension(".key").string();
 	}

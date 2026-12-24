@@ -14,7 +14,7 @@
 - [x] Phase 7: level changes for all players
 - [x] Phase 8: shared animations
 - [x] Phase 9: identity, bans, and returning players
-- [ ] Phase 10: finding and running servers
+- [x] Phase 10: finding and running servers
 - [ ] Phase 11: vehicles and predicted physics
 - [ ] Phase 12: readiness for release
 - [x] Recording and replay of sessions, encrypted and started from the command line only

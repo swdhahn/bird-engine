@@ -76,6 +76,15 @@ TEST(LaunchOptions, RejectsMistakes) {
 	}
 }
 
+TEST(LaunchOptions, ADirectoryRunsAlone) {
+	const auto options = LaunchOptions::parse({"--directory", "directory.json"});
+	EXPECT_EQ(options.directorySettingsFile, "directory.json");
+	EXPECT_THROW(LaunchOptions::parse({"--directory"}), std::invalid_argument);
+	EXPECT_THROW(LaunchOptions::parse({"game", "--directory", "d.json"}), std::invalid_argument);
+	EXPECT_THROW(LaunchOptions::parse({"--directory", "d.json", "--server", "s.json"}),
+			std::invalid_argument);
+}
+
 TEST(LaunchOptions, ATemporaryIdentityConcernsPlayersOnly) {
 	EXPECT_FALSE(LaunchOptions::parse({"game", "--connect", "host"}).join->temporaryIdentity);
 	EXPECT_TRUE(LaunchOptions::parse({"game", "--temporary-identity", "--connect", "host"})

@@ -344,3 +344,25 @@ void unbanAda() {
 void returnToHost() => Net.rejoin();
 @pragma('vm:entry-point')
 void breakIdentity() => _hostThrows = true;
+
+List<ServerListing>? _found;
+
+@pragma('vm:entry-point')
+void findServers(int port) {
+  Net.findServers(
+          gameId: 'dart-search',
+          nearbyPort: port,
+          duration: const Duration(seconds: 1))
+      .then((servers) => _found = servers);
+}
+
+@pragma('vm:entry-point')
+void checkServers() {
+  final server = _found!.single;
+  _expect(server.name == 'Arena' && server.level == 'desert', server.name);
+  _expect(server.address == '127.0.0.1', server.address);
+  _expect(server.fingerprint.length == 64, server.fingerprint);
+  _expect(server.passwordRequired && server.nearby, 'flags');
+  _expect(server.players == 1 && server.maxPlayers == 16, 'players');
+  _expect(server.delay < const Duration(milliseconds: 500), '${server.delay}');
+}

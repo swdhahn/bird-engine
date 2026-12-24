@@ -119,6 +119,7 @@ class Game extends BirdScript<Camera> {
   final UIObject _menu;
   final UILabel _status;
   String _message = '';
+  String _notice = '';
   bool _colourHeld = false;
   bool _statisticsHeld = false;
   bool _levelHeld = false;
@@ -135,6 +136,7 @@ class Game extends BirdScript<Camera> {
       ..ambientIntensity = 0.3;
     object.setWorldRotation(fromAngleAxis(-0.6, Vector3(1, 0, 0)));
     object.setWorldPosition(Vector3(0, 10, 13));
+    Events.subscribe('net.notice', (payload) => _notice = '${payload['text']}');
     for (final event in ['net.failed', 'net.disconnected']) {
       Events.subscribe(event, (payload) => show('${payload['reason']}'));
     }
@@ -157,7 +159,7 @@ class Game extends BirdScript<Camera> {
         ? 'Loading...'
         : offline
             ? _message
-            : '${Net.level}:   ${Net.players.values.join('   ')}');
+            : '${Net.level}:   ${Net.players.values.join('   ')}   $_notice');
 
     final levelKey = inputManager!.getActionValue('level') > 0.5;
     if (levelKey && !_levelHeld && !offline && Net.hasAuthority) {
@@ -267,6 +269,38 @@ void appEntry(int sceneAddr) {
   _addMenuAndCamera(scene, ui);
 }
 
+/// Replaces the buttons in [list] by one for each server on the local network.
+Future<void> _showServers(
+    UIStack list, Game game, String Function() playerName) async {
+  game.show('Searching...');
+  try {
+    final found = await Net.findServers();
+    for (final button in list.getChildren()) {
+      list.removeChild(button);
+    }
+    for (final server in found) {
+      list
+          .add(UIButton('${server.name}   ${server.level}   '
+              '${server.players}/${server.maxPlayers}   '
+              '${server.delay.inMilliseconds} ms'))
+          .setOnClick(() {
+        try {
+          // The fingerprint protects even the first visit.
+          Net.join(server.address,
+              port: server.port,
+              fingerprint: server.fingerprint,
+              playerName: playerName());
+        } on BirdNativeException catch (error) {
+          game.show(error.message);
+        }
+      });
+    }
+    game.show(found.isEmpty ? 'No servers found' : '');
+  } on Object catch (error) {
+    game.show('$error');
+  }
+}
+
 void _addMenuAndCamera(Scene scene, UIManager ui) {
   final column = ui.getRoot()!.add(UIStack(UIAxis.Vertical))
     ..setOffset(Vector2(20, 20))
@@ -288,7 +322,7 @@ void _addMenuAndCamera(Scene scene, UIManager ui) {
   }
 
   menu.add(UIButton('Host')).setOnClick(() => attempt(() {
-        Net.host(playerName: name.getText());
+        Net.host(playerName: name.getText(), publicListing: true);
       }));
   // Two more windows join by themselves; closing this one closes them.
   menu.add(UIButton('Try with 2 test players')).setOnClick(() => attempt(() {
@@ -297,6 +331,10 @@ void _addMenuAndCamera(Scene scene, UIManager ui) {
   menu.add(UIButton('Join')).setOnClick(() => attempt(
       () => Net.join(address.getText(), playerName: name.getText())));
   // After a broken connection, the host still holds this player's cube.
+  final servers = UIStack(UIAxis.Vertical)..setGap(4);
+  menu.add(UIButton('Find servers')).setOnClick(
+      () => _showServers(servers, game, () => name.getText()));
+  menu.add(servers);
   menu.add(UIButton('Rejoin')).setOnClick(() => attempt(Net.rejoin));
 
   final camera = Camera(1280, 720)..addComponent(game.createComponent());

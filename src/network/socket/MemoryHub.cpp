@@ -64,4 +64,10 @@ std::unique_ptr<NetSocket> MemoryHub::open() {
 	return std::make_unique<Socket>(*this, local);
 }
 
+std::unique_ptr<NetSocket> MemoryHub::openBeside(const NetSocket& neighbour) {
+	NetEndpoint local = neighbour.localEndpoint();
+	while (m_sockets.count(local) != 0) local.port++;
+	return std::make_unique<Socket>(*this, local);
+}
+
 }  // namespace bird

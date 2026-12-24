@@ -13,7 +13,9 @@
 #include "../../platform/Log.h"
 #include "../../util/Utf8.h"
 #include "../NetErrors.h"
+#include "../discovery/ServerQuery.h"
 #include "../identity/DeviceIdentity.h"
+#include "../socket/HostAddress.h"
 #include "../socket/ThreadedUdpSocket.h"
 #include "../wire/NetBuffer.h"
 
@@ -33,12 +35,16 @@ enum class Envelope : uint8_t {
 	Replication = 8,
 	PeerLost = 9,
 	PeerReturned = 10,
+	Notice = 11,
 };
 
 constexpr double kLoginSeconds = 10.0;
 constexpr double kClosingSeconds = 1.0;
 constexpr double kClockPingSeconds = 0.2;
 constexpr size_t kMaxNameBytes = 32;
+constexpr size_t kMaxNoticeBytes = 500;
+/** Each answer costs a signature, about 50 microseconds. */
+constexpr double kAnswersPerSecond = 100.0;
 /** Room for an identity proof, since external services issue long tokens. */
 constexpr size_t kMaxLoginBytes = 16 * 1024;
 constexpr size_t kMaxLoginsPending = 64;
@@ -62,6 +68,7 @@ bool recordable(NetRole role, uint8_t kind) {
 		case Envelope::PeerLeft:
 		case Envelope::PeerLost:
 		case Envelope::PeerReturned:
+		case Envelope::Notice:
 		case Envelope::Disconnect:
 		case Envelope::ClockPong:
 			return role == NetRole::Client;
@@ -124,16 +131,8 @@ double fromBits(uint64_t bits) {
 	return value;
 }
 
-bool validName(const std::string& name, size_t maxBytes = kMaxNameBytes) {
-	return !name.empty() && name.size() <= maxBytes && utf8::isValid(name) &&
-		   std::none_of(name.begin(), name.end(), [](char character) {
-			   const auto byte = static_cast<unsigned char>(character);
-			   return byte < 0x20 || byte == 0x7f;
-		   });
-}
-
 void requireName(const std::string& name) {
-	if (!validName(name)) {
+	if (!utf8::isPrintable(name, kMaxNameBytes)) {
 		throw std::invalid_argument("NetSession: a player name holds 1 to 32 printable bytes");
 	}
 }
@@ -233,6 +232,16 @@ void NetSession::host(const ServerSettings& settings, const std::string& playerN
 			(settings.identityProviders.empty() && !settings.allowGuests)) {
 		throw std::invalid_argument("NetSession: invalid server settings");
 	}
+	if (settings.publicListing) {
+		if (!utf8::isPrintable(settings.name, query::kMaxTextBytes) ||
+				settings.gameId.size() > query::kMaxTextBytes) {
+			throw std::invalid_argument(
+					"NetSession: a public server needs a name and a game id of at most 64 bytes");
+		}
+		if (!settings.directory.empty()) HostAddress::parse(settings.directory, 1);
+	} else if (!settings.directory.empty()) {
+		throw std::invalid_argument("NetSession: a directory requires publicListing");
+	}
 	if (!settings.dedicated) requireName(playerName);
 	auto identity = std::make_unique<ServerIdentity>(
 			settings.identityFile.empty() ? ServerIdentity::generate()
@@ -293,7 +302,7 @@ void NetSession::rejoin(SecretString password) {
 }
 
 void NetSession::registerIdentityProvider(std::shared_ptr<IdentityProvider> provider) {
-	if (!provider || !validName(provider->name())) {
+	if (!provider || !utf8::isPrintable(provider->name(), kMaxNameBytes)) {
 		throw std::invalid_argument("NetSession: an identity provider needs a valid name");
 	}
 	m_providers[provider->name()] = std::move(provider);
@@ -517,6 +526,9 @@ void NetSession::receiveDatagrams(double nowSeconds) {
 				finishHandshake(nowSeconds);
 				continue;
 			}
+		} else if (query::isQuestion(buffer, size)) {
+			answerQuestion(from, buffer, size, nowSeconds);
+			continue;
 		} else if (handshake::isHandshakePacket(buffer, size)) {
 			const std::optional<SessionKeys> keys = m_serverHandshake->handle(
 					from, buffer, size, nowSeconds, [&](const uint8_t* data, size_t length) {
@@ -559,6 +571,41 @@ void NetSession::receiveDatagrams(double nowSeconds) {
 					}
 				});
 	}
+}
+
+void NetSession::answerQuestion(
+		const NetEndpoint& from, const uint8_t* data, size_t size, double nowSeconds) {
+	if (!m_settings.publicListing) return;
+	const auto question = query::readQuestion(data, size);
+	if (!question || question->gameId != m_settings.gameId ||
+			!m_answerLimit.admit(0, kAnswersPerSecond, nowSeconds)) {
+		return;
+	}
+	query::ServerInfo info;
+	info.name = m_settings.name;
+	if (utf8::isPrintable(m_settings.scene, query::kMaxTextBytes)) info.level = m_settings.scene;
+	info.gameId = m_settings.gameId;
+	info.players = static_cast<uint16_t>(m_roster.size());
+	info.maxPlayers = m_settings.maxPlayers;
+	info.passwordRequired = !m_settings.passwordHash.empty();
+	const auto answer = query::writeAnswer(question->id, info, *m_identity);
+	m_socket->send(from, answer.data(), answer.size());
+}
+
+void NetSession::announce(const std::string& text) {
+	if (m_role != NetRole::Host) throw std::logic_error("NetSession: only a host gives notice");
+	if (!utf8::isPrintable(text, kMaxNoticeBytes)) {
+		throw std::invalid_argument("NetSession: a notice is one line of at most 500 bytes");
+	}
+	ByteWriter notice = beginMessage(Envelope::Notice);
+	notice.str16(text);
+	tellOthers(kHostPeerId, notice.data());
+	m_events.push_back({Event::Kind::Notice, kHostPeerId, text, ""});
+}
+
+NetEndpoint NetSession::peerEndpoint(uint32_t peerId) const {
+	const auto peer = m_peers.find(peerId);
+	return peer == m_peers.end() ? NetEndpoint{} : peer->second->endpoint;
 }
 
 void NetSession::dispatch(
@@ -619,8 +666,8 @@ void NetSession::receiveLogin(Peer& peer, const uint8_t* data, size_t size, doub
 	std::string proof;
 	if (size > kMaxLoginBytes || !reader.str16(peer.name) || !readSecret(reader, password) ||
 			!reader.str16(gameId) || !reader.str16(peer.provider) || !reader.str16(proof) ||
-			!reader.exhausted() || !validName(peer.name) ||
-			!(peer.provider.empty() ? proof.empty() : validName(peer.provider)) ||
+			!reader.exhausted() || !utf8::isPrintable(peer.name, kMaxNameBytes) ||
+			!(peer.provider.empty() ? proof.empty() : utf8::isPrintable(peer.provider, kMaxNameBytes)) ||
 			proof.size() > IdentityProvider::kMaxProofBytes) {
 		beginClosing(peer, "invalid login", nowSeconds);
 		return;
@@ -683,7 +730,7 @@ void NetSession::advanceIdentification(double nowSeconds) {
 			}
 			try {
 				const std::string identity = peer.identification.get();
-				if (!validName(identity, IdentityProvider::kMaxIdBytes)) {
+				if (!utf8::isPrintable(identity, IdentityProvider::kMaxIdBytes)) {
 					throw NetError("the provider returned an invalid id");
 				}
 				peer.playerId = peer.provider + ":" + identity;
@@ -799,6 +846,7 @@ void NetSession::releaseEndpoint(const Peer& peer) {
 }
 
 void NetSession::tellOthers(uint32_t exceptPeerId, const std::vector<uint8_t>& message) {
+	if (m_settings.hidesPlayers) return;
 	for (auto& [id, other] : m_peers) {
 		if (id != exceptPeerId && other->state == PeerState::Joined) {
 			other->connection->sendReliable(message.data(), message.size());
@@ -832,8 +880,10 @@ void NetSession::welcome(Peer& peer) {
 	welcome.u16(m_settings.maxPlayers);
 	welcome.str16(m_settings.name);
 	welcome.str16(m_settings.scene);
-	welcome.u16(static_cast<uint16_t>(m_roster.size()));
-	for (const auto& [id, name] : m_roster) {
+	const std::map<uint32_t, std::string> alone{{peer.id, peer.name}};
+	const auto& present = m_settings.hidesPlayers ? alone : m_roster;
+	welcome.u16(static_cast<uint16_t>(present.size()));
+	for (const auto& [id, name] : present) {
 		welcome.u32(id);
 		welcome.str16(name);
 	}
@@ -901,6 +951,13 @@ void NetSession::dispatchOnClient(Peer& peer, uint8_t kind, NetChannel channel, 
 		case Envelope::PeerReturned:
 			if (!reader.u32(id) || !reader.exhausted() || m_roster.count(id) == 0) return;
 			m_events.push_back({Event::Kind::PeerReturned, id, m_roster[id], ""});
+			return;
+		case Envelope::Notice:
+			if (!reader.str16(text) || !reader.exhausted() ||
+					!utf8::isPrintable(text, kMaxNoticeBytes)) {
+				return;
+			}
+			m_events.push_back({Event::Kind::Notice, kHostPeerId, text, ""});
 			return;
 		case Envelope::Disconnect:
 			m_pendingEnd = reader.str16(text) && !text.empty() ? text : "disconnected";

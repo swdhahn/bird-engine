@@ -24,6 +24,8 @@ class MemoryHub {
 
 	/** Opens a socket with a unique address. Destroying the socket unplugs the address. */
 	std::unique_ptr<NetSocket> open();
+	/** Opens another port at the address of an earlier socket. */
+	std::unique_ptr<NetSocket> openBeside(const NetSocket& neighbour);
 
    private:
 	class Socket;

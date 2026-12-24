@@ -17,6 +17,7 @@
 #include "../identity/BanList.h"
 #include "../identity/IdentityProvider.h"
 #include "../recording/SessionRecording.h"
+#include "../rpc/CallLimiter.h"
 #include "../socket/NetSimulator.h"
 #include "../socket/NetSocket.h"
 #include "KnownServers.h"
@@ -77,6 +78,8 @@ class NetSession {
 			PeerLost,
 			/** A lost player is back, under the same id. `text` is the name. */
 			PeerReturned,
+			/** The host gives notice to everybody; see announce(). */
+			Notice,
 		};
 		Kind kind = Kind::Disconnected;
 		uint32_t peerId = 0;
@@ -234,6 +237,17 @@ class NetSession {
 	/** Host only: removes a player. The reason is shown to that player. */
 	void kick(uint32_t peerId, const std::string& reason);
 
+	/**
+	 * Host only: shows a notice to every player, the host included.
+	 * @param text One line of at most 500 bytes.
+	 * @throws std::logic_error unless hosting.
+	 * @throws std::invalid_argument for an empty, long, or malformed text.
+	 */
+	void announce(const std::string& text);
+
+	/** Network address of a peer, or a blank one for the absent. */
+	NetEndpoint peerEndpoint(uint32_t peerId) const;
+
 	void setMessageHandler(MessageHandler handler) {
 		m_handler = std::move(handler);
 	}
@@ -369,6 +383,9 @@ class NetSession {
 	static void sortOutcomes(Peer& peer);
 	void openSocket(const std::string& bindAddress, uint16_t port);
 	void receiveDatagrams(double nowSeconds);
+	/** Describes this server to somebody without a connection. */
+	void answerQuestion(
+			const NetEndpoint& from, const uint8_t* data, size_t size, double nowSeconds);
 	/** Repeats what the recorded machine received in this frame. */
 	void receiveRecorded(double nowSeconds);
 	/** Notes the measured delay of a player, on which fair hits depend. */
@@ -454,6 +471,7 @@ class NetSession {
 	uint32_t m_nextPeerId = 1;
 	std::optional<Verification> m_verification;
 	std::unique_ptr<BanList> m_bans;
+	CallLimiter m_answerLimit{1.0};
 	/** Identity of the host's own player. */
 	std::string m_hostPlayerId;
 	std::vector<LocalMessage> m_localMessages;

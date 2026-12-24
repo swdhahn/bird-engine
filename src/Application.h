@@ -38,6 +38,7 @@ class ReplicationSystem;
 class LocalPlaytest;
 class NetworkStatsPanel;
 class NetworkSystem;
+class ServerConsole;
 struct ApplicationConfig;
 
 /**
@@ -96,6 +97,9 @@ class Application {
 
 	/** True without a window, renderer, or UI, as on a dedicated server. */
 	bool isHeadless() const;
+
+	/** The multiplayer system, which holds everything below. @throws std::logic_error before start(). */
+	NetworkSystem& getNetworkSystem();
 
 	/** The multiplayer session; offline until it hosts or joins. Valid after start(). */
 	BIRD_NO_EXPORT NetSession& getNetSession();
@@ -255,6 +259,8 @@ class Application {
 	_own<NetworkSystem> m_networkSystem;
 	_own<LocalPlaytest> m_playtest;
 	_own<NetworkStatsPanel> m_networkStats;
+	/** Dedicated servers only. */
+	_own<ServerConsole> m_console;
 	_own<PhysicsServer> m_physicsServer;
 	_own<NavServer> m_navServer;
 	FixedStepClock m_physicsClock;

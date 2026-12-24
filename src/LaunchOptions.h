@@ -16,6 +16,8 @@ struct LaunchOptions {
 	std::string resourceDirectory;
 	/** Settings file of a dedicated server. */
 	std::optional<std::string> serverSettingsFile;
+	/** Settings file of a list service, which runs without an application. */
+	std::optional<std::string> directorySettingsFile;
 	/** Server to join. Its password is still to be read from one of the sources below. */
 	std::optional<JoinSettings> join;
 	/** File that holds the password. Never the password itself: others can read arguments. */

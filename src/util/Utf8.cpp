@@ -111,6 +111,14 @@ size_t previous(const std::string& text, size_t index) {
 	return probe == index ? start : index - 1;
 }
 
+bool isPrintable(const std::string& text, size_t maxBytes) {
+	return !text.empty() && text.size() <= maxBytes && isValid(text) &&
+		   std::none_of(text.begin(), text.end(), [](char character) {
+			   const auto byte = static_cast<unsigned char>(character);
+			   return byte < 0x20 || byte == 0x7f;
+		   });
+}
+
 size_t truncationPoint(const std::string& text, size_t maxBytes) {
 	if (maxBytes >= text.size()) return text.size();
 	size_t index = 0;

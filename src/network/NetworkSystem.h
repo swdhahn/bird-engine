@@ -1,6 +1,10 @@
 #ifndef BIRD_NETWORK_NETWORKSYSTEM_H
 #define BIRD_NETWORK_NETWORKSYSTEM_H
 
+#include <memory>
+
+#include "discovery/ServerAnnouncer.h"
+#include "discovery/ServerBrowser.h"
 #include "level/LevelSystem.h"
 #include "replication/ReplicationSystem.h"
 #include "rpc/RemoteCalls.h"
@@ -21,8 +25,11 @@ class EventBus;
  * - `net.connected`: `peerId`, `scene`. This client was admitted.
  * - `net.disconnected`: `reason`. An admitted client lost its session.
  * - `net.failed`: `reason`. A join ended before admission.
- * - `net.peer_joined`: `peerId`, `name`.
- * - `net.peer_left`: `peerId`, `reason`.
+ * - `net.peer_joined`: `peerId`, `name`, `playerId`.
+ * - `net.peer_lost`: `peerId`, `reason`. The place is held for a while.
+ * - `net.peer_returned`: `peerId`, `name`.
+ * - `net.peer_left`: `peerId`, `reason`, `playerId`.
+ * - `net.notice`: `text`. The host addresses everybody.
  *
  * LevelSystem adds the events of level changes.
  */
@@ -44,6 +51,18 @@ class NetworkSystem {
 	}
 	LevelSystem& levels() {
 		return m_levels;
+	}
+
+	/**
+	 * Begins a search for servers, in place of an earlier one.
+	 * @throws As ServerBrowser.
+	 */
+	void search(const ServerSearch& search) {
+		m_browser = std::make_unique<ServerBrowser>(search);
+	}
+	/** The latest search, or null. */
+	const ServerBrowser* browser() const {
+		return m_browser.get();
 	}
 
 	/** Root scene for spawned objects and levels. Null before one exists. */
@@ -75,6 +94,8 @@ class NetworkSystem {
 	ReplicationSystem m_replication{m_session};
 	RemoteCalls m_calls{m_session, m_replication};
 	LevelSystem m_levels{m_session, m_replication, m_events};
+	ServerAnnouncer m_announcer{m_session};
+	std::unique_ptr<ServerBrowser> m_browser;
 	double m_nextTransmit = 0.0;
 };
 

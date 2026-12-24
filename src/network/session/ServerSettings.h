@@ -67,11 +67,28 @@ struct ServerSettings {
 	 */
 	float reconnectSeconds = 60.0f;
 
+	/**
+	 * Whether the server describes itself to anybody who asks, and so appears
+	 * in searches of the local network. Silent otherwise.
+	 */
+	bool publicListing = false;
+	/**
+	 * Service that lists this server for players everywhere, as `host[:port]`;
+	 * see ServerDirectory. Requires `publicListing`.
+	 */
+	std::string directory;
+	/** Engine-internal, never stored: visitors learn nothing about one another. */
+	bool hidesPlayers = false;
+
 	/** Replaces the password. Empty removes the password. Takes tens of milliseconds. */
 	void setPassword(const std::string& password);
 
-	/** Parses a settings document. @throws std::invalid_argument on a bad field. */
-	static ServerSettings fromJson(const std::string& text);
+	/**
+	 * Parses a settings document.
+	 * @param defaultPort Applies when the document names none.
+	 * @throws std::invalid_argument on a bad field.
+	 */
+	static ServerSettings fromJson(const std::string& text, uint16_t defaultPort = 7777);
 
 	/** Writes a pretty JSON document. */
 	std::string toJson() const;
@@ -80,10 +97,11 @@ struct ServerSettings {
 	 * Reads a settings file. Without an `identityFile`, the key is kept beside
 	 * the settings: `server.json` uses `server.key`. Likewise, bans without a
 	 * `banFile` go to `server.bans.json`.
+	 * @param defaultPort Applies when the document names none.
 	 * @throws std::runtime_error when the file cannot be read.
 	 * @throws std::invalid_argument when the document is invalid.
 	 */
-	static ServerSettings loadFile(const std::string& path);
+	static ServerSettings loadFile(const std::string& path, uint16_t defaultPort = 7777);
 
 	/** Writes this document. @throws std::runtime_error when the file cannot be written. */
 	void saveFile(const std::string& path) const;

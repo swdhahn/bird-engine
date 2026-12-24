@@ -128,6 +128,8 @@ set(BIRD_FILES
     src/LaunchOptions.h
     src/PasswordInput.cpp
     src/PasswordInput.h
+    src/ServerConsole.cpp
+    src/ServerConsole.h
     src/util/ResourceManager.cpp
     src/util/ResourceManager.h
     src/util/Utf8.cpp
@@ -197,10 +199,10 @@ if(APPLE)
            "-framework CoreFoundation")
 elseif(WIN32)
   if(MSVC)
-    target_link_libraries(Bird_core PUBLIC user32 kernel32 opengl32 dbghelp ws2_32)
+    target_link_libraries(Bird_core PUBLIC user32 kernel32 opengl32 dbghelp ws2_32 iphlpapi)
     set_target_properties(Bird_core PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS TRUE)
   else()
-    target_link_libraries(Bird_core PUBLIC -luser32 -lkernel32 -lopengl32 -ldbghelp -lws2_32)
+    target_link_libraries(Bird_core PUBLIC -luser32 -lkernel32 -lopengl32 -ldbghelp -lws2_32 -liphlpapi)
 
   endif()
 elseif(UNIX AND NOT APPLE AND NOT ANDROID)

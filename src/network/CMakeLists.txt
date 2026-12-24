@@ -8,6 +8,8 @@ add_library(
   NetworkSystem.cpp
   socket/NetEndpoint.h
   socket/NetSocket.h
+  socket/HostAddress.h
+  socket/HostAddress.cpp
   socket/UdpSocket.h
   socket/UdpSocket.cpp
   socket/SpscRing.h
@@ -48,6 +50,17 @@ add_library(
   replication/PredictedMotion.cpp
   replication/ReplicationSystem.h
   replication/ReplicationSystem.cpp
+  discovery/ServerQuery.h
+  discovery/ServerQuery.cpp
+  discovery/LocalNetworks.h
+  discovery/LocalNetworks.cpp
+  discovery/DirectoryProtocol.h
+  discovery/ServerDirectory.h
+  discovery/ServerDirectory.cpp
+  discovery/ServerAnnouncer.h
+  discovery/ServerAnnouncer.cpp
+  discovery/ServerBrowser.h
+  discovery/ServerBrowser.cpp
   identity/IdentityProvider.h
   identity/DeviceIdentity.h
   identity/DeviceIdentity.cpp
@@ -78,7 +91,7 @@ add_library(
 target_link_libraries(network PRIVATE glm bird_sodium)
 set_target_properties(network PROPERTIES POSITION_INDEPENDENT_CODE TRUE)
 if(WIN32)
-  target_link_libraries(network PUBLIC ws2_32)
+  target_link_libraries(network PUBLIC ws2_32 iphlpapi)
 endif()
 if(MSVC)
   set_target_properties(network PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS TRUE)

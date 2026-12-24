@@ -1,7 +1,8 @@
 #include "LaunchOptions.h"
 
-#include <charconv>
 #include <stdexcept>
+
+#include "network/socket/HostAddress.h"
 
 namespace bird {
 namespace {
@@ -9,43 +10,14 @@ namespace {
 /** Keys pinned by `--connect`, beside the logs in the working directory. */
 constexpr const char* kKnownServersFile = "known_servers.txt";
 
-uint16_t parsePort(const std::string& text) {
-	unsigned value = 0;
-	const char* end = text.data() + text.size();
-	const auto [stopped, error] = std::from_chars(text.data(), end, value);
-	if (error != std::errc() || stopped != end || value == 0 || value > 65535) {
-		throw std::invalid_argument("invalid port '" + text + "'");
-	}
-	return static_cast<uint16_t>(value);
-}
-
-/** Accepts `host`, `host:port`, `[v6]`, `[v6]:port`, and a bare IPv6 address. */
-void parseAddress(const std::string& text, JoinSettings& join) {
-	const std::invalid_argument invalid("invalid address '" + text + "'");
-	std::string rest;
-	if (!text.empty() && text.front() == '[') {
-		const size_t close = text.find(']');
-		if (close == std::string::npos) throw invalid;
-		join.host = text.substr(1, close - 1);
-		rest = text.substr(close + 1);
-		if (!rest.empty() && rest.front() != ':') throw invalid;
-	} else {
-		const size_t colon = text.find(':');
-		const bool hasPort = colon != std::string::npos && colon == text.rfind(':');
-		join.host = hasPort ? text.substr(0, colon) : text;
-		if (hasPort) rest = text.substr(colon);
-	}
-	if (join.host.empty()) throw invalid;
-	if (!rest.empty()) join.port = parsePort(rest.substr(1));
-}
-
 }  // namespace
 
 const char* LaunchOptions::usage() {
 	return "Usage: Bird <app_library | script.dart | script.dill> [resource_directory] "
 		   "[--server settings.json | --connect host[:port] [--name player] [--game-id id] "
 		   "[--fingerprint key] [--temporary-identity] [--ask-password | --password-file file] | "
-		   "--replay recording] [--record recording]";
+		   "--replay recording] [--record recording]\n"
+		   "       Bird --directory settings.json";
 }
 
 LaunchOptions LaunchOptions::parse(const std::vector<std::string>& arguments) {
@@ -72,7 +44,8 @@ LaunchOptions LaunchOptions::parse(const std::vector<std::string>& arguments) {
 		const bool known = argument == "--server" || argument == "--connect" ||
 						   argument == "--name" || argument == "--game-id" ||
 						   argument == "--password-file" || argument == "--fingerprint" ||
-						   argument == "--record" || argument == "--replay";
+						   argument == "--record" || argument == "--replay" ||
+						   argument == "--directory";
 		if (!known) throw std::invalid_argument("unknown option " + argument);
 		if (index + 1 == arguments.size() || arguments[index + 1].empty()) {
 			throw std::invalid_argument(argument + " needs a value");
@@ -81,7 +54,9 @@ LaunchOptions LaunchOptions::parse(const std::vector<std::string>& arguments) {
 		if (argument == "--server") {
 			options.serverSettingsFile = value;
 		} else if (argument == "--connect") {
-			parseAddress(value, join);
+			const HostAddress address = HostAddress::parse(value, join.port);
+			join.host = address.host;
+			join.port = address.port;
 			connect = true;
 		} else if (argument == "--password-file") {
 			options.passwordFile = value;
@@ -89,6 +64,8 @@ LaunchOptions LaunchOptions::parse(const std::vector<std::string>& arguments) {
 			options.recordingFile = value;
 		} else if (argument == "--replay") {
 			options.replayFile = value;
+		} else if (argument == "--directory") {
+			options.directorySettingsFile = value;
 		} else if (argument == "--fingerprint") {
 			join.fingerprint = value;
 			// The invitation proves who the server is, so nothing needs remembering.
@@ -97,6 +74,12 @@ LaunchOptions LaunchOptions::parse(const std::vector<std::string>& arguments) {
 			(argument == "--name" ? join.playerName : join.gameId) = value;
 			describesPlayer = true;
 		}
+	}
+	if (options.directorySettingsFile) {
+		if (arguments.size() != 2) {
+			throw std::invalid_argument("--directory excludes everything else");
+		}
+		return options;
 	}
 	if (positional.empty()) throw std::invalid_argument("no application given");
 	if (positional.size() > 2) {

@@ -164,3 +164,34 @@ TEST_F(DartNetwork, ScriptsEstablishIdentities) {
 	run(1.0);
 	EXPECT_EQ(client->ending, "identity not verified");
 }
+
+TEST_F(DartNetwork, ScriptsFindServers) {
+	ServerSettings settings;
+	settings.name = "Arena";
+	settings.scene = "desert";
+	settings.gameId = "dart-search";
+	settings.bindAddress = "127.0.0.1";
+	settings.port = 0;
+	settings.publicListing = true;
+	settings.setPassword("secret");
+	NetSession server;	// a real socket, since the search opens one as well
+	server.host(settings);
+	_setDartNetwork(&client->system);
+	const auto port = static_cast<uintptr_t>(server.localEndpoint().port);
+	ASSERT_TRUE(dart.invokeTopLevelPtr("findServers", reinterpret_cast<void*>(port)));
+	for (int frame = 0; frame < 400 && client->ending.empty(); frame++) {
+		_setDartNetwork(&client->system);
+		client->system.receive(now);
+		client->events.dispatchQueued();
+		server.poll(now);
+		server.flush(now);
+		dart.pumpMessages();
+		now += 0.005;
+		std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		if (client->system.browser()->finished()) client->ending = "finished";
+	}
+	EXPECT_EQ(client->ending, "finished");
+	std::this_thread::sleep_for(std::chrono::milliseconds(80));
+	dart.pumpMessages();
+	EXPECT_TRUE(dart.invokeTopLevelVoid("checkServers")) << dart.lastError();
+}

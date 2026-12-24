@@ -12,18 +12,56 @@ import 'generated/scene.dart';
 import 'generated/world_object.dart';
 import 'identity_provider.dart';
 import 'net_types.dart';
+import 'server_listing.dart';
 
 typedef _Handle = ffi.Pointer<ffi.Void>;
 typedef _Text = ffi.Pointer<Utf8>;
 typedef _Bytes = ffi.Pointer<ffi.Uint8>;
+
+final class _NativeServer extends ffi.Struct {
+  external _Text name;
+  external _Text level;
+  external _Text address;
+  external _Text fingerprint;
+  @ffi.Double()
+  external double delaySeconds;
+  @ffi.Int32()
+  external int port;
+  @ffi.Int32()
+  external int players;
+  @ffi.Int32()
+  external int maxPlayers;
+  @ffi.Bool()
+  external bool passwordRequired;
+  @ffi.Bool()
+  external bool nearby;
+}
 typedef _Values = ffi.Pointer<NativeNetValue>;
 
 late final _host = b.nativeLib.lookupFunction<
     ffi.Void Function(_Text, _Text, _Text, ffi.Int32, ffi.Int32, ffi.Float,
         _Text, _Text, _Text, _Text, ffi.Float, ffi.Float, _Text, ffi.Bool,
-        _Text, ffi.Float),
+        _Text, ffi.Float, ffi.Bool, _Text),
     void Function(_Text, _Text, _Text, int, int, double, _Text, _Text, _Text,
-        _Text, double, double, _Text, bool, _Text, double)>('bird_net_host');
+        _Text, double, double, _Text, bool, _Text, double, bool,
+        _Text)>('bird_net_host');
+late final _search = b.nativeLib.lookupFunction<
+    ffi.Void Function(
+        _Text, ffi.Bool, ffi.Int32, _Text, _Text, _Text, ffi.Double),
+    void Function(
+        _Text, bool, int, _Text, _Text, _Text, double)>('bird_net_search');
+late final _searchResult = b.nativeLib
+    .lookupFunction<ffi.Int32 Function(), int Function()>(
+        'bird_net_search_result');
+late final _searchProblem = b.nativeLib
+    .lookupFunction<_Text Function(), _Text Function()>(
+        'bird_net_search_problem');
+late final _foundServer = b.nativeLib.lookupFunction<
+    ffi.Void Function(ffi.Int32, ffi.Pointer<_NativeServer>),
+    void Function(int, ffi.Pointer<_NativeServer>)>('bird_net_found_server');
+late final _announce = b.nativeLib
+    .lookupFunction<ffi.Void Function(_Text), void Function(_Text)>(
+        'bird_net_announce');
 late final _join = b.nativeLib.lookupFunction<
     ffi.Void Function(
         _Text, ffi.Int32, _Text, _Text, _Text, _Text, _Text, _Text),
@@ -239,11 +277,13 @@ class NetCall {
 /// (`peerId`, `name`, `playerId`), and `net.peer_left` (`peerId`, `reason`,
 /// `playerId`). When a link fails, `net.peer_lost` (`peerId`, `reason`) occurs
 /// instead, followed by `net.peer_returned` (`peerId`, `name`) or, once the
-/// time to return is over, by `net.peer_left`.
+/// time to return is over, by `net.peer_left`. `net.notice` (`text`) carries a
+/// message of the host to everybody; see [Net.announce].
 abstract final class Net {
   static final List<NetCall> _calls = [];
   static final List<void Function(Scene level)> _levels = [];
   static final List<IdentityProvider> _identityProviders = [];
+  static int _searches = 0;
 
   /// Accepts players on UDP [port]. This machine becomes peer 0.
   ///
@@ -262,6 +302,10 @@ abstract final class Net {
   ///
   /// A player whose link fails keeps their place, objects, and peer id for
   /// [reconnectSeconds]; 0 ends all three at once.
+  ///
+  /// A server with [publicListing] answers searches of the local network. The
+  /// service at [directory], as `host[:port]`, also lists it for players
+  /// everywhere; see [findServers].
   static void host({
     String name = 'Bird Server',
     String playerName = 'Host',
@@ -279,6 +323,8 @@ abstract final class Net {
     bool allowGuests = false,
     String banFile = 'server.bans.json',
     double reconnectSeconds = 60.0,
+    bool publicListing = false,
+    String directory = '',
   }) {
     using((arena) => _withSecret(password, arena, (secret) {
           _Text text(String value) => value.toNativeUtf8(allocator: arena);
@@ -298,7 +344,9 @@ abstract final class Net {
               text(identityProviders.join('\n')),
               allowGuests,
               text(banFile),
-              reconnectSeconds));
+              reconnectSeconds,
+              publicListing,
+              text(directory)));
         }));
   }
 
@@ -329,6 +377,78 @@ abstract final class Net {
               text(identityProvider)));
         }));
   }
+
+  /// Finds servers of the game [gameId], the quickest first.
+  ///
+  /// Asks the local network when [nearby] is set, there the eight ports from
+  /// [nearbyPort] on, and the list service at [directory], if any. That
+  /// service proves itself with [directoryKey], or with the key pinned in
+  /// [knownServersFile] on an earlier visit. Every server found has answered
+  /// just now and proved its key.
+  ///
+  /// The future ends with a [StateError] when a second search replaces this
+  /// one, or when nothing was found and the list service failed.
+  static Future<List<ServerListing>> findServers({
+    String gameId = '',
+    bool nearby = true,
+    int nearbyPort = 7777,
+    String directory = '',
+    String directoryKey = '',
+    String knownServersFile = 'known_servers.txt',
+    Duration duration = const Duration(seconds: 2),
+  }) async {
+    using((arena) {
+      _Text text(String value) => value.toNativeUtf8(allocator: arena);
+      _checked(() => _search(
+          text(gameId),
+          nearby,
+          nearbyPort,
+          text(directory),
+          text(directoryKey),
+          text(knownServersFile),
+          duration.inMicroseconds / Duration.microsecondsPerSecond));
+    });
+    final search = ++_searches;
+    var count = -1;
+    while (count < 0) {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      if (search != _searches) throw StateError('replaced by another search');
+      count = _checked(_searchResult);
+    }
+    final problem = _checked(_searchProblem).toDartString();
+    if (problem.isNotEmpty) {
+      if (count == 0) throw StateError('list service: $problem');
+      BirdLog.warn('Net', 'List service: $problem');
+    }
+    return using((arena) {
+      final found = arena<_NativeServer>();
+      return [
+        for (var index = 0; index < count; index++) _listing(index, found)
+      ];
+    });
+  }
+
+  static ServerListing _listing(int index, ffi.Pointer<_NativeServer> found) {
+    _checked(() => _foundServer(index, found));
+    final server = found.ref;
+    return ServerListing(
+      name: server.name.toDartString(),
+      level: server.level.toDartString(),
+      address: server.address.toDartString(),
+      port: server.port,
+      fingerprint: server.fingerprint.toDartString(),
+      delay: Duration(microseconds: (server.delaySeconds * 1e6).round()),
+      players: server.players,
+      maxPlayers: server.maxPlayers,
+      passwordRequired: server.passwordRequired,
+      nearby: server.nearby,
+    );
+  }
+
+  /// Host only: shows [text], one line of at most 500 bytes, to every player.
+  /// Each machine, the host included, receives `net.notice`.
+  static void announce(String text) => using((arena) =>
+      _checked(() => _announce(text.toNativeUtf8(allocator: arena))));
 
   /// Joins the latest server again, after `net.disconnected`. While the server
   /// still holds this player's place, everything continues where it stopped.

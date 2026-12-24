@@ -182,6 +182,19 @@ TEST(ServerSettings, ChecksIdentityAndReturn) {
 	}
 }
 
+TEST(ServerSettings, AppearsInPublicOnlyOnRequest) {
+	const ServerSettings ordinary = ServerSettings::fromJson("{}", 7778);
+	EXPECT_FALSE(ordinary.publicListing);
+	EXPECT_TRUE(ordinary.directory.empty());
+	EXPECT_EQ(ordinary.port, 7778);
+	const ServerSettings listed = ServerSettings::fromJson(ServerSettings::fromJson(
+			R"({"publicListing": true, "directory": "list.example"})").toJson());
+	EXPECT_TRUE(listed.publicListing);
+	EXPECT_EQ(listed.directory, "list.example");
+	EXPECT_THROW(ServerSettings::fromJson(R"({"publicListing": 1})"), std::invalid_argument);
+	EXPECT_THROW(ServerSettings::fromJson(R"({"directory": 1})"), std::invalid_argument);
+}
+
 TEST(ServerSettings, ChecksVisibilityAndRewind) {
 	const ServerSettings settings =
 			ServerSettings::fromJson(R"({"viewDistance": 80, "maxRewind": 0.2})");

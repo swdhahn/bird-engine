@@ -17,7 +17,7 @@ static_assert(crypto_kem_xwing_PUBLICKEYBYTES == kPublicKeyBytes, "X-Wing public
 static_assert(crypto_kem_xwing_CIPHERTEXTBYTES == kCiphertextBytes, "X-Wing ciphertext size");
 static_assert(crypto_kem_xwing_SECRETKEYBYTES == 32, "X-Wing secret key size");
 static_assert(crypto_kem_xwing_SHAREDSECRETBYTES == 32, "X-Wing shared secret size");
-static_assert(SecureChannel::kPacketKind == 5, "kinds 1 to 4 and 6 belong to the handshake");
+static_assert(SecureChannel::kPacketKind == 5, "kinds 1 to 4 and 6 belong to the handshake; 7 and 8 to ServerQuery");
 
 enum class Kind : uint8_t {
 	Hello = 1,
