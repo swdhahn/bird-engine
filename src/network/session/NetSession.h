@@ -55,7 +55,10 @@ class NetSession {
 		enum class Kind {
 			/** Client: the server admitted this player. `text` is the scene path. */
 			Connected,
-			/** Client: the session ended or never began. `text` is the reason. */
+			/**
+			 * Client: the session ended or never began. `text` is the reason.
+			 * `peerId` is the id this player held, or 0 when never admitted.
+			 */
 			Disconnected,
 			/** Another player is present. `text` is the name. */
 			PeerJoined,
@@ -213,6 +216,7 @@ class NetSession {
 	void endClientSession(const std::string& reason);
 	void sendFarewells();
 	void reset();
+	void wipeJoinPassword();
 
 	std::unique_ptr<NetSocket> m_ownedSocket;
 	NetSocket* m_injectedSocket = nullptr;

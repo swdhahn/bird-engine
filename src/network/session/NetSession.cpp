@@ -98,6 +98,27 @@ std::future<NetEndpoint> resolveLater(const std::string& host, uint16_t port) {
 	return future;
 }
 
+/**
+ * Verifies on a detached worker. Unlike the future of std::async, this one
+ * does not block when discarded, so closing a session never waits for Argon2id.
+ */
+std::future<bool> verifyLater(std::string hash, std::string password) {
+	std::promise<bool> promise;
+	std::future<bool> future = promise.get_future();
+	std::thread([hash = std::move(hash), password = std::move(password),
+						promise = std::move(promise)]() mutable {
+		try {
+			const bool correct = verifyPassword(hash, password);
+			wipeMemory(password.data(), password.size());
+			promise.set_value(correct);
+		} catch (...) {
+			wipeMemory(password.data(), password.size());
+			promise.set_exception(std::current_exception());
+		}
+	}).detach();
+	return future;
+}
+
 template <typename T>
 bool ready(const std::future<T>& future) {
 	return future.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
@@ -356,12 +377,7 @@ void NetSession::advanceVerification(double nowSeconds) {
 		if (peer->state != PeerState::AwaitingPassword) continue;
 		Verification verification;
 		verification.peerId = id;
-		verification.result = std::async(std::launch::async,
-				[hash = m_settings.passwordHash, password = std::move(peer->password)]() mutable {
-					const bool correct = verifyPassword(hash, password);
-					wipeMemory(password.data(), password.size());
-					return correct;
-				});
+		verification.result = verifyLater(m_settings.passwordHash, std::move(peer->password));
 		m_verification = std::move(verification);
 		return;
 	}
@@ -535,6 +551,10 @@ void NetSession::finishHandshake(double nowSeconds) {
 	login.str16(m_join.password);
 	login.str16(m_join.gameId);
 	sendReliable(*server.connection, login);
+	wipeJoinPassword();
+}
+
+void NetSession::wipeJoinPassword() {
 	wipeMemory(m_join.password.data(), m_join.password.size());
 	m_join.password.clear();
 }
@@ -664,11 +684,13 @@ void NetSession::close() {
 }
 
 void NetSession::endClientSession(const std::string& reason) {
+	const uint32_t heldId = m_localPeerId;	// reset() clears it
 	reset();
-	m_events.push_back({Event::Kind::Disconnected, m_localPeerId, reason});
+	m_events.push_back({Event::Kind::Disconnected, heldId, reason});
 }
 
 void NetSession::reset() {
+	wipeJoinPassword();	 // a join that fails early never sent it
 	m_peers.clear();
 	m_peerByEndpoint.clear();
 	m_roster.clear();

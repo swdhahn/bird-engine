@@ -5,6 +5,8 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <new>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -224,6 +226,52 @@ TEST(NetSession, ChecksPasswordsWithoutBlocking) {
 	world.run(5.0, true);
 	EXPECT_TRUE(right.session.active());
 	EXPECT_TRUE(wrong.saw(Kind::Disconnected, "wrong password"));
+}
+
+TEST(NetSession, ClosingDoesNotWaitForAPasswordCheck) {
+	using Clock = std::chrono::steady_clock;
+	World world;
+	world.settings.setPassword("secret");
+	const auto hashing = Clock::now();
+	EXPECT_TRUE(verifyPassword(world.settings.passwordHash, "secret"));
+	const auto oneCheck = Clock::now() - hashing;
+
+	world.host().session.host(world.settings);
+	Node& client = world.addClient();
+	JoinSettings join = world.joinSettings("Ada");
+	join.password = "secret";
+	client.session.join(join);
+	// Stops in the frame after the login arrived, with the check just begun.
+	while (client.session.stats(kHostPeerId) == std::nullopt) world.run(1.0 / 60.0);
+	world.run(3.0 / 60.0);
+	ASSERT_FALSE(client.session.active());
+	const auto closing = Clock::now();
+	world.host().session.close();
+	EXPECT_LT(Clock::now() - closing, oneCheck / 2);
+}
+
+TEST(NetSession, AFailedJoinForgetsThePassword) {
+	const std::string password = "tr0ub4dor";  // short enough to live inside std::string
+	MemoryHub hub;
+	const std::unique_ptr<NetSocket> socket = hub.open();
+	alignas(NetSession) unsigned char storage[sizeof(NetSession)] = {};
+	const auto holdsPassword = [&] {
+		const std::string bytes(reinterpret_cast<const char*>(storage), sizeof(storage));
+		return bytes.find(password) != std::string::npos;
+	};
+	auto* session = new (storage) NetSession(*socket);
+	JoinSettings join;
+	join.host = "::1";
+	join.port = 9;	// nobody answers
+	join.password = password;
+	join.timeoutSeconds = 1.0f;
+	session->join(join);
+	session->poll(0.0);
+	EXPECT_TRUE(holdsPassword());
+	session->poll(2.0);
+	EXPECT_EQ(session->role(), NetRole::Offline);
+	EXPECT_FALSE(holdsPassword());
+	session->~NetSession();
 }
 
 TEST(NetSession, PinsTheServerIdentity) {
