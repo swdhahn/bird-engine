@@ -94,9 +94,15 @@ PoseNode (StateMachine / BlendTrees / Clips)
 
 `BuildTools` imports models through Assimp, so any format Assimp reads is supported. When a model has bones, it is imported without `aiProcess_PreTransformVertices` (which would discard the hierarchy), and `<model>.skel.bird` is written alongside the usual mesh bake. The file holds the skeleton (bones, animated nodes and all ancestors, so armature transforms survive), every clip (converted from ticks to seconds), and per-mesh skin streams (four strongest influences, renormalized). The reader validates every count and index and throws on malformed files.
 
+`libs/patches/assimp-fbx.cmake` corrects how Assimp reads FBX files, which matters most for skinned models:
+
+* **Names.** FBX names may repeat; Synty calls both thumbs `Thumb_01`. The first joint keeps the name and later ones become `<parent>/<name>`, so bones, weights and channels reach the right joint.
+* **Curves.** Cubic curves are evaluated and sampled at 30 Hz. Unpatched, Assimp joins their sparse keys with straight lines. Tangent bias and TCB parameters are ignored.
+* **Pre- and post-rotations** are folded into their joint. Unpatched, Assimp gives each a joint of its own, and characters exceed the 256-joint limit.
+
 Known limitations:
 
-* Assimp 5.3 does not report per-key interpolation, so clips import as linear.
+* The importer does not read per-key interpolation, so clips import as linear.
 * Static meshes inside a skinned file are not pre-transformed.
 
 ### GPU skinning

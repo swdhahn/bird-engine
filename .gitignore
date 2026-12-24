@@ -1,5 +1,6 @@
 libs/*
 !libs/CMakeLists.txt
+!libs/patches/
 cmake-build-debug/
 cmake-build-release/
 
