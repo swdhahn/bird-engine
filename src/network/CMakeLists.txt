@@ -46,6 +46,8 @@ add_library(
   replication/InterestGrid.cpp
   replication/InputQueue.h
   replication/InputQueue.cpp
+  replication/PredictedBody.h
+  replication/PredictedBody.cpp
   replication/PredictedMotion.h
   replication/PredictedMotion.cpp
   replication/ReplicationSystem.h
@@ -76,6 +78,8 @@ add_library(
   recording/SessionRecording.cpp
   session/NetClock.h
   session/NetClock.cpp
+  session/FileLock.h
+  session/FileLock.cpp
   session/KnownServers.h
   session/KnownServers.cpp
   session/ServerSettings.h

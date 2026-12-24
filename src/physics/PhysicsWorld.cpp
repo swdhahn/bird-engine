@@ -216,6 +216,7 @@ PhysicsWorld::PhysicsWorld(PhysicsServer& server, const PhysicsWorldSettings& se
 PhysicsWorld::~PhysicsWorld() {
 	m_impl->joints.clear();	 // removes constraints while the system lives
 	// Bodies are freed with the PhysicsSystem; components just let go.
+	for (VehicleComponent* vehicle : m_impl->vehicles) vehicle->_forgetWorld();
 	for (RigidBodyComponent* body : m_impl->bodies) body->_forgetWorld();
 	// Characters release their CharacterVirtual (and inner body) now, while
 	// the PhysicsSystem still exists.
@@ -236,7 +237,9 @@ void PhysicsWorld::step(float fixedDelta) {
 	PhysicsWorldImpl& impl = *m_impl;
 
 	for (RigidBodyComponent* body : impl.bodies) body->_preStep(fixedDelta);
-	impl.interpolants.clear();
+	for (VehicleComponent* vehicle : impl.vehicles) vehicle->_preStep();
+	impl.moved.clear();
+	impl.stepCount++;
 	for (CharacterControllerComponent* character : impl.characters) {
 		character->_step(fixedDelta);
 	}
@@ -258,13 +261,8 @@ void PhysicsWorld::step(float fixedDelta) {
 		JPH::RVec3 position;
 		JPH::Quat rotation;
 		bodies.GetPositionAndRotation(id, position, rotation);
-		WorldObject* object = body->world_object();
-		const WorldVector3 before = object->getWorldPosition();
-		const Quaternion beforeRotation = object->getWorldRotation();
 		body->_writeBack(toBirdWorld(position), toBird(rotation));
-		impl.interpolants.push_back({id.GetIndexAndSequenceNumber(), before,
-									 object->getWorldPosition(), beforeRotation,
-									 object->getWorldRotation(), object->getTransformRevision()});
+		impl.moved.push_back(id.GetIndexAndSequenceNumber());
 	}
 
 	m_stepping = false;
@@ -676,16 +674,8 @@ void PhysicsWorld::interpolate(float alpha) {
 	PhysicsWorldImpl& impl = *m_impl;
 	_setInterpolationAlpha(alpha);
 	for (CharacterControllerComponent* character : impl.characters) character->_interpolate();
-	for (const auto& pose : impl.interpolants) {
-		const Endpoint endpoint = resolve(impl, pose.id);
-		if (!endpoint) continue;
-		WorldObject* object = endpoint.object();
-		if (object->getTransformRevision() != pose.revision) continue;	// moved by the game
-		const WorldVector3 position = glm::mix(pose.previousPosition, pose.position, impl.alpha) +
-									  object->getLocalPosition();
-		const Quaternion rotation =
-			glm::slerp(pose.previousRotation, pose.rotation, impl.alpha) * object->getLocalRotation();
-		object->_setRenderPose(position, rotation);
+	for (const uint32_t id : impl.moved) {
+		if (RigidBodyComponent* body = lookup(impl, id)) body->_interpolate();
 	}
 }
 

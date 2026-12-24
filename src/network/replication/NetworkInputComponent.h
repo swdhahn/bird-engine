@@ -59,9 +59,10 @@ class NetworkInputSource {
  * Typed player input. Add a derived component to a prefab and spawn that
  * prefab with the player's peer id as its owner.
  *
- * When the object also has a CharacterControllerComponent, the owner's machine
- * predicts it: input acts at once, and the host's result later corrects any
- * difference. Without one, the owner sees the host's result after a round trip.
+ * When the object also has a CharacterControllerComponent or a dynamic
+ * RigidBodyComponent, such as a vehicle, the owner's machine predicts it: input
+ * acts at once, and the host's result later corrects any difference. Without
+ * either, the owner sees the host's result after a round trip.
  *
  * @tparam Input Default-constructible, with `void write(BitWriter&) const` and
  *         `bool read(BitReader&)`. read() handles data from strangers: it must
@@ -92,7 +93,8 @@ class PlayerInputComponent : public Component, public NetworkInputSource {
 	 * Acts on one step's input, for example by setting the character's move
 	 * velocity. Runs before physics, on the host and on the owner's machine.
 	 * For a prediction to hold, the result may depend only on the input, the
-	 * character, and the object's rotation. Usually called once per step, but
+	 * character or body (its pose, velocities, and vehicle), and the object's
+	 * rotation. Forces must be applied anew in every step. Usually called once per step, but
 	 * the host occasionally calls it twice, or not at all, to absorb jitter.
 	 */
 	virtual void simulate(const Input& input, float fixedDelta) = 0;

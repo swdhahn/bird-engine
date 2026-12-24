@@ -16,6 +16,7 @@
 #include "../../serialization/PrefabManager.h"
 #include "../wire/NetBuffer.h"
 #include "NetworkIdentityComponent.h"
+#include "PredictedBody.h"
 
 namespace bird {
 namespace {
@@ -47,7 +48,7 @@ constexpr size_t kInputsPerDatagram = 8;
 constexpr unsigned kInputCountBits = 3;
 constexpr unsigned kInputSizeBits = 9;
 static_assert(NetInput::kMaxBytes * 8 < (1u << kInputSizeBits), "input size field");
-/** Without input for this many steps, a character stops walking. */
+/** Without input for this many steps, a character stops and a vehicle brakes. */
 constexpr uint32_t kAbandonedSteps = 15;
 
 void writeDouble(BitWriter& writer, double value) {
@@ -76,34 +77,6 @@ bool copyBits(BitReader& reader, BitWriter& writer, size_t count) {
 		count -= part;
 	}
 	return true;
-}
-
-void writeVector(BitWriter& writer, const Vector3& value) {
-	for (int axis = 0; axis < 3; axis++) writer.f32(value[axis]);
-}
-
-bool readVector(BitReader& reader, Vector3& value) {
-	return reader.f32(value.x) && reader.f32(value.y) && reader.f32(value.z) &&
-		   std::isfinite(value.x + value.y + value.z);
-}
-
-void writeState(BitWriter& writer, const CharacterState& state) {
-	for (int axis = 0; axis < 3; axis++) writeDouble(writer, state.position[axis]);
-	for (int part = 0; part < 4; part++) writer.f32(state.rotation[part]);
-	writeVector(writer, state.velocity);
-	writeVector(writer, state.knockback);
-}
-
-bool readState(BitReader& reader, CharacterState& state) {
-	for (int axis = 0; axis < 3; axis++) {
-		if (!readDouble(reader, state.position[axis])) return false;
-	}
-	for (int part = 0; part < 4; part++) {
-		if (!reader.f32(state.rotation[part])) return false;
-	}
-	const float length = glm::length(state.rotation);
-	return std::fabs(length - 1.0f) < 0.01f && readVector(reader, state.velocity) &&
-		   readVector(reader, state.knockback);
 }
 
 template <typename T>
@@ -144,11 +117,12 @@ bool skipBits(BitReader& reader, size_t count) {
 	return count == 0 || reader.bits(ignored, static_cast<unsigned>(count));
 }
 
-/** The host decides where this object goes; local physics must not. */
+/** The host decides where this object goes; local physics may at most predict it. */
 void followHost(WorldObject& object, bool predicted) {
+	const bool walks = findComponent<CharacterControllerComponent>(object) != nullptr;
 	for (const auto& component : object.getComponents()) {
 		if (auto* body = dynamic_cast<RigidBodyComponent*>(component.get())) {
-			if (body->getMotionType() == MotionType::Dynamic) {
+			if (body->getMotionType() == MotionType::Dynamic && (!predicted || walks)) {
 				body->setMotionType(MotionType::Kinematic);
 			}
 		} else if (auto* character = dynamic_cast<CharacterControllerComponent*>(component.get())) {
@@ -756,8 +730,7 @@ void ReplicationSystem::steerHosted(uint32_t netId, Hosted& entity, float fixedD
 	NetInput taken[InputQueue::kMaxTaken];
 	const size_t count = entity.inputs.take(taken);
 	if (entity.inputs.starvedSteps() == kAbandonedSteps) {
-		auto* character = findComponent<CharacterControllerComponent>(object);
-		if (character != nullptr) character->setMoveVelocity(Vector3(0.0f));
+		if (const auto body = PredictedBody::of(object)) body->release();
 	}
 	for (size_t index = 0; index < count; index++) {
 		bool valid = false;
@@ -800,8 +773,8 @@ void ReplicationSystem::steerMirrored(uint32_t netId, Mirrored& entity, float fi
 	const std::optional<NetInput> sampled = sampleLocal(netId, *input);
 	if (!sampled) return;
 	entity.prediction->begin(*sampled);
-	// Without a character nothing could undo a wrong guess, so the host decides.
-	if (findComponent<CharacterControllerComponent>(object) != nullptr) {
+	// Without a body nothing could undo a wrong guess, so the host decides.
+	if (isPredictable(object)) {
 		apply(*input, *sampled, fixedDelta);
 	}
 }
@@ -811,8 +784,9 @@ void ReplicationSystem::afterStep() {
 		const auto entry = m_mirrored.find(netId);
 		if (entry == m_mirrored.end()) continue;
 		Mirrored& entity = entry->second;
-		auto* character = findComponent<CharacterControllerComponent>(entity.state.object());
-		if (character != nullptr) entity.prediction->finish(*character, m_fixedDelta);
+		if (const auto body = PredictedBody::of(entity.state.object())) {
+			entity.prediction->finish(*body, m_fixedDelta);
+		}
 	}
 }
 
@@ -893,9 +867,8 @@ void ReplicationSystem::sendResult(uint32_t peerId, uint32_t netId, Hosted& enti
 	writer.varU32(netId);
 	writer.bits(m_tick, 32);
 	writer.bits(progress.first, 32);
-	const auto* character = findComponent<CharacterControllerComponent>(entity.state.object());
-	writer.boolean(character != nullptr);
-	if (character != nullptr) writeState(writer, character->saveState());
+	const auto body = PredictedBody::of(entity.state.object());
+	writeState(writer, body ? body->save() : PredictedState());
 	m_session.sendReplication(peerId, NetChannel::Unreliable, buffer, writer.byteCount());
 }
 
@@ -904,11 +877,9 @@ bool ReplicationSystem::receiveResult(const uint8_t* data, size_t size) {
 	uint32_t netId = 0;
 	uint32_t tick = 0;
 	uint32_t sequence = 0;
-	bool hasState = false;
-	CharacterState state;
+	PredictedState state;
 	if (!reader.varU32(netId) || !reader.bits(tick, 32) || !reader.bits(sequence, 32) ||
-			!reader.boolean(hasState) || (hasState && !readState(reader, state)) ||
-			!reader.exhausted()) {
+			!readState(reader, state) || !reader.exhausted()) {
 		return false;
 	}
 	const auto entry = m_mirrored.find(netId);
@@ -917,11 +888,13 @@ bool ReplicationSystem::receiveResult(const uint8_t* data, size_t size) {
 	if (tick <= entity.confirmedTick) return true;	// overtaken by a newer result
 	entity.confirmedTick = tick;
 	WorldObject& object = entity.state.object();
-	auto* character = findComponent<CharacterControllerComponent>(object);
+	const auto body = PredictedBody::of(object);
 	auto* input = findInput(object);
-	if (!hasState || character == nullptr || input == nullptr) {
+	// The host may move the object by other means than this machine.
+	const bool comparable = body && body->save().index() == state.index();
+	if (!comparable || input == nullptr) {
 		entity.prediction->acknowledge(sequence);
-	} else if (entity.prediction->reconcile(sequence, state, *input, *character, m_fixedDelta)) {
+	} else if (entity.prediction->reconcile(sequence, state, *input, *body, m_fixedDelta)) {
 		m_corrections++;
 	}
 	return true;
@@ -1126,7 +1099,7 @@ void ReplicationSystem::present() {
 		entity.motion.discardBefore(m_shownSeconds);
 		if (!entity.motion.sample(m_shownSeconds, pose)) continue;
 		WorldObject& object = entity.state.object();
-		if (entity.prediction && findComponent<CharacterControllerComponent>(object) != nullptr) {
+		if (entity.prediction && isPredictable(object)) {
 			pose.position = object.getWorldPosition();
 			pose.rotation = object.getWorldRotation();
 		}

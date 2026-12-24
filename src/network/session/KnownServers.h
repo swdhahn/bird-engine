@@ -13,7 +13,7 @@ namespace bird {
  * Server keys remembered from earlier visits, as SSH remembers hosts.
  *
  * The file holds one "address fingerprint" pair per line. An empty path keeps
- * the list in memory only.
+ * the list in memory only. Several copies of a game may share one file.
  */
 class KnownServers {
    public:
@@ -24,13 +24,17 @@ class KnownServers {
 
 	/**
 	 * Remembers a key and saves the file.
-	 * @throws NetCryptoError when the file cannot be written.
+	 * @throws NetCryptoError when the file cannot be read or written, or when
+	 *         another program has meanwhile saved a different key for the address.
 	 */
 	void remember(const std::string& address, const ServerPublicKey& key);
 
    private:
+	using Keys = std::map<std::string, ServerPublicKey>;
+	Keys load() const;
+
 	std::string m_path;
-	std::map<std::string, ServerPublicKey> m_keys;
+	Keys m_keys;
 };
 
 }  // namespace bird

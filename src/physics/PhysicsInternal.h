@@ -39,6 +39,9 @@
 #include <Jolt/Physics/Character/CharacterVirtual.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/PhysicsSystem.h>
+#include <Jolt/Physics/StateRecorder.h>
+#include <Jolt/Physics/Vehicle/VehicleConstraint.h>
+#include <Jolt/Physics/Vehicle/WheeledVehicleController.h>
 #include <Jolt/RegisterTypes.h>
 #ifdef JPH_DEBUG_RENDERER
 #include <Jolt/Renderer/DebugRendererSimple.h>
@@ -59,6 +62,7 @@
 #include "Joint.h"
 #include "CharacterControllerComponent.h"
 #include "PhysicsLayers.h"
+#include "VehicleComponent.h"
 
 namespace bird {
 
@@ -278,14 +282,12 @@ struct PhysicsWorldImpl {
 
 	std::vector<std::unique_ptr<Joint>> joints;
 
-	/** A pose before and after the last step, for render interpolation. */
-	struct Interpolant {
-		uint32_t id;
-		Vector3 previousPosition, position;
-		Quaternion previousRotation, rotation;
-		uint64_t revision;	// object revision after the step (edits cancel)
-	};
-	std::vector<Interpolant> interpolants;
+	std::vector<VehicleComponent*> vehicles;
+
+	/** Body IDs moved by the last step, for render interpolation. */
+	std::vector<uint32_t> moved;
+	/** Counts steps, so that bodies know whether the last one moved them. */
+	uint64_t stepCount = 0;
 	float alpha = 1.0f;
 
 	// Static wireframes are cached in a DebugDrawLayer; this version moves on
@@ -374,7 +376,44 @@ struct Joint::Native {
 	JPH::Ref<JPH::TwoBodyConstraint> constraint;
 };
 
-/** Native state of a character controller. */
+struct VehicleComponent::Native {
+	JPH::Ref<JPH::VehicleConstraint> constraint;
+
+	JPH::WheeledVehicleController& controller() const {
+		return *static_cast<JPH::WheeledVehicleController*>(constraint->GetController());
+	}
+};
+
+/** Keeps a saved state in memory; first written, then read once. */
+class StateMemory final : public JPH::StateRecorder {
+   public:
+	StateMemory() = default;
+	explicit StateMemory(std::vector<uint8_t> bytes) : m_bytes(std::move(bytes)) {}
+
+	void WriteBytes(const void* data, size_t size) override {
+		const auto* first = static_cast<const uint8_t*>(data);
+		m_bytes.insert(m_bytes.end(), first, first + size);
+	}
+	void ReadBytes(void* data, size_t size) override {
+		m_failed = m_failed || size > m_bytes.size() - m_position;
+		if (m_failed) {
+			std::memset(data, 0, size);
+			return;
+		}
+		std::memcpy(data, m_bytes.data() + m_position, size);
+		m_position += size;
+	}
+	bool IsEOF() const override { return m_position >= m_bytes.size(); }
+	bool IsFailed() const override { return m_failed; }
+
+	std::vector<uint8_t> take() { return std::move(m_bytes); }
+
+   private:
+	std::vector<uint8_t> m_bytes;
+	size_t m_position = 0;
+	bool m_failed = false;
+};
+
 /**
  * CharacterVirtual whose supporting volume can follow a resized capsule
  * (Jolt only sets it at construction).
@@ -387,6 +426,7 @@ class BirdCharacterVirtual final : public JPH::CharacterVirtual {
 	}
 };
 
+/** Native state of a character controller. */
 struct CharacterControllerComponent::Native {
 	struct Touch {
 		bool sensor = false;

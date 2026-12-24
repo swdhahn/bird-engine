@@ -294,6 +294,64 @@ TEST(NetSession, PinsTheServerIdentity) {
 	std::ofstream(known, std::ios::trunc) << "address nonsense";
 	EXPECT_THROW(KnownServers{known}, NetCryptoError);
 	std::filesystem::remove(known);
+	std::filesystem::remove(known + ".lock");
+}
+
+TEST(KnownServers, CopiesOfAGameShareOneFile) {
+	const std::string path = temporaryPath("bird_shared_");
+	constexpr int kCopies = 8;
+	constexpr int kServers = 5;
+	const auto keyOf = [](int number) {
+		ServerPublicKey key{};
+		key[0] = static_cast<uint8_t>(number + 1);
+		return key;
+	};
+	std::vector<std::unique_ptr<KnownServers>> copies;
+	for (int i = 0; i < kCopies; i++) copies.push_back(std::make_unique<KnownServers>(path));
+	std::vector<std::string> failures(kCopies);
+	std::vector<std::thread> threads;
+	for (int copy = 0; copy < kCopies; copy++) {
+		threads.emplace_back([&, copy] {
+			try {
+				for (int server = 0; server < kServers; server++) {
+					const int number = copy * kServers + server;
+					copies[copy]->remember("host" + std::to_string(number), keyOf(number));
+					copies[copy]->remember("common", keyOf(100));
+					// A copy that starts meanwhile reads a complete list.
+					if (KnownServers(path).find("common") != keyOf(100)) {
+						failures[copy] = "a reader missed an entry";
+					}
+				}
+			} catch (const NetCryptoError& error) {
+				failures[copy] = error.what();
+			}
+		});
+	}
+	for (std::thread& thread : threads) thread.join();
+	for (const std::string& failure : failures) EXPECT_EQ(failure, "");
+	const KnownServers all(path);
+	for (int number = 0; number < kCopies * kServers; number++) {
+		EXPECT_EQ(all.find("host" + std::to_string(number)), keyOf(number)) << number;
+	}
+	std::filesystem::remove(path);
+	std::filesystem::remove(path + ".lock");
+}
+
+TEST(KnownServers, RefusesAKeyThatContradictsAnotherCopy) {
+	const std::string path = temporaryPath("bird_contradiction_");
+	ServerPublicKey genuine{};
+	ServerPublicKey impostor{};
+	impostor[0] = 1;
+	KnownServers first(path);
+	KnownServers second(path);
+	first.remember("host", genuine);
+	EXPECT_THROW(second.remember("host", impostor), NetCryptoError);
+	EXPECT_EQ(KnownServers(path).find("host"), genuine);
+	// An invitation may name a new key for a server that this copy knew.
+	first.remember("host", impostor);
+	EXPECT_EQ(KnownServers(path).find("host"), impostor);
+	std::filesystem::remove(path);
+	std::filesystem::remove(path + ".lock");
 }
 
 TEST(NetSession, ClientsTrackServerTime) {

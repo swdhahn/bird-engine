@@ -4,6 +4,7 @@
 
 #include "Scene.h"
 
+#include <algorithm>
 #include <memory>
 #include <stdexcept>
 
@@ -39,8 +40,13 @@ void Scene::init(Scene* parent) {
 }
 
 void Scene::deinit() {
-	for (auto& child : m_children) {
-		child->deinit();
+	// A child may remove siblings meanwhile, such as objects it drew for itself.
+	// Stepping back by their number skips nobody; a second deinit() does nothing.
+	for (size_t i = 0; i < m_children.size();) {
+		const size_t before = m_children.size();
+		m_children[i]->deinit();
+		const size_t removed = before - std::min(before, m_children.size());
+		i = i + 1 - std::min(i + 1, removed);
 	}
 	WorldObject::deinit();
 }

@@ -1,11 +1,12 @@
-/// A small multiplayer game: coloured cubes that run and jump on a platform.
+/// A small multiplayer game: coloured cubes that run, jump, and drive cars.
 ///
 /// Host and play:       Bird test/multiplayer.dart ""     (then press Host)
 /// Join:                Bird test/multiplayer.dart "" --connect 127.0.0.1 --name Ada
 /// Dedicated server:    Bird test/multiplayer.dart "" --server server.json
 ///
-/// Controls: WASD to move, Space to jump, E to change colour, N for the next
-/// level (host only), F3 for network statistics.
+/// Controls: WASD to move, Space to jump or brake, E to change colour, V to
+/// enter or leave a car, N for the next level (host only), F3 for network
+/// statistics.
 library;
 
 import 'dart:ffi' as ffi;
@@ -23,19 +24,25 @@ final List<Vector4> _colours = [
 ];
 
 late final NetCall _changeColour;
+late final NetCall _enterOrLeaveCar;
 
-/// One player's cube. Runs on every machine: the host decides, clients display.
-class Player extends NetworkScript<WorldObject> {
-  static const double _walkSpeed = 6.0;
-  static const double _jumpSpeed = 6.0;
+/// The position of two opposite keys, from -1 to 1.
+double _axis(String positive, String negative) =>
+    input!.getActionValue(positive) -
+    input!.getActionValue(negative);
 
+bool _pressed(String action) => input!.getActionValue(action) > 0.5;
+
+/// What a player steers. Runs on every machine: the host decides, clients
+/// display.
+abstract class Player extends NetworkScript<WorldObject> {
   late final colour = NetVar('colour', NetInt(0, _colours.length - 1), 0,
       onChanged: (_) => _paint());
 
   @override
   List<NetVar<Object>> get netVars => [colour];
 
-  // One step of input: sideways, forwards, and jump, in 17 bits.
+  // One step of input: sideways, forwards, and jump or brake, in 17 bits.
   @override
   List<NetType<Object>> get inputTypes => const [
         NetFloat.range(-1, 1, 0.01),
@@ -43,8 +50,9 @@ class Player extends NetworkScript<WorldObject> {
         NetBool(),
       ];
 
-  late final CharacterControllerComponent _character =
-      object.findComponent(CharacterControllerComponent.fromHandle)!;
+  /// Where the object is drawn in this frame.
+  Vector3 get shownPosition;
+
   final MaterialRef _material = Material.create()!;
 
   @override
@@ -58,27 +66,8 @@ class Player extends NetworkScript<WorldObject> {
   void _paint() => _material.object.setBaseColor(_colours[colour.value]);
 
   @override
-  List<Object> sampleInput() {
-    final controls = inputManager!;
-    double axis(String positive, String negative) =>
-        controls.getActionValue(positive) - controls.getActionValue(negative);
-    return [
-      axis('right', 'left'),
-      axis('back', 'forward'),
-      controls.getActionValue('jump') > 0.5,
-    ];
-  }
-
-  @override
-  void simulate(List<Object> input, double fixedDelta) {
-    final x = input[0] as double;
-    final z = input[1] as double;
-    final jump = input[2] as bool;
-    var move = Vector3(x, 0, z);
-    if (move.length > 1) move = move.normalized();
-    _character.setMoveVelocity(move * _walkSpeed);
-    if (jump) _character.jump(_jumpSpeed);
-  }
+  List<Object> sampleInput() =>
+      [_axis('right', 'left'), _axis('forward', 'back'), _pressed('jump')];
 
   /// Host: takes the next colour that no other player wears.
   void takeNextColour() {
@@ -94,6 +83,79 @@ class Player extends NetworkScript<WorldObject> {
     }
     _paint(); // onChanged runs on clients only
   }
+
+  /// Host: wears a colour chosen earlier.
+  void keepColour(int previous) {
+    colour.value = previous;
+    _paint();
+  }
+}
+
+/// A cube that runs and jumps.
+class Walker extends Player {
+  static const double _walkSpeed = 6.0;
+  static const double _jumpSpeed = 6.0;
+
+  late final CharacterControllerComponent _character =
+      object.findComponent(CharacterControllerComponent.fromHandle)!;
+
+  @override
+  Vector3 get shownPosition => _character.getInterpolatedPosition();
+
+  @override
+  void simulate(List<Object> input, double fixedDelta) {
+    var move = Vector3(input[0] as double, 0, -(input[1] as double));
+    if (move.length > 1) move = move.normalized();
+    _character.setMoveVelocity(move * _walkSpeed);
+    if (input[2] as bool) _character.jump(_jumpSpeed);
+  }
+}
+
+/// A car. Its wheels are separate objects, which each machine draws for itself.
+class Driver extends Player {
+  late final VehicleComponent _vehicle =
+      object.findComponent(VehicleComponent.fromHandle)!;
+  final List<WorldObject> _wheels = [];
+
+  @override
+  Vector3 get shownPosition => object
+      .findComponent(RigidBodyComponent.fromHandle)!
+      .getInterpolatedPosition();
+
+  @override
+  void simulate(List<Object> input, double fixedDelta) => _vehicle.setControls(
+      input[1] as double, input[0] as double, input[2] as bool ? 1 : 0);
+
+  @override
+  void process(double delta) {
+    if (_wheels.isEmpty) _addWheels();
+    for (var i = 0; i < _wheels.length; i++) {
+      _wheels[i]
+        ..setWorldPosition(_vehicle.getWheelWorldPosition(i))
+        ..setWorldRotation(_vehicle.getWheelWorldRotation(i));
+    }
+  }
+
+  void _addWheels() {
+    final rubber = Material.create()!;
+    rubber.object.setBaseColor(Vector4(0.03, 0.03, 0.03, 1.0));
+    for (var i = 0; i < _vehicle.getWheelCount(); i++) {
+      final wheel = WorldObject()
+        ..addComponent(MeshComponent('assets/models/cube.obj')
+          ..setAllMaterials(rubber))
+        ..setScale(Vector3(0.1, 0.25, 0.25));
+      scene!.addChild(wheel);
+      _wheels.add(wheel);
+    }
+  }
+
+  @override
+  void deinit() {
+    for (final wheel in _wheels) {
+      scene?.removeChild(wheel);
+    }
+    _wheels.clear();
+  }
 }
 
 /// Every level by name, with the colour of its ground.
@@ -102,14 +164,26 @@ final Map<String, Vector4> _levels = {
   'desert': Vector4(0.62, 0.48, 0.27, 1.0),
 };
 
-/// Host: the cube of every player, by peer id.
+/// Host: the cube or car of every player, by peer id.
 final Map<int, Player> _players = {};
 
 void _addPlayer(int peerId) {
-  final cube = Net.spawn('player', Vector3((peerId % 8) * 2.0 - 7.0, 1.0, 0.0),
-      owner: peerId);
-  final player = _players[peerId] = scriptOf<Player>(cube)!;
-  player.takeNextColour();
+  _spawnPlayer('walker', Vector3((peerId % 8) * 2.0 - 7.0, 0.1, 0.0), peerId)
+      .takeNextColour();
+}
+
+Player _spawnPlayer(String prefab, Vector3 position, int peerId) =>
+    _players[peerId] =
+        scriptOf<Player>(Net.spawn(prefab, position, owner: peerId))!;
+
+/// Host: replaces a cube by a car, or a car by a cube.
+void _exchange(Player player) {
+  final position = player.object.getWorldPosition();
+  final peerId = player.identity!.ownerPeerId;
+  final next = player is Driver ? 'walker' : 'car';
+  final colour = player.colour.value;
+  Net.despawn(player.object);
+  _spawnPlayer(next, position + Vector3(0, 1, 0), peerId).keepColour(colour);
 }
 
 /// Follows the local player, keeps the menu current, and reads the E key.
@@ -123,6 +197,7 @@ class Game extends BirdScript<Camera> {
   bool _colourHeld = false;
   bool _statisticsHeld = false;
   bool _levelHeld = false;
+  bool _carHeld = false;
 
   @override
   Camera wrapHost(ffi.Pointer<ffi.Void> ptr) =>
@@ -144,9 +219,10 @@ class Game extends BirdScript<Camera> {
 
   void show(String message) => _message = message;
 
-  WorldObject? _localCube() {
+  Player? _localPlayer() {
     for (final child in scene!.getChildren()) {
-      if (scriptOf<Player>(child)?.isLocallyOwned ?? false) return child;
+      final player = scriptOf<Player>(child);
+      if (player != null && player.isLocallyOwned) return player;
     }
     return null;
   }
@@ -161,28 +237,29 @@ class Game extends BirdScript<Camera> {
             ? _message
             : '${Net.level}:   ${Net.players.values.join('   ')}   $_notice');
 
-    final levelKey = inputManager!.getActionValue('level') > 0.5;
+    final levelKey = _pressed('level');
     if (levelKey && !_levelHeld && !offline && Net.hasAuthority) {
       Net.changeLevel(_levels.keys.firstWhere((name) => name != Net.level));
     }
     _levelHeld = levelKey;
 
-    final statisticsKey = inputManager!.getActionValue('statistics') > 0.5;
+    final statisticsKey = _pressed('statistics');
     if (statisticsKey && !_statisticsHeld) {
       application!.setNetworkStatsVisible(!application!.isNetworkStatsVisible());
     }
     _statisticsHeld = statisticsKey;
 
-    final cube = _localCube();
-    if (cube == null) return;
-    final seen = cube
-        .findComponent(CharacterControllerComponent.fromHandle)!
-        .getInterpolatedPosition();
-    object.setWorldPosition(seen + Vector3(0, 9, 13));
+    final player = _localPlayer();
+    if (player == null) return;
+    object.setWorldPosition(player.shownPosition + Vector3(0, 9, 13));
 
-    final colourKey = inputManager!.getActionValue('colour') > 0.5;
-    if (colourKey && !_colourHeld) _changeColour(cube);
+    final colourKey = _pressed('colour');
+    if (colourKey && !_colourHeld) _changeColour(player.object);
     _colourHeld = colourKey;
+
+    final carKey = _pressed('car');
+    if (carKey && !_carHeld) _enterOrLeaveCar(player.object);
+    _carHeld = carKey;
   }
 }
 
@@ -191,17 +268,14 @@ void _buildLevel(Scene level, Vector4 colour) {
   ground.object.setBaseColor(colour);
   final floor = MeshComponent('assets/models/cube.obj')
     ..setAllMaterials(ground);
+  final solid = RigidBodySettings()
+    ..motionType = MotionType.Static
+    ..friction = 1.0;
   level.addChild(WorldObject()
     ..addComponent(floor)
-    ..setScale(Vector3(15, 0.5, 15))
+    ..addComponent(RigidBodyComponent(CollisionShape.box(Vector3(1, 1, 1)), solid))
+    ..setScale(Vector3(40, 0.5, 40))
     ..setWorldPosition(Vector3(0, -0.5, 0)));
-  // Half a cube above what is seen: a character stands on its position, while
-  // the cube mesh is centred on it.
-  final solid = RigidBodySettings()..motionType = MotionType.Static;
-  level.addChild(WorldObject()
-    ..addComponent(
-        RigidBodyComponent(CollisionShape.box(Vector3(15, 0.5, 15)), solid))
-    ..setWorldPosition(Vector3.zero()));
   final sun = LightComponent(LightType.Directional)
     ..setIntensity(3.0)
     ..setCastsShadows(true);
@@ -215,22 +289,52 @@ void _buildLevel(Scene level, Vector4 colour) {
 void _defineWorld() {
   _levels.forEach((name, colour) =>
       Net.declareLevel(name, (level) => _buildLevel(level, colour)));
-  registerScript('Player', Player.new);
+  registerScript('Walker', Walker.new);
+  registerScript('Driver', Driver.new);
   definePrefab(
-      'player',
+      'walker',
       WorldObject()
         ..setScale(Vector3(0.5, 0.5, 0.5))
+        // A character stands on its position; the mesh is centred on it.
+        ..setLocalPosition(Vector3(0, 0.5, 0))
         ..addComponent(MeshComponent('assets/models/cube.obj'))
         ..addComponent(CharacterControllerComponent(CharacterSettings()
           ..height = 1.0
           ..radius = 0.4))
-        ..addComponent(Player().createComponent()));
+        ..addComponent(Walker().createComponent()));
+  definePrefab(
+      'car',
+      WorldObject()
+        ..setScale(Vector3(0.7, 0.25, 1.4))
+        ..addComponent(MeshComponent('assets/models/cube.obj'))
+        ..addComponent(RigidBodyComponent(CollisionShape.box(Vector3(1, 1, 1)),
+            RigidBodySettings()..mass = 800.0))
+        ..addComponent(_buildDrivetrain())
+        ..addComponent(Driver().createComponent()));
 
-  // Only the owner of a cube may make this call, five times per second. The
+  // Only the owner of an object may make this call, five times per second. The
   // host then decides which colour is free.
   _changeColour = Net.declareCall('changeColour',
       callsPerSecond: 5,
       handler: (call, _) => scriptOf<Player>(call.object!)!.takeNextColour());
+  _enterOrLeaveCar = Net.declareCall('enterOrLeaveCar',
+      callsPerSecond: 2,
+      handler: (call, _) => _exchange(scriptOf<Player>(call.object!)!));
+}
+
+/// Four driven wheels, of which the front pair steers. The front is -Z.
+VehicleComponent _buildDrivetrain() {
+  final vehicle = VehicleComponent(VehicleSettings()..engineTorque = 150.0);
+  for (final z in [-1.0, 1.0]) {
+    for (final x in [-0.75, 0.75]) {
+      vehicle.addWheel(VehicleWheel()
+        ..position = Vector3(x, -0.25, z)
+        ..radius = 0.3
+        ..driven = true
+        ..maxSteerDegrees = z < 0 ? 30.0 : 0.0);
+    }
+  }
+  return vehicle;
 }
 
 @pragma('vm:entry-point')
@@ -242,6 +346,7 @@ void appEntry(int sceneAddr) {
     ..addAction(Action('right')..addKey(KEY_D))
     ..addAction(Action('jump')..addKey(KEY_SPACE))
     ..addAction(Action('colour')..addKey(KEY_E))
+    ..addAction(Action('car')..addKey(KEY_V))
     ..addAction(Action('level')..addKey(KEY_N))
     ..addAction(Action('statistics')..addKey(KEY_F3));
 

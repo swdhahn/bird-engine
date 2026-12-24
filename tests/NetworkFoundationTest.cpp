@@ -309,11 +309,12 @@ TEST(NetThreadedUdpSocket, KeepsABurstThatNobodyReads) {
 			std::this_thread::sleep_for(std::chrono::milliseconds(1));
 			continue;
 		}
+		// Another program may still write to a port that has changed hands.
+		if (from != sender.localEndpoint()) continue;
 		uint32_t index = 0;
 		std::memcpy(&index, datagram, sizeof(index));
 		EXPECT_GE(index, next);
 		EXPECT_EQ(size, sizeof(datagram));
-		EXPECT_EQ(from, sender.localEndpoint());
 		next = index + 1;
 		received++;
 	}

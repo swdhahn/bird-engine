@@ -91,8 +91,9 @@ class NetVar<T extends Object> {
 ///
 /// To let a player steer the object, describe the controls in [inputTypes],
 /// read them in [sampleInput], and act on them in [simulate]. With a
-/// `CharacterControllerComponent` beside the script, the owner's machine
-/// predicts the movement, so that controls respond at once.
+/// `CharacterControllerComponent`, or a dynamic `RigidBodyComponent` such as
+/// that of a vehicle, beside the script, the owner's machine predicts the
+/// movement, so that controls respond at once.
 abstract class NetworkScript<T extends WorldObject> extends BirdScript<T>
     implements NetScriptPort {
   /// The replicated values. Keep each in a final field and list it here.
@@ -106,11 +107,12 @@ abstract class NetworkScript<T extends WorldObject> extends BirdScript<T>
   List<Object> sampleInput() => const [];
 
   /// Acts on one step of input, for example with
-  /// `CharacterControllerComponent.setMoveVelocity`. Runs before physics, on
+  /// `CharacterControllerComponent.setMoveVelocity` or
+  /// `VehicleComponent.setControls`. Runs before physics, on
   /// the host and on the owner's machine.
   ///
   /// For a prediction to hold, the result may depend only on the input, the
-  /// character, and the object's rotation. The owner's machine repeats steps
+  /// character or body, and the object's rotation. The owner's machine repeats steps
   /// after a correction; start no sounds or effects while [isReplaying].
   void simulate(List<Object> input, double fixedDelta) {}
 

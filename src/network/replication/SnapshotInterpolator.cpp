@@ -41,10 +41,15 @@ bool SnapshotInterpolator::sample(double seconds, NetPose& out) const {
 	const double distance = glm::length(after.pose.position - before.pose.position);
 	if (distance > kTeleportSpeed * span) return true;
 	const double fraction = (seconds - before.seconds) / span;
-	out.position = glm::mix(before.pose.position, after.pose.position, fraction);
-	out.rotation =
-			glm::slerp(before.pose.rotation, after.pose.rotation, static_cast<float>(fraction));
-	out.scale = glm::mix(before.pose.scale, after.pose.scale, static_cast<float>(fraction));
+	// Written so that equal ends give exactly that value. glm::mix() would change
+	// the last digit in every frame, and rebuild the collision shape each time.
+	const auto part = static_cast<float>(fraction);
+	const NetPose& from = before.pose;
+	const NetPose& to = after.pose;
+	out.position = from.position + (to.position - from.position) * fraction;
+	out.rotation = from.rotation == to.rotation ? from.rotation
+												: glm::slerp(from.rotation, to.rotation, part);
+	out.scale = from.scale + (to.scale - from.scale) * part;
 	return true;
 }
 

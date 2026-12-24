@@ -271,7 +271,40 @@ Joints die with either body. Rendering is interpolated between physics steps aut
 
 ---
 
-## 8. Seeing the Colliders
+## 8. A Car
+
+A vehicle is a dynamic body with wheels. Its front is -Z:
+
+```cpp
+#include <physics/VehicleComponent.h>
+
+void addCar(Scene* scene) {
+    auto car = _own_mk<WorldObject>();
+    RigidBodySettings chassis;
+    chassis.mass = 1200.0f;
+    car->addComponent(_own_mk<RigidBodyComponent>(CollisionShape::box({0.9f, 0.3f, 2.0f}), chassis));
+
+    auto vehicle = _own_mk<VehicleComponent>();
+    for (float z : {-1.4f, 1.4f}) {
+        for (float x : {-0.9f, 0.9f}) {                 // left, then right
+            VehicleWheel wheel;
+            wheel.position = {x, -0.4f, z};
+            wheel.driven = z > 0.0f;                     // rear-wheel drive
+            wheel.maxSteerDegrees = z < 0.0f ? 35.0f : 0.0f;
+            vehicle->addWheel(wheel);
+        }
+    }
+    car->addComponent(std::move(vehicle));
+    car->setWorldPosition({0, 1, 0});
+    scene->addChild(std::move(car));
+}
+```
+
+Call `vehicle->setControls(throttle, steering, brake)` in `physicsProcess`. The wheels have no objects of their own; place one mesh for each in `process`, at `getWheelWorldPosition(i)` with `getWheelWorldRotation(i)`.
+
+---
+
+## 9. Seeing the Colliders
 
 Turn on wireframes of every collider (static level chunks are cached, so this stays fast):
 
@@ -282,7 +315,7 @@ APPLICATION->getPhysicsDebugSettings().velocities = true;  // optional extras
 
 ---
 
-## 9. Try It
+## 10. Try It
 
 `test/main.cpp` contains a playground:
 - 80 boxes drop onto a slab;

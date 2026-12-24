@@ -30,6 +30,7 @@ set(BIRD_SCRIPT_HEADERS
     ${CMAKE_SOURCE_DIR}/src/physics/PhysicsServer.h
     ${CMAKE_SOURCE_DIR}/src/physics/RigidBodyComponent.h
     ${CMAKE_SOURCE_DIR}/src/physics/CharacterControllerComponent.h
+    ${CMAKE_SOURCE_DIR}/src/physics/VehicleComponent.h
     ${CMAKE_SOURCE_DIR}/src/navigation/NavTypes.h
     ${CMAKE_SOURCE_DIR}/src/navigation/NavMesh.h
     ${CMAKE_SOURCE_DIR}/src/navigation/NavServer.h

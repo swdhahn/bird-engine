@@ -15,6 +15,7 @@
 #include "../network/replication/NetworkAnimationComponent.h"
 #include "../physics/CharacterControllerComponent.h"
 #include "../physics/RigidBodyComponent.h"
+#include "../physics/VehicleComponent.h"
 #include "../renders/generic/Material.h"
 #include "../scene/components/FogVolumeComponent.h"
 #include "../scene/components/LightComponent.h"
@@ -270,7 +271,67 @@ void archiveBursts(Archive& ar, std::vector<ParticleBurst>& bursts) {
 	ar.endArray();
 }
 
+void archiveVehicle(Archive& ar, VehicleSettings& s) {
+	ar.field("engineTorque", s.engineTorque);
+	ar.field("minRpm", s.minRpm);
+	ar.field("maxRpm", s.maxRpm);
+	ar.field("maxTiltDegrees", s.maxTiltDegrees);
+	ar.field("antiRollStiffness", s.antiRollStiffness);
+}
+
+void archiveWheels(Archive& ar, std::vector<VehicleWheel>& wheels) {
+	size_t count = wheels.size();
+	if (!ar.beginArray("wheels", count)) return;
+	wheels.resize(std::min(count, VehicleComponent::kMaxWheels));
+	for (size_t i = 0; i < wheels.size(); i++) {
+		if (!ar.beginArrayElement(i)) continue;
+		VehicleWheel& wheel = wheels[i];
+		ar.field("position", wheel.position);
+		ar.field("radius", wheel.radius);
+		ar.field("width", wheel.width);
+		ar.field("suspensionTravel", wheel.suspensionTravel);
+		ar.field("suspensionHz", wheel.suspensionHz);
+		ar.field("suspensionDamping", wheel.suspensionDamping);
+		ar.field("maxSteerDegrees", wheel.maxSteerDegrees);
+		ar.field("driven", wheel.driven);
+		ar.field("brakeTorque", wheel.brakeTorque);
+		ar.field("handBrakeTorque", wheel.handBrakeTorque);
+		ar.field("grip", wheel.grip);
+		ar.endArrayElement();
+	}
+	ar.endArray();
+}
+
 void registerPhysicsComponents(ComponentRegistry& reg) {
+	reg.registerComponent<VehicleComponent>(
+			"VehicleComponent",
+			[]() -> _own<Component> { return _own_mk<VehicleComponent>(); },
+			[](ComponentMetaBuilder<VehicleComponent>& b) {
+				b.factoryFromArchive([](Archive& ar) -> _own<Component> {
+					VehicleSettings settings;
+					archiveVehicle(ar, settings);
+					auto vehicle = _own_mk<VehicleComponent>(settings);
+					std::vector<VehicleWheel> wheels;
+					archiveWheels(ar, wheels);
+					for (const VehicleWheel& wheel : wheels) vehicle->addWheel(wheel);
+					return vehicle;
+				});
+				b.customSerializer(
+						[](const VehicleComponent& vehicle, Archive& ar) {
+							VehicleSettings settings = vehicle.getSettings();
+							archiveVehicle(ar, settings);
+							std::vector<VehicleWheel> wheels;
+							for (int i = 0; i < vehicle.getWheelCount(); i++) {
+								wheels.push_back(vehicle.getWheel(i));
+							}
+							archiveWheels(ar, wheels);
+						},
+						[](VehicleComponent&, Archive&) {});
+				// Machines that do not simulate the vehicle still turn its wheels.
+				b.field("steering", &VehicleComponent::getSteering,
+						 &VehicleComponent::_setShownSteering)
+						.replicated(NetQuant{-1.0f, 1.0f, 0.01f});
+			});
 	reg.registerComponent<RigidBodyComponent>(
 			"RigidBodyComponent",
 			[]() -> _own<Component> {

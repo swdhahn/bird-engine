@@ -15,7 +15,7 @@
 - [x] Phase 8: shared animations
 - [x] Phase 9: identity, bans, and returning players
 - [x] Phase 10: finding and running servers
-- [ ] Phase 11: vehicles and predicted physics
+- [x] Phase 11: vehicles and predicted physics
 - [ ] Phase 12: readiness for release
 - [x] Recording and replay of sessions, encrypted and started from the command line only
 
@@ -354,6 +354,7 @@ Item 1 is built as follows:
 - A component derived from `PlayerInputComponent<Input>` samples the owner's devices and simulates one
   step's input. Prediction happens when the object also has a `CharacterControllerComponent`; rigid
   bodies and vehicles accept input but are not predicted, so their owner sees a round trip of delay.
+  (Phase 11 has since added their prediction.)
 - Every datagram repeats the last eight inputs. The host queues them (`InputQueue`) and consumes one
   per step, so sending more inputs than real time allows grants no meaningful speed.
 - The host answers with the input it reached and the exact character state. `PredictedMotion` compares,

@@ -70,6 +70,24 @@ class PhysicsTest : public ::testing::Test {
 
 // ------------------------------------------------------------- simulation
 
+TEST_F(PhysicsTest, AChangeOfShapeOrScaleKeepsTheSetMass) {
+	RigidBodySettings settings;
+	settings.mass = 12.0f;
+	Body box = add(CollisionShape::box(Vector3(0.5f)), {0, 5, 0}, settings);
+	EXPECT_NEAR(box.body->getMass(), 12.0f, 1e-3f);
+	box.object->setScale(Vector3(2.0f));
+	run(1);
+	EXPECT_NEAR(box.body->getMass(), 12.0f, 1e-3f);
+	box.body->setShape(CollisionShape::sphere(2.0f));
+	EXPECT_NEAR(box.body->getMass(), 12.0f, 1e-3f);
+
+	Body derived = add(CollisionShape::box(Vector3(0.5f)), {5, 5, 0});
+	EXPECT_NEAR(derived.body->getMass(), 1000.0f, 1.0f);
+	derived.object->setScale(Vector3(2.0f));
+	run(1);
+	EXPECT_NEAR(derived.body->getMass(), 8000.0f, 8.0f);
+}
+
 TEST_F(PhysicsTest, DynamicBodyFallsUnderGravity) {
 	Body ball = add(CollisionShape::sphere(0.5f), {0, 10, 0});
 	run(30);  // 0.5 s: about 1/2 g t^2 = 1.23 m (symplectic Euler: 1.27 m)

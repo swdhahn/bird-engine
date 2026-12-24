@@ -16,6 +16,11 @@ add_library(
   RigidBodyComponent.cpp
   CharacterControllerComponent.h
   CharacterControllerComponent.cpp
+  BodyState.h
+  VehicleComponent.h
+  VehicleComponent.cpp
+  PhysicsReplay.h
+  PhysicsReplay.cpp
   Joint.h
   Joint.cpp)
 

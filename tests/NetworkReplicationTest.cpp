@@ -677,6 +677,23 @@ TEST_F(NetReplication, ACrowdedServerKeepsItsTick) {
 	EXPECT_LT(bytes / 2.0, 128.0 * 1024.0);
 }
 
+TEST(SnapshotInterpolator, KeepsUnchangedValuesExactly) {
+	SnapshotInterpolator motion;
+	NetPose pose;
+	pose.position = WorldVector3(0.1, 1234.7, -0.3);
+	pose.rotation = glm::normalize(Quaternion(0.3f, 0.1f, 0.7f, 0.2f));
+	pose.scale = Vector3(0.7f, 0.25f, 1.4f);
+	motion.push(1.0, pose);
+	motion.push(2.0, pose);
+	for (double time = 1.0; time < 2.0; time += 0.0137) {
+		NetPose shown;
+		ASSERT_TRUE(motion.sample(time, shown));
+		EXPECT_EQ(shown.position, pose.position);
+		EXPECT_EQ(shown.rotation, pose.rotation);
+		EXPECT_EQ(shown.scale, pose.scale);
+	}
+}
+
 TEST(SnapshotInterpolator, BlendsHoldsAndJumps) {
 	SnapshotInterpolator motion;
 	NetPose pose;

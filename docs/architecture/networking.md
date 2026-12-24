@@ -85,7 +85,18 @@ Clients report the moment they display. The host accepts that report only within
 
 ## Player Input
 
-A component that implements `NetworkInputSource` steers its object. C++ derives from `PlayerInputComponent<Input>`; Dart overrides `inputTypes`, `sampleInput`, and `simulate` in a `NetworkScript`. An input occupies at most 32 bytes per fixed step. With a `CharacterControllerComponent` on the object, the owner's machine predicts the movement and reconciles that prediction with the host's result.
+A component that implements `NetworkInputSource` steers its object. C++ derives from `PlayerInputComponent<Input>`; Dart overrides `inputTypes`, `sampleInput`, and `simulate` in a `NetworkScript`. An input occupies at most 32 bytes per fixed step. With a `CharacterControllerComponent` or a dynamic `RigidBodyComponent` on the object, the owner's machine predicts the movement and reconciles that prediction with the host's result.
+
+### Prediction
+
+`PredictedMotion` keeps up to two seconds of inputs, each with the state that followed. The host reports its own state after the newest input it consumed: position, velocities, and for a vehicle also the engine, the transmission, and the speed of each wheel. When the two differ, the owner's machine returns to the host's state, repeats the later inputs, and lets the visible pose glide to the corrected one.
+
+`PredictedBody` hides what is predicted: a character, or a rigid body with an optional `VehicleComponent`. Results carry the whole state in full precision, for the owner alone; everyone else receives the usual quantized updates and sees a kinematic body.
+
+- **Collisions with other moving objects** cannot be predicted exactly, because this machine shows them with a delay. The host's result then arrives as a correction. Larger than 2 m, a correction shows at once instead of gliding.
+- **Repetition is capped:** on average, at most eight steps are repeated for each genuine one. An ordinary link stays far below. On a slow one, corrections become rarer, and the frame rate holds.
+- **Silence:** after 15 steps without input, the host stops a character and brakes a vehicle.
+- A body joined to others by joints cannot be predicted faithfully, since a replay holds its partners still.
 
 ## Remote Calls
 

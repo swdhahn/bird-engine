@@ -161,3 +161,44 @@ TEST(IterationSafeList, AdditionsWaitForTheNextIterationAndNestingIsSafe) {
 	list.forEach([](Counter& item) { item.visits++; });
 	EXPECT_EQ(late.visits, 1);
 }
+
+namespace {
+
+/** Removes objects of its own from the scene, as a car does with its wheels. */
+class CompanionOwner : public Component {
+   public:
+	std::vector<WorldObject*> companions;
+	void init() override {}
+	void deinit() override {
+		for (WorldObject* companion : companions) {
+			world_object()->getParent()->removeChild(companion);
+		}
+		companions.clear();
+	}
+};
+
+}  // namespace
+
+TEST(Lifetime, AChildMayRemoveSiblingsWhileTheSceneEnds) {
+	std::vector<std::shared_ptr<LifecycleLog>> logs;
+	{
+		Scene scene;
+		scene.init(nullptr);
+		const auto add = [&] {
+			logs.push_back(std::make_shared<LifecycleLog>());
+			auto object = probedObject(logs.back());
+			WorldObject* raw = object.get();
+			scene.addChild(std::move(object));
+			return raw;
+		};
+		add();
+		WorldObject* early = add();
+		WorldObject* owner = add();
+		add();
+		auto component = std::make_unique<CompanionOwner>();
+		component->companions = {early, add(), add()};
+		owner->addComponent(std::move(component));
+		add();
+	}
+	for (const auto& log : logs) EXPECT_EQ(log->deinits, 1);
+}

@@ -121,6 +121,16 @@ Describe one step of input, read the local controls, and act on them:
 
 Start no sounds while `isReplaying` is true: the machine is then repeating steps after a correction.
 
+Vehicles work alike. Give the prefab a dynamic `RigidBodyComponent` and a `VehicleComponent`, and call `setControls()` in `simulate()`:
+
+```dart
+  @override
+  void simulate(List<Object> input, double fixedDelta) => _vehicle.setControls(
+      input[1] as double, input[0] as double, input[2] as bool ? 1 : 0);
+```
+
+The driver's machine responds at once; everyone else sees the car where the host says. When two moving cars collide, the outcome is the host's, and the driver sees a brief, smoothed correction. The sample's `Driver` shows a complete car, wheels included.
+
 ---
 
 ## Step 6: Call Functions on Other Machines
@@ -172,7 +182,7 @@ Events.subscribe('net.disconnected', (event) => status.setText('${event['reason'
 ```
 
 - `Net.host` keeps the server's identity in `server.key`. Never share or publish that file.
-- `Net.join` remembers each server's identity in `known_servers.txt` and refuses an impostor on later visits. For certainty on the first visit, include `Net.serverFingerprint` in the invitation and pass that text as `fingerprint`.
+- `Net.join` remembers each server's identity in `known_servers.txt` and refuses an impostor on later visits. Several copies of a game may share that file. For certainty on the first visit, include `Net.serverFingerprint` in the invitation and pass that text as `fingerprint`.
 - Set `gameId` to a name and version, such as `'chess-2'`, so that mismatched games refuse one another.
 - Dart cannot erase a string from memory. For the strictest handling of a password, use `--ask-password`.
 

@@ -14,7 +14,7 @@
 namespace bird {
 
 /** Handshake wire version. Peers with another value refuse each other. */
-constexpr uint32_t kHandshakeVersion = 6;
+constexpr uint32_t kHandshakeVersion = 7;
 
 /**
  * Handshake overview. All traffic is unreliable; the client retransmits.

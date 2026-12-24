@@ -5,14 +5,14 @@
 #include <cstdint>
 #include <deque>
 
-#include "../../physics/CharacterControllerComponent.h"
 #include "NetworkInputComponent.h"
+#include "PredictedBody.h"
 
 namespace bird {
 
 /**
  * Remembers the inputs of the locally controlled object, and corrects its
- * predicted character when the host's result differs.
+ * predicted motion when the host's result differs.
  */
 class PredictedMotion {
    public:
@@ -20,26 +20,28 @@ class PredictedMotion {
 		uint32_t sequence = 0;
 		NetInput input;
 		/** After the step. */
-		CharacterState state;
+		PredictedState state;
 	};
 
 	/** Starts a step. @return Its sequence number, from 1. */
 	uint32_t begin(const NetInput& input);
 
 	/** Records the outcome of the step and fades an earlier correction. */
-	void finish(CharacterControllerComponent& character, float fixedDelta);
+	void finish(PredictedBody& body, float fixedDelta);
 
 	/** Forgets inputs the host has consumed. */
 	void acknowledge(uint32_t sequence);
 
 	/**
 	 * Compares the host's state after a step with the prediction. When they
-	 * differ, returns the character to the host's state and repeats every
-	 * later step. The visible position glides to the corrected one.
+	 * differ, returns the body to the host's state and repeats every later
+	 * step, or waits for a later result when much was repeated recently. The
+	 * visible pose glides to the corrected one.
+	 * @param truth Never empty.
 	 * @return True when a correction was necessary.
 	 */
-	bool reconcile(uint32_t sequence, const CharacterState& truth, NetworkInputSource& input,
-			CharacterControllerComponent& character, float fixedDelta);
+	bool reconcile(uint32_t sequence, const PredictedState& truth, NetworkInputSource& input,
+			PredictedBody& body, float fixedDelta);
 
 	/** Steps the host has not confirmed, oldest first. */
 	const std::deque<Step>& pending() const {
@@ -49,7 +51,10 @@ class PredictedMotion {
    private:
 	std::deque<Step> m_steps;
 	uint32_t m_sequence = 0;
-	WorldVector3 m_visualOffset{0.0};
+	VisualOffset m_offset;
+	bool m_gliding = false;
+	/** Repeated steps not yet balanced by genuine ones. */
+	size_t m_debt = 0;
 };
 
 }  // namespace bird

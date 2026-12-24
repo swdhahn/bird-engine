@@ -12,6 +12,7 @@ Bird Engine simulates rigid bodies with [Jolt Physics](https://github.com/jrouwe
 | `PhysicsWorld` | `physics/PhysicsWorld.h` | One independent simulation (a `JPH::PhysicsSystem`). Owned by a `Scene`. Steps, gravity and queries. |
 | `RigidBodyComponent` | `physics/RigidBodyComponent.h` | Gives its `WorldObject` a body in its scene's world. Forces, velocities and contact callbacks. |
 | `CharacterControllerComponent` | `physics/CharacterControllerComponent.h` | A swept, upright capsule for players and NPCs: walking, slopes, stairs, jumping, pushing (Jolt `CharacterVirtual`). |
+| `VehicleComponent` | `physics/VehicleComponent.h` | Turns the dynamic body beside it into a car: wheels, engine, automatic transmission, brakes, steering (Jolt `VehicleConstraint`). |
 | `CollisionShape` | `physics/CollisionShape.h` | Immutable, cheaply copied geometry: box, sphere, capsule, cylinder, convex hull, triangle mesh, compound. |
 | `ContactEvent` | `physics/ContactEvent.h` | Payload of contact and trigger notifications. |
 | `FixedStepClock` | `physics/FixedStepClock.h` | Turns frame time into whole fixed steps. |
@@ -211,7 +212,7 @@ Physics runs at a fixed 60 Hz while rendering runs at any rate, so bodies drawn 
 - After each step the world records every moved body's and character's pose before and after the step.
 - After `processScene`, `Application` calls `PhysicsWorld::interpolate(FixedStepClock::getAlpha())`. This overrides those objects' **transform matrices** with the pose blended between the two (linear position, slerped rotation).
 - Logic positions stay at the true simulated pose, so scripts, queries and physics never see the blend. A game edit after the step (the object's revision changed) cancels the blend for that object.
-- `CharacterControllerComponent::getInterpolatedPosition()` gives the same blend for cameras that follow a character.
+- `CharacterControllerComponent::getInterpolatedPosition()`, and `getInterpolatedPosition()` and `getInterpolatedRotation()` of `RigidBodyComponent`, give the same blend for cameras and objects that follow.
 - `Application::setPhysicsInterpolation(false)` turns the blending off.
 
 ---
@@ -241,5 +242,28 @@ Game code can add its own lines to `GraphicsPipeline::getDebugDraw()` (`line`, `
 
 - Interpolation shows motion up to one step (16.7 ms) late, the usual trade-off.
 - Contacts are not drawn in debug mode (only shapes, boxes, velocities and character ground normals).
-- No render interpolation: bodies render at their last step's pose, so motion can show slight judder when the frame rate is not a multiple of 60 Hz.
+- Vehicles have no lowered centre of mass; `VehicleSettings::maxTiltDegrees` keeps them upright instead.
 - Seven collision layers.
+
+---
+
+## 14. Vehicles
+
+A `VehicleComponent` stands beside a dynamic `RigidBodyComponent`, the chassis. Its front is -Z and its right side +X. Wheels are not bodies: each step casts a cylinder downward for every wheel, and the constraint applies suspension, traction, and brakes to the chassis.
+
+- `addWheel()` accepts wheels in pairs, left then right. A pair shares an open differential and an anti-roll bar. Positions are in metres relative to the object and ignore its scale.
+- `setControls(throttle, steering, brake, handBrake)` holds until changed. A throttle against the direction of travel brakes first and then reverses.
+- `getWheelWorldPosition()` and `getWheelWorldRotation()` tell where to draw each wheel in the current frame. The axle is X.
+- On a kinematic body, as on machines that merely watch a multiplayer vehicle, nothing is simulated: the wheels turn with the distance travelled.
+
+Defaults resemble a powerful car whose driven wheels spin at full throttle. Less `engineTorque` or four driven wheels give a calmer one.
+
+## 15. Repeating Steps
+
+`PhysicsReplay` repeats past steps of a single body, for multiplayer corrections (see `networking.md`). Jolt can only advance a whole world, so for the lifetime of a replay:
+
+- every other active body becomes kinematic, stops, and is deactivated, as are sleeping dynamic bodies within reach; the body collides with them as with walls;
+- other vehicles are switched off, characters do not move, and no contact is reported;
+- Jolt's contact cache is saved before and restored afterwards, so that games receive neither a missing nor a doubled contact event.
+
+Ten steps of one car among 200 sleeping crates take about 0.4 ms on the development computer; `VehicleTest.TenRepeatedStepsAreCheap` fails above 2 ms.

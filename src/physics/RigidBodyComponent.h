@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "../scene/components/Component.h"
+#include "BodyState.h"
 #include "CollisionShape.h"
 #include "ContactEvent.h"
 #include "PhysicsLayers.h"
@@ -13,6 +14,7 @@
 namespace bird {
 
 class PhysicsWorld;
+class VehicleComponent;
 
 enum class MotionType : uint8_t {
 	/** Never moves under simulation; the game may still teleport it. */
@@ -105,6 +107,14 @@ class RigidBodyComponent : public Component {
 	 */
 	void teleport(const WorldVector3& position, const Quaternion& rotation);
 
+	/**
+	 * Position and rotation between the last two steps, as drawn in this
+	 * frame: follow these with a camera or a separate object. They include the
+	 * glide after a multiplayer correction.
+	 */
+	WorldVector3 getInterpolatedPosition() const;
+	Quaternion getInterpolatedRotation() const;
+
 	void wake();
 	bool isSleeping() const;
 	/** Mass in kg (0 for static and kinematic bodies). */
@@ -127,6 +137,25 @@ class RigidBodyComponent : public Component {
 	void _setIndex(size_t index) { m_index = index; }
 	/** Pushes game-side transform edits to the body before a step. */
 	void _preStep(float fixedDelta);
+	/** Draws the body between its last two steps, unless the game moved it since. */
+	void _interpolate();
+	/** Draws the body beside its true pose. */
+	void _setVisualOffset(const WorldVector3& position, const Quaternion& rotation) {
+		m_visualOffset = position;
+		m_visualTurn = rotation;
+	}
+	/** The vehicle on this body, or null. */
+	VehicleComponent* _vehicle() const { return m_vehicle; }
+	void _setVehicle(VehicleComponent* vehicle) { m_vehicle = vehicle; }
+	/** The state between two steps. @throws std::logic_error outside a world. */
+	BodyState _saveState() const;
+	/**
+	 * Returns a dynamic body to a state, awake.
+	 * @param memory BodyState::memory of the closest state saved in this
+	 *               process; may be empty, which costs accuracy only.
+	 * @throws std::logic_error outside a world.
+	 */
+	void _restoreState(const BodyState& state, const std::vector<uint8_t>& memory);
 	/** Writes the simulated pose back after a step. */
 	void _writeBack(const WorldVector3& position, const Quaternion& rotation);
 	/**
@@ -140,7 +169,11 @@ class RigidBodyComponent : public Component {
 
    private:
 	void requireWorld(const char* what) const;
+	/** Whether the last step moved the body, and the game has not since. */
+	bool isBetweenSteps() const;
 	void createBody();
+	/** Gives the existing body the present shape and scale, and its set mass. */
+	void applyShape();
 	/** @param notify Send end events to partners (false from the destructor). */
 	void destroyBody(bool notify);
 
@@ -152,6 +185,13 @@ class RigidBodyComponent : public Component {
 	uint64_t m_syncedRevision = 0;
 	Vector3 m_syncedScale{1.0f};
 	bool m_kinematicMoving = false;
+	/** Pose before the step numbered m_movedStep. */
+	WorldVector3 m_previousPosition{0.0};
+	Quaternion m_previousRotation{1.0f, 0.0f, 0.0f, 0.0f};
+	uint64_t m_movedStep = 0;
+	WorldVector3 m_visualOffset{0.0};
+	Quaternion m_visualTurn{1.0f, 0.0f, 0.0f, 0.0f};
+	VehicleComponent* m_vehicle = nullptr;
 	bool m_removing = false;
 	ContactCallback m_onContactBegin;
 	ContactCallback m_onContactEnd;
