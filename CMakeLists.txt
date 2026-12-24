@@ -140,6 +140,7 @@ add_library(
   $<TARGET_OBJECTS:animation>
   $<TARGET_OBJECTS:serialization>
   $<TARGET_OBJECTS:events>
+  $<TARGET_OBJECTS:network>
   $<TARGET_OBJECTS:audio>
   $<TARGET_OBJECTS:editor>
 )
@@ -178,10 +179,10 @@ if(APPLE)
            "-framework CoreFoundation")
 elseif(WIN32)
   if(MSVC)
-    target_link_libraries(Bird_core PUBLIC user32 kernel32 opengl32 dbghelp)
+    target_link_libraries(Bird_core PUBLIC user32 kernel32 opengl32 dbghelp ws2_32)
     set_target_properties(Bird_core PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS TRUE)
   else()
-    target_link_libraries(Bird_core PUBLIC -luser32 -lkernel32 -lopengl32 -ldbghelp)
+    target_link_libraries(Bird_core PUBLIC -luser32 -lkernel32 -lopengl32 -ldbghelp -lws2_32)
 
   endif()
 elseif(UNIX AND NOT APPLE AND NOT ANDROID)
@@ -419,6 +420,7 @@ add_subdirectory(src/animation)
 add_subdirectory(src/serialization)
 include_directories(src/serialization)
 add_subdirectory(src/events)
+add_subdirectory(src/network)
 
 add_subdirectory(src/hotreload)
 target_sources(Bird_core PRIVATE $<TARGET_OBJECTS:hotreload>)

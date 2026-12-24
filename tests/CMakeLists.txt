@@ -8,6 +8,7 @@ add_executable(Bird_unit_tests
   AnimationCoreTest.cpp UIAnimationTest.cpp SkeletalAnimationTest.cpp
   SerializationTest.cpp
   EventBusTest.cpp
+  NetworkTest.cpp
   DiagnosticsTest.cpp
   AudioTest.cpp
   AdvancedAnimationTest.cpp
