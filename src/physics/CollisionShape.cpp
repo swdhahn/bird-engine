@@ -323,6 +323,13 @@ std::vector<CollisionShape> CollisionShape::triangleMeshChunks(
 	return triangleMeshChunks(vertices, indices, cellsX, cellsZ);
 }
 
+CollisionShape CollisionShape::scaled(const CollisionShape& shape, float scale) {
+	if (shape.isEmpty()) throw std::invalid_argument("CollisionShape::scaled: empty shape");
+	requirePositive(scale, "scaled");
+	return wrap(JPH::ScaledShapeSettings(nativeShape(shape), JPH::Vec3::sReplicate(scale)),
+				shape.getKind(), shape.containsTriangleMesh(), "scaled");
+}
+
 CollisionShape CollisionShape::compound(const std::vector<Part>& parts) {
 	if (parts.empty()) {
 		throw std::invalid_argument("CollisionShape::compound: needs at least one part");

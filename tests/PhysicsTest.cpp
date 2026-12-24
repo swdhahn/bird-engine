@@ -5,11 +5,17 @@
 #include <stdexcept>
 #include <thread>
 
+#include "foliage/FoliageInteractor.h"
+#include "foliage/FoliagePrototype.h"
+#include "foliage/FoliageSystem.h"
 #include "physics/CollisionShape.h"
 #include "physics/FixedStepClock.h"
 #include "physics/PhysicsServer.h"
 #include "physics/PhysicsWorld.h"
 #include "physics/RigidBodyComponent.h"
+#include "renders/generic/Material.h"
+#include "renders/generic/Mesh.h"
+#include "renders/generic/MeshArrays.h"
 #include "scene/Scene.h"
 #include "scene/components/Script.h"
 
@@ -213,6 +219,8 @@ TEST_F(PhysicsTest, InvalidShapesAndSettingsAreRejected) {
 	EXPECT_THROW(CollisionShape::triangleMesh({{0, 0, 0}, {1, 0, 0}, {0, 0, 1}}, {0, 1, 7}),
 				 std::invalid_argument);
 	EXPECT_THROW(RigidBodyComponent{CollisionShape()}, std::invalid_argument);
+	EXPECT_THROW(CollisionShape::scaled(CollisionShape(), 2), std::invalid_argument);
+	EXPECT_THROW(CollisionShape::scaled(CollisionShape::sphere(1), 0), std::invalid_argument);
 
 	const CollisionShape quad = CollisionShape::triangleMesh(
 		{{-1, 0, -1}, {1, 0, -1}, {1, 0, 1}, {-1, 0, 1}}, {0, 2, 1, 0, 3, 2});
@@ -226,6 +234,33 @@ TEST_F(PhysicsTest, InvalidShapesAndSettingsAreRejected) {
 	RigidBodySettings negative;
 	negative.friction = -1;
 	EXPECT_THROW(RigidBodyComponent(CollisionShape::sphere(1), negative), std::invalid_argument);
+}
+
+TEST_F(PhysicsTest, FoliageCollidesWithItsTurnedAndScaledTriangles) {
+	// A ramp along x: 1 m high at x = 1, on the ground at x = -1, 1 m wide.
+	auto ramp = createMeshFromArrays({-1, 0, -0.5f, 1, 1, -0.5f, 1, 1, 0.5f, -1, 0, 0.5f},
+			{0, 2, 1, 0, 3, 2}, std::make_shared<Material>());
+	auto prototype = FoliagePrototype::fromMeshes({ramp});
+	prototype->setCollision(FoliageCollisionKind::Mesh, 0.0f, 0.0f);
+	auto system = _own_mk<FoliageSystem>();
+	FoliageSystem* foliage = system.get();
+	root->addComponent(std::move(system));
+	auto player = _own_mk<WorldObject>();
+	player->addComponent(_own_mk<FoliageInteractor>());
+	root->addChild(std::move(player));
+	// Twice as large, a quarter turn to the left: its high end points to -z.
+	const uint32_t id = foliage->addPrototype(prototype);
+	foliage->addInstances(id, {10, 0, 0, 0.5f * 3.14159265f, 2, 0, 0, 0});
+	foliage->process(kStep);
+	ASSERT_EQ(foliage->getCollisionChunkCount(), 1u);
+	run(1);
+	const auto high = world().raycast({10, 5, -1.5f}, {0, -1, 0}, 10);
+	const auto low = world().raycast({10, 5, 1}, {0, -1, 0}, 10);
+	ASSERT_TRUE(high.has_value());
+	ASSERT_TRUE(low.has_value());
+	EXPECT_NEAR(high->distance, 5.0f - 1.75f, 1e-3f);
+	EXPECT_NEAR(low->distance, 5.0f - 0.5f, 1e-3f);
+	EXPECT_FALSE(world().raycast({11.5f, 5, 0}, {0, -1, 0}, 10).has_value());
 }
 
 TEST_F(PhysicsTest, OnlyOneServerAtATime) {

@@ -288,19 +288,30 @@ void FoliageSystem::setOrigin(const WorldVector3& origin) {
 }
 
 uint32_t FoliageSystem::addInstances(uint32_t prototypeId, const std::vector<float>& packed) {
+	return addInstancesOnSlopes(
+			prototypeId, packed, std::vector<float>(packed.size() / FOLIAGE_INSTANCE_FLOATS * 2));
+}
+
+uint32_t FoliageSystem::addInstancesOnSlopes(uint32_t prototypeId,
+		const std::vector<float>& packed, const std::vector<float>& rises) {
 	Layer& target = layer(prototypeId);
 	if (packed.size() % FOLIAGE_INSTANCE_FLOATS != 0) {
 		throw std::invalid_argument(
 				"FoliageSystem::addInstances: the list length must be a multiple of 8");
 	}
 	const size_t count = packed.size() / FOLIAGE_INSTANCE_FLOATS;
+	if (rises.size() != count * 2 ||
+			!std::all_of(rises.begin(), rises.end(), [](float v) { return std::isfinite(v); })) {
+		throw std::invalid_argument(
+				"FoliageSystem::addInstancesOnSlopes: needs two finite rises per instance");
+	}
 	// Validate everything first, so a bad entry adds nothing.
 	std::vector<FoliageInstance> parsed;
 	parsed.reserve(count);
 	const uint32_t firstId = target.nextId;
 	for (size_t i = 0; i < count; i++) {
 		parsed.push_back(foliage::fromFloats(&packed[i * FOLIAGE_INSTANCE_FLOATS],
-				Vector3(0.0f, 1.0f, 0.0f), firstId + static_cast<uint32_t>(i)));
+				Vector3(-rises[i * 2], 1.0f, -rises[i * 2 + 1]), firstId + static_cast<uint32_t>(i)));
 	}
 	insertAll(target, parsed);
 	target.nextId += static_cast<uint32_t>(count);
@@ -573,7 +584,7 @@ std::optional<FoliageHit> FoliageSystem::raycast(
 		const Layer& target = m_layers[id];
 		if (!target.prototype) continue;
 		const FoliagePrototype& prototype = *target.prototype;
-		const bool capsule = prototype.getCollisionKind() != FoliageCollisionKind::None;
+		const bool capsule = prototype.hasCollisionCapsule();
 		for (const Chunk& chunk : target.chunks) {
 			const float limit = best ? best->distance : maxDistance;
 			if (!rayIntersectsBox(origin, inverse, chunk.bounds, limit)) continue;
@@ -806,7 +817,13 @@ void FoliageSystem::buildCollision(Layer& layer, Chunk& chunk) {
 	const FoliagePrototype& prototype = *layer.prototype;
 	std::vector<CollisionShape::Part> parts;
 	parts.reserve(chunk.instances.size());
+	const std::shared_ptr<const CollisionShape>& mesh = prototype.getCollisionMesh();
 	for (const FoliageInstance& instance : chunk.instances) {
+		if (mesh) {
+			parts.push_back({CollisionShape::scaled(*mesh, instance.scale), instance.position,
+					instance.rotation});
+			continue;
+		}
 		const float radius = prototype.getCollisionRadius() * instance.scale;
 		const float height = prototype.getCollisionHeight() * instance.scale;
 		const float halfCylinder = std::max(0.5f * height - radius, 0.001f);

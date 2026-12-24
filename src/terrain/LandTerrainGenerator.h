@@ -20,7 +20,7 @@ namespace bird {
 /**
  * Oceans, regions of different biomes, and rivers that run along the borders
  * down to the sea. Registered as "land"; the manifest may set seed,
- * regionSize, oceanSpacing and riverChance (see LandSettings), and
+ * regionSize, oceanSpacing, riverChance and biomes (see LandSettings), and
  * groundRules as for "noise". The sea lies at height 0.
  *
  * What changes slowly is computed on a coarse lattice, one block at a time,
@@ -37,7 +37,7 @@ class LandTerrainGenerator : public TerrainGenerator {
 	Vector4 groundWeights(const TerrainSurfacePoint& point) const override;
 	/** Nothing grows under water or on the shore. */
 	float foliageDensity(uint32_t prototype, const TerrainSurfacePoint& point) const override;
-	/** A LandBiome; under water and on the shore, a LandWaterside. */
+	/** Index into the biomes of the settings; under water and on the shore, a LandWaterside. */
 	int32_t biomeAt(const WorldVector2& position) const override;
 	bool hasWater() const override {
 		return true;
@@ -59,6 +59,8 @@ class LandTerrainGenerator : public TerrainGenerator {
 	/** The slowly changing values at one point. */
 	struct Lie {
 		float base = 0.0f;
+		/** LandSwell::at(). */
+		float swell = 0.0f;
 		BiomeWeights biomes{};
 	};
 	/** The nearest river or lake, blended with others close by. */
@@ -92,7 +94,7 @@ class LandTerrainGenerator : public TerrainGenerator {
 	std::shared_ptr<const Block> remembered(const BlockId& id) const;
 	std::shared_ptr<const Block> build(const BlockId& id) const;
 
-	static Lie lieAt(const Block& block, const WorldVector2& position);
+	Lie lieAt(const Block& block, const WorldVector2& position) const;
 	static Water waterAt(const Block& block, const WorldVector2& position);
 	float heightAt(const Lie& lie, const Water& water, const WorldVector2& position) const;
 	/** 1 in water and on wet ground beside it, falling to 0 a few meters on. */
@@ -100,7 +102,8 @@ class LandTerrainGenerator : public TerrainGenerator {
 
 	RegionMap m_regions;
 	RiverNetwork m_rivers;
-	std::array<TerrainNoise, kLandBiomeCount> m_relief;
+	/** One for each biome. */
+	std::vector<TerrainNoise> m_relief;
 	TerrainNoise m_snowEdge;
 	/** Tells the generators of a process apart. */
 	uint64_t m_serial;

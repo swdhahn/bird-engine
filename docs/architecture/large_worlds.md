@@ -54,7 +54,7 @@ Manifests of version 1 open as handmade worlds. Cells are numbered with 32 bits,
 
 ### Writing a generator
 
-The engine supplies two generators. `"land"` makes oceans, regions of seven biomes, rivers and lakes (see below). `"noise"` is simple. Its parameter `mountains` raises highlands where a second, slow noise passes a threshold: `{"seed", "octaves", "frequency", "lacunarity", "gain", "height", "start", "full"}`. The ground begins to rise at the noise value `start` and has gained `height` meters at `full`. Without this parameter there are no mountains.
+The engine supplies two generators. `"land"` makes oceans, regions of different biomes, rivers and lakes (see below). `"noise"` is simple. Its parameter `mountains` raises highlands where a second, slow noise passes a threshold: `{"seed", "octaves", "frequency", "lacunarity", "gain", "height", "start", "full"}`. The ground begins to rise at the noise value `start` and has gained `height` meters at `full`. Without this parameter there are no mountains.
 
 A game with its own ideas (biomes, islands, craters) derives from `TerrainGenerator` and registers the class **before** opening a world:
 
@@ -101,14 +101,30 @@ Generators are written in C++, because Dart code cannot run on the worker thread
 | `oceanSpacing` | 14000 | Typical distance between oceans, in meters |
 | `riverChance` | 0.6 | Chance that a river springs where one could |
 | `groundRules` | | The four ground layers, as for `"noise"` |
+| `biomes` | the seven below | Up to 16 kinds of landscape, see below |
 
 1. **Ocean** (`RegionMap::continent`): one very broad noise decides where the sea is and how high the land lies. The sea stands at height 0.
-2. **Regions** (`RegionMap`): the cells of a hexagonal grid with displaced corners, bent by noise. Uplift, warmth, moisture and height at a region's center choose its biome.
+2. **Regions** (`RegionMap`): the cells of a hexagonal grid with displaced corners, bent by noise. Uplift, warmth, moisture and height at a region's center choose its biome: the first in the list whose climate fits.
 3. **Rivers** (`RiverNetwork`): three regions meet at each corner. Water there takes the border toward the lowest neighboring corner on the ocean noise, so rivers follow borders, join, widen and reach the sea. Where every neighbor is higher, a lake forms. Chance omits springs only, hence no river breaks off.
 4. **Ground** (`LandTerrainGenerator`): the slow height, the relief of the biomes here (blended near borders), and the valleys that rivers cut. `WaterPiece` holds the level and width of the water.
 5. **Water** (`WaterCellLoader`): one sheet of triangles for each cell follows `waterSurfaceAt`, flat on a sea or lake and sloping along a river, so waters join without gaps or overlaps. Triangles are 4 m wide at sea and 2 m wide near rivers and lakes; where the two meet, the finer sheet drops every other corner of its edge. `water.vert` moves the corners as waves that depend on world coordinates alone, and `water.frag` lights each triangle flat, draws surf at sea, slides finer triangles, waves and foam down each river along its `RiverPlace` (meters downstream and from the middle), and lets that foam gather around the stones that the game names in the parameters of `getWaterMaterial()`. A game needs `water.vert`, `water.frag` and `include/water_noise.glsl` among its own shaders. Seen from below, the surface shows the sky through a round window overhead and the depths around it. Water has no effect on physics: a game moves its swimmers itself.
 
-Biomes, by number: 0 meadow, 1 forest, 2 autumn, 3 wetland, 4 deadwood, 5 pine, 6 alpine; by and in the water 7 beach, 8 riverbank, 9 river, 10 lake, 11 sea.
+Each entry of `biomes` describes one landscape:
+
+```json
+{
+  "name": "pine",
+  "climate": [{ "uplift": { "min": 0.09 } }, { "warmth": { "max": -0.24 } }],
+  "ground": { "height": 36, "hills": 55, "width": 340, "detail": 6, "ridged": false, "seed": 5 },
+  "mapColor": [0.14, 0.36, 0.34]
+}
+```
+
+- `climate` lists the places where the biome may lie; any one suffices. A place limits `uplift`, `warmth`, `moisture` and `inland` (0 at the coast) by `min` and `max`; the values reach from about -0.6 to 0.6. The last biome has no climate and takes every region that is left.
+- `ground` spans about `height` ± `hills` meters above the slow lie of the land, in hills some `width` meters wide with `detail` octaves. `peak` (0 when left out) makes the ground climb toward the middle: by that many meters in a region of usual size, and up to twice as many in a larger area. It is measured from all land with a lower peak (`LandSwell`), so foothills go on rising into the mountains behind them; beside rivers it stays down. Each biome needs a `seed` of its own from 0 to 15; keep it, so that the hills stay when biomes are added or reordered.
+- `mapColor` is its color on `BuildTools --world-map`.
+
+A biome's number is its place in the list. Without the parameter: alpine, pine, wetland, forest, autumn, deadwood, meadow. By and in the water: 16 beach, 17 riverbank, 18 river, 19 lake, 20 sea.
 
 ### Placing things on the ground
 

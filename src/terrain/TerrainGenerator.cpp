@@ -89,6 +89,45 @@ std::unique_ptr<TerrainGenerator> createNoiseGenerator(const JsonValue& paramete
 	return generator;
 }
 
+LandRange rangeFromJson(const JsonReader& json, const char* key) {
+	LandRange range;
+	if (!json.has(key)) return range;
+	const JsonReader limits = json.object(key);
+	readReal(limits, "min", range.min);
+	readReal(limits, "max", range.max);
+	return range;
+}
+
+LandBiomeSettings biomeFromJson(const JsonValue& value) {
+	const JsonReader json(value, "land terrain generator: a biome");
+	LandBiomeSettings biome;
+	biome.name = json.text("name");
+	if (json.has("climate")) {
+		for (const JsonValue& entry : json.array("climate")) {
+			const JsonReader climate(entry, "land terrain generator: climate of " + biome.name);
+			biome.climate.push_back(
+					{rangeFromJson(climate, "uplift"), rangeFromJson(climate, "warmth"),
+							rangeFromJson(climate, "moisture"), rangeFromJson(climate, "inland")});
+		}
+	}
+	const JsonReader ground = json.object("ground");
+	biome.height = ground.real("height");
+	biome.hills = ground.real("hills");
+	readReal(ground, "peak", biome.peak);
+	biome.width = ground.real("width");
+	biome.detail = ground.integer<uint32_t>("detail", 1, 16);
+	biome.seed = ground.integer<uint32_t>("seed", 0, kMaxLandBiomes - 1);
+	if (ground.has("ridged")) biome.ridged = ground.boolean("ridged");
+	if (json.has("mapColor")) {
+		const JsonValue::Array& color = json.array("mapColor");
+		if (color.size() != 3) json.fail("needs three numbers for mapColor");
+		for (int i = 0; i < 3; i++) {
+			biome.mapColor[i] = static_cast<float>(color[static_cast<size_t>(i)].asDouble());
+		}
+	}
+	return biome;
+}
+
 /** Every parameter is optional and defaults to LandSettings. */
 std::unique_ptr<TerrainGenerator> createLandGenerator(const JsonValue& parameters) {
 	const JsonReader json(parameters, "land terrain generator");
@@ -97,6 +136,12 @@ std::unique_ptr<TerrainGenerator> createLandGenerator(const JsonValue& parameter
 	readReal(json, "regionSize", settings.regionSize);
 	readReal(json, "oceanSpacing", settings.oceanSpacing);
 	readReal(json, "riverChance", settings.riverChance);
+	if (json.has("biomes")) {
+		settings.biomes.clear();
+		for (const JsonValue& biome : json.array("biomes")) {
+			settings.biomes.push_back(biomeFromJson(biome));
+		}
+	}
 	auto generator = std::make_unique<LandTerrainGenerator>(settings);
 	if (json.has("groundRules")) generator->setGroundRules(rulesFromJson(json));
 	return generator;

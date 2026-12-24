@@ -39,6 +39,7 @@ add_executable(BuildTools build-tools.cpp
       ../terrain/LandTerrainGenerator.cpp
       ../terrain/RegionMap.cpp
       ../terrain/RiverNetwork.cpp
+      ../terrain/LandSwell.cpp
       ../terrain/TerrainGenerator.cpp
       ../terrain/TerrainNoise.cpp
       ../terrain/TerrainSplatMap.cpp

@@ -1,5 +1,7 @@
 #include "LandTerrainGenerator.h"
 
+#include "LandSwell.h"
+
 #include <algorithm>
 #include <limits>
 #include <atomic>
@@ -13,7 +15,9 @@ namespace {
 constexpr int kQuads = 32;
 constexpr double kSpacing = 8.0;
 constexpr double kBlockSize = kQuads * kSpacing;
-/** Blocks remembered: the ground within about 3 km. Some 20 MB. */
+/** The swell changes so slowly that only every fourth lattice point needs it computed. */
+constexpr int kSwellStep = 4;
+/** Blocks remembered: the ground within about 3 km. Some 40 MB. */
 constexpr size_t kMaxBlocks = 512;
 
 /** Meters from the water's edge over which a valley climbs to the land around. */
@@ -71,30 +75,22 @@ RiverPlace riverPlaceAt(const std::vector<WaterPiece>& pieces, const WorldVector
 	return place;
 }
 
-/**
- * How far a biome's ground rises above the slow lie of the land. The noise
- * spans about base height +- amplitude, and stays above 0 nearly everywhere.
- */
-std::array<TerrainNoise, kLandBiomeCount> reliefNoises(uint32_t seed) {
-	const auto relief = [seed](LandBiome biome, float wavelength, uint32_t octaves,
-								float baseHeight, float amplitude, bool ridged = false) {
+/** How far each biome's ground rises above the slow lie of the land. */
+std::vector<TerrainNoise> reliefNoises(const LandSettings& land) {
+	std::vector<TerrainNoise> noises;
+	noises.reserve(land.biomes.size());
+	for (const LandBiomeSettings& biome : land.biomes) {
 		TerrainNoiseSettings settings;
-		settings.seed = seed * 64u + 32u + static_cast<uint32_t>(biome);
-		settings.frequency = 1.0f / wavelength;
-		settings.octaves = octaves;
+		settings.seed = land.seed * 64u + 32u + biome.seed;
+		settings.frequency = 1.0f / biome.width;
+		settings.octaves = biome.detail;
 		settings.gain = 0.45f;
-		settings.baseHeight = baseHeight;
-		settings.amplitude = amplitude;
-		settings.ridged = ridged;
-		return TerrainNoise(settings);
-	};
-	return {relief(LandBiome::Meadow, 260.0f, 5, 7.0f, 12.0f),
-			relief(LandBiome::Forest, 230.0f, 6, 14.0f, 26.0f),
-			relief(LandBiome::Autumn, 200.0f, 6, 11.0f, 20.0f),
-			relief(LandBiome::Wetland, 110.0f, 4, 1.4f, 2.6f),
-			relief(LandBiome::Deadwood, 120.0f, 5, 7.0f, 13.0f),
-			relief(LandBiome::Pine, 340.0f, 6, 36.0f, 55.0f),
-			relief(LandBiome::Alpine, 620.0f, 6, 95.0f, 105.0f, true)};
+		settings.baseHeight = biome.height;
+		settings.amplitude = biome.hills;
+		settings.ridged = biome.ridged;
+		noises.emplace_back(settings);
+	}
+	return noises;
 }
 
 TerrainNoise snowEdge(uint32_t seed) {
@@ -127,7 +123,7 @@ size_t LandTerrainGenerator::BlockIdHash::operator()(const BlockId& id) const {
 LandTerrainGenerator::LandTerrainGenerator(const LandSettings& settings)
 	: m_regions(settings),
 	  m_rivers(m_regions),
-	  m_relief(reliefNoises(settings.seed)),
+	  m_relief(reliefNoises(settings)),
 	  m_snowEdge(snowEdge(settings.seed)),
 	  m_serial(nextSerial()) {
 	GroundRules rules;
@@ -155,6 +151,23 @@ std::shared_ptr<const LandTerrainGenerator::Block> LandTerrainGenerator::build(
 	block->corner = WorldVector2(
 			static_cast<double>(id.x) * kBlockSize, static_cast<double>(id.z) * kBlockSize);
 	BiomeBlender blender(m_regions);
+	LandSwell swell(m_regions, m_rivers);
+	std::array<std::array<float, kQuads / kSwellStep + 1>, kQuads / kSwellStep + 1> swells;
+	for (int z = 0; z <= kQuads; z += kSwellStep) {
+		for (int x = 0; x <= kQuads; x += kSwellStep) {
+			swells[z / kSwellStep][x / kSwellStep] = swell.at(m_regions.toPlan(
+					{static_cast<double>(id.x * kQuads + x) * kSpacing,
+							static_cast<double>(id.z * kQuads + z) * kSpacing}));
+		}
+	}
+	const auto swellAt = [&swells](int x, int z) {
+		const int column = std::min(x / kSwellStep, kQuads / kSwellStep - 1);
+		const int row = std::min(z / kSwellStep, kQuads / kSwellStep - 1);
+		const float u = static_cast<float>(x) / kSwellStep - static_cast<float>(column);
+		const float v = static_cast<float>(z) / kSwellStep - static_cast<float>(row);
+		return glm::mix(glm::mix(swells[row][column], swells[row][column + 1], u),
+				glm::mix(swells[row + 1][column], swells[row + 1][column + 1], u), v);
+	};
 	for (int z = 0; z <= kQuads; z++) {
 		for (int x = 0; x <= kQuads; x++) {
 			// From the index, so that neighboring blocks agree on shared points.
@@ -163,6 +176,7 @@ std::shared_ptr<const LandTerrainGenerator::Block> LandTerrainGenerator::build(
 					static_cast<double>(id.z * kQuads + z) * kSpacing);
 			Lie& lie = block->lattice[static_cast<size_t>(z * (kQuads + 1) + x)];
 			lie.base = m_regions.baseHeight(position);
+			lie.swell = swellAt(x, z);
 			lie.biomes = blender.weights(m_regions.toPlan(position));
 		}
 	}
@@ -210,7 +224,7 @@ const LandTerrainGenerator::Block& LandTerrainGenerator::blockAt(
 }
 
 LandTerrainGenerator::Lie LandTerrainGenerator::lieAt(
-		const Block& block, const WorldVector2& position) {
+		const Block& block, const WorldVector2& position) const {
 	const WorldVector2 local = (position - block.corner) / kSpacing;
 	const int x = std::clamp(static_cast<int>(local.x), 0, kQuads - 1);
 	const int z = std::clamp(static_cast<int>(local.y), 0, kQuads - 1);
@@ -224,7 +238,8 @@ LandTerrainGenerator::Lie LandTerrainGenerator::lieAt(
 	for (size_t i = 0; i < nodes.size(); i++) {
 		const Lie& node = block.lattice[nodes[i]];
 		result.base += node.base * shares[i];
-		for (size_t b = 0; b < kLandBiomeCount; b++) {
+		result.swell += node.swell * shares[i];
+		for (size_t b = 0; b < m_relief.size(); b++) {
 			result.biomes[b] += node.biomes[b] * shares[i];
 		}
 	}
@@ -277,11 +292,11 @@ float LandTerrainGenerator::heightAt(
 	const float inland = glm::smoothstep(0.3f, 7.0f, lie.base);
 	if (inland > 0.0f) {
 		float relief = 0.0f;
-		for (size_t b = 0; b < kLandBiomeCount; b++) {
+		for (size_t b = 0; b < m_relief.size(); b++) {
 			if (lie.biomes[b] <= 0.0f) continue;
 			relief += lie.biomes[b] * m_relief[b].sampleWorld(position.x, position.y);
 		}
-		height += inland * std::max(relief, 0.0f);
+		height += inland * (std::max(relief, 0.0f) + lie.swell);
 	}
 	if (water.gap >= kValley) return height;
 

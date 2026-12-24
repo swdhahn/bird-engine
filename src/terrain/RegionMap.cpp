@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <set>
 #include <stdexcept>
 #include <string>
 
@@ -43,6 +44,23 @@ const LandSettings& checked(const LandSettings& settings) {
 			"oceanSpacing must be in [2000, 200000]");
 	require(settings.riverChance >= 0.0f && settings.riverChance <= 1.0f,
 			"riverChance must be in [0, 1]");
+	require(!settings.biomes.empty() && settings.biomes.size() <= kMaxLandBiomes,
+			"there must be 1 to 16 biomes");
+	std::set<uint32_t> seeds;
+	for (const LandBiomeSettings& biome : settings.biomes) {
+		const auto requireOf = [&](bool condition, const char* message) {
+			require(condition, ("biome " + biome.name + ": " + message).c_str());
+		};
+		requireOf(biome.climate.empty() == (&biome == &settings.biomes.back()),
+				"every biome but the last needs a climate, and the last has none");
+		requireOf(std::abs(biome.height) <= 2000.0f, "height must be in [-2000, 2000]");
+		requireOf(biome.hills >= 0.0f && biome.hills <= 2000.0f, "hills must be in [0, 2000]");
+		requireOf(biome.peak >= 0.0f && biome.peak <= 2000.0f, "peak must be in [0, 2000]");
+		requireOf(biome.width >= 20.0f && biome.width <= 20000.0f, "width must be in [20, 20000]");
+		requireOf(biome.detail >= 1 && biome.detail <= 16, "detail must be in [1, 16]");
+		requireOf(biome.seed < kMaxLandBiomes, "seed must be in [0, 15]");
+		requireOf(seeds.insert(biome.seed).second, "another biome has the same seed");
+	}
 	return settings;
 }
 
@@ -57,7 +75,8 @@ TerrainNoise noise(const LandSettings& settings, uint32_t index, float wavelengt
 	return TerrainNoise(result);
 }
 
-/** Distance to a polygon's outline, negative inside. */
+}  // namespace
+
 double signedDistance(const std::array<WorldVector2, 6>& polygon, const WorldVector2& p) {
 	double nearest = std::numeric_limits<double>::max();
 	bool inside = false;
@@ -74,7 +93,35 @@ double signedDistance(const std::array<WorldVector2, 6>& polygon, const WorldVec
 	return inside ? -std::sqrt(nearest) : std::sqrt(nearest);
 }
 
-}  // namespace
+std::vector<LandBiomeSettings> defaultLandBiomes() {
+	const auto above = [](float least) {
+		LandRange range;
+		range.min = least;
+		return range;
+	};
+	const auto below = [](float most) {
+		LandRange range;
+		range.max = most;
+		return range;
+	};
+	LandClimate highland, mountain, cold, marsh, moist, warm, dry;
+	highland.uplift = above(0.2f);
+	highland.inland = above(0.06f);
+	mountain.uplift = above(0.09f);
+	cold.warmth = below(-0.24f);
+	marsh.moisture = above(0.1f);
+	marsh.inland = below(0.22f);
+	moist.moisture = above(0.03f);
+	warm.warmth = above(0.08f);
+	dry.moisture = below(-0.16f);
+	return {{"alpine", {highland}, 50.0f, 90.0f, 220.0f, 620.0f, 6, true, 6, {0.92f, 0.94f, 0.98f}},
+			{"pine", {mountain, cold}, 32.0f, 50.0f, 30.0f, 340.0f, 6, false, 5, {0.14f, 0.36f, 0.34f}},
+			{"wetland", {marsh}, 1.4f, 2.6f, 0.0f, 110.0f, 4, false, 3, {0.36f, 0.52f, 0.42f}},
+			{"forest", {moist}, 14.0f, 26.0f, 16.0f, 230.0f, 6, false, 1, {0.18f, 0.48f, 0.20f}},
+			{"autumn", {warm}, 11.0f, 20.0f, 16.0f, 200.0f, 6, false, 2, {0.84f, 0.50f, 0.18f}},
+			{"deadwood", {dry}, 7.0f, 13.0f, 8.0f, 120.0f, 5, false, 4, {0.58f, 0.50f, 0.40f}},
+			{"meadow", {}, 7.0f, 12.0f, 0.0f, 260.0f, 5, false, 0, {0.56f, 0.76f, 0.34f}}};
+}
 
 size_t RegionIdHash::operator()(const RegionId& id) const {
 	return static_cast<size_t>(hashOf(id));
@@ -154,19 +201,21 @@ WorldVector2 RegionMap::center(const RegionId& cell) const {
 	return {kSqrt3 * m_side * (q + r * 0.5), 1.5 * m_side * r};
 }
 
-LandBiome RegionMap::biome(const RegionId& cell) const {
+size_t RegionMap::biome(const RegionId& cell) const {
 	const WorldVector2 at = center(cell);
 	const float land = continent(toWorld(at));
 	const float uplift = m_uplift.sampleWorld(at.x, at.y);
 	const float warmth = m_warmth.sampleWorld(at.x, at.y);
 	const float moisture = m_moisture.sampleWorld(at.x, at.y);
-	if (uplift > 0.2f && land > 0.06f) return LandBiome::Alpine;
-	if (uplift > 0.09f || warmth < -0.24f) return LandBiome::Pine;
-	if (moisture > 0.1f && land < 0.22f) return LandBiome::Wetland;
-	if (moisture > 0.03f) return LandBiome::Forest;
-	if (warmth > 0.08f) return LandBiome::Autumn;
-	if (moisture < -0.16f) return LandBiome::Deadwood;
-	return LandBiome::Meadow;
+	const auto isHere = [&](const LandClimate& climate) {
+		return climate.uplift.contains(uplift) && climate.warmth.contains(warmth) &&
+			   climate.moisture.contains(moisture) && climate.inland.contains(land);
+	};
+	const std::vector<LandBiomeSettings>& biomes = m_settings.biomes;
+	const auto found = std::find_if(biomes.begin(), biomes.end() - 1, [&](const auto& biome) {
+		return std::any_of(biome.climate.begin(), biome.climate.end(), isHere);
+	});
+	return static_cast<size_t>(found - biomes.begin());
 }
 
 WorldVector2 RegionMap::corner(const CornerId& id) const {
@@ -217,7 +266,7 @@ BiomeWeights BiomeBlender::weights(const WorldVector2& plan) {
 		const Region& near = region({home.q + q, home.r + r});
 		const double distance = signedDistance(near.corners, plan);
 		const float share = static_cast<float>(glm::smoothstep(kBlend, -kBlend, distance));
-		shares[static_cast<size_t>(near.biome)] += share;
+		shares[near.biome] += share;
 		total += share;
 	}
 	for (float& share : shares) share /= total;
