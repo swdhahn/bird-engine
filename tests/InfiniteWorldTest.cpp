@@ -11,6 +11,7 @@
 #include "InfiniteWorldFixture.h"
 #include "foliage/FoliagePrototype.h"
 #include "foliage/FoliageSystem.h"
+#include "physics/PhysicsServer.h"
 #include "renders/generic/Material.h"
 #include "renders/generic/MeshArrays.h"
 #include "scene/Scene.h"
@@ -377,6 +378,7 @@ TEST_F(InfiniteWorld, FoliageFollowsTheGeneratorAndKeepsPaintedPlants) {
 }
 
 TEST_F(InfiniteWorld, GrowsPrototypesThatNoFileHolds) {
+	PhysicsServer physics;	// collision shapes need its allocator
 	const auto prototype = [] {
 		return FoliagePrototype::fromMeshes(
 				{createMeshFromArrays({-0.5f, 0.0f, 0.0f, 0.5f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f},

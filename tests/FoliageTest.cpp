@@ -23,6 +23,7 @@
 #include "foliage/FoliageTypes.h"
 #include "foliage/ImpostorAtlas.h"
 #include "physics/CollisionShape.h"
+#include "physics/PhysicsServer.h"
 #include "renders/generic/FrustumCuller.h"
 #include "renders/generic/Buffer.h"
 #include "renders/generic/Material.h"
@@ -343,6 +344,7 @@ TEST(FoliagePrototype, DerivesBoundsAndChunkSizeAndValidates) {
 }
 
 TEST(FoliagePrototype, CollidesWithItsOwnTrianglesOnRequest) {
+	PhysicsServer physics;	// collision shapes need its allocator
 	auto prototype = bushPrototype();
 	EXPECT_EQ(prototype->getCollisionMesh(), nullptr);
 	prototype->setCollision(FoliageCollisionKind::Mesh, 0.0f, 0.0f);
