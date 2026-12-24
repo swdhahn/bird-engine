@@ -195,8 +195,9 @@ void bird_net_register_callbacks(BirdDartNetCallFn onCall, BirdDartNetFieldFn on
 void bird_net_host(const char* name, const char* playerName, const char* bindAddress, int32_t port,
 		int32_t maxPlayers, float tickRate, const char* scene, const char* password,
 		const char* gameId, const char* identityFile, float viewDistance, float maxRewind,
-		const char* identityProviders, bool allowGuests, const char* banFile,
-		float reconnectSeconds, bool publicListing, const char* directory) {
+		const char* identityProviders, bool allowGuests, const char* banFile, bool whitelist,
+		const char* whitelistFile, float reconnectSeconds, bool publicListing,
+		const char* directory) {
 	guarded([&] {
 		ServerSettings settings;
 		settings.name = textOf(name);
@@ -212,6 +213,8 @@ void bird_net_host(const char* name, const char* playerName, const char* bindAdd
 		settings.identityProviders = linesOf(textOf(identityProviders));
 		settings.allowGuests = allowGuests;
 		settings.banFile = textOf(banFile);
+		settings.whitelist = whitelist;
+		settings.whitelistFile = textOf(whitelistFile);
 		settings.reconnectSeconds = reconnectSeconds;
 		settings.publicListing = publicListing;
 		settings.directory = textOf(directory);
@@ -322,6 +325,26 @@ void bird_net_ban(uint32_t peerId, const char* reason, int64_t seconds, bool add
 
 bool bird_net_unban(const char* playerIdOrAddress) {
 	return guarded([&] { return session().unban(textOf(playerIdOrAddress)); });
+}
+
+void bird_net_allow(const char* playerId, const char* name) {
+	guarded([&] { session().allow(textOf(playerId), textOf(name)); });
+}
+
+bool bird_net_disallow(const char* playerId) {
+	return guarded([&] { return session().disallow(textOf(playerId)); });
+}
+
+const char* bird_net_allowed(void) {
+	static std::string lines;
+	return guarded([&]() -> const char* {
+		lines.clear();
+		// Neither text can contain a control character; see Whitelist::add().
+		for (const WhitelistEntry& entry : session().allowed()) {
+			lines += entry.playerId + "\t" + entry.name + "\n";
+		}
+		return lines.c_str();
+	});
 }
 
 const char* bird_net_player_id(uint32_t peerId) {

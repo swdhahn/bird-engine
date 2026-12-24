@@ -71,6 +71,10 @@ void NetworkSystem::publish(const NetSession::Event& event) {
 			payload.set("text", event.text);
 			m_events.emit("net.notice", std::move(payload));
 			return;
+		case Kind::PeerRefused:
+			payload.set("name", event.text).set("playerId", event.playerId);
+			m_events.emit("net.peer_refused", std::move(payload));
+			return;
 	}
 }
 

@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "../serialization/JsonReader.h"
+#include "LandTerrainGenerator.h"
 
 namespace bird {
 
@@ -40,7 +41,7 @@ TerrainGenerator::GroundRules rulesFromJson(const JsonReader& json) {
 	const JsonValue::Array& list = json.array("groundRules");
 	if (list.size() != rules.size()) json.fail("needs four groundRules");
 	for (size_t i = 0; i < rules.size(); i++) {
-		const JsonReader rule(list[i], "noise terrain generator: a ground rule");
+		const JsonReader rule(list[i], "terrain generator: a ground rule");
 		readReal(rule, "minHeight", rules[i].minHeight);
 		readReal(rule, "maxHeight", rules[i].maxHeight);
 		readReal(rule, "minSlope", rules[i].minSlope);
@@ -49,6 +50,23 @@ TerrainGenerator::GroundRules rulesFromJson(const JsonReader& json) {
 		readReal(rule, "strength", rules[i].strength);
 	}
 	return rules;
+}
+
+/** Every parameter is optional; the seed defaults to one that differs from the hills'. */
+TerrainMountains mountainsFromJson(const JsonReader& json, uint32_t hillSeed) {
+	TerrainMountains mountains;
+	mountains.noise.seed = json.has("seed") ? json.integer<uint32_t>("seed", 0, UINT32_MAX)
+											: hillSeed ^ 0x4D4F554Eu;
+	mountains.noise.frequency = 0.0008f;
+	mountains.noise.octaves = 4;
+	if (json.has("octaves")) mountains.noise.octaves = json.integer<uint32_t>("octaves", 1, 16);
+	readReal(json, "frequency", mountains.noise.frequency);
+	readReal(json, "lacunarity", mountains.noise.lacunarity);
+	readReal(json, "gain", mountains.noise.gain);
+	readReal(json, "height", mountains.height);
+	readReal(json, "start", mountains.start);
+	readReal(json, "full", mountains.full);
+	return mountains;
 }
 
 /** Every parameter is optional and defaults to TerrainNoiseSettings. */
@@ -64,13 +82,74 @@ std::unique_ptr<TerrainGenerator> createNoiseGenerator(const JsonValue& paramete
 	readReal(json, "baseHeight", settings.baseHeight);
 	if (json.has("ridged")) settings.ridged = json.boolean("ridged");
 	auto generator = std::make_unique<NoiseTerrainGenerator>(settings);
+	if (json.has("mountains")) {
+		generator->setMountains(mountainsFromJson(json.object("mountains"), settings.seed));
+	}
+	if (json.has("groundRules")) generator->setGroundRules(rulesFromJson(json));
+	return generator;
+}
+
+LandRange rangeFromJson(const JsonReader& json, const char* key) {
+	LandRange range;
+	if (!json.has(key)) return range;
+	const JsonReader limits = json.object(key);
+	readReal(limits, "min", range.min);
+	readReal(limits, "max", range.max);
+	return range;
+}
+
+LandBiomeSettings biomeFromJson(const JsonValue& value) {
+	const JsonReader json(value, "land terrain generator: a biome");
+	LandBiomeSettings biome;
+	biome.name = json.text("name");
+	if (json.has("climate")) {
+		for (const JsonValue& entry : json.array("climate")) {
+			const JsonReader climate(entry, "land terrain generator: climate of " + biome.name);
+			biome.climate.push_back(
+					{rangeFromJson(climate, "uplift"), rangeFromJson(climate, "warmth"),
+							rangeFromJson(climate, "moisture"), rangeFromJson(climate, "inland")});
+		}
+	}
+	const JsonReader ground = json.object("ground");
+	biome.height = ground.real("height");
+	biome.hills = ground.real("hills");
+	readReal(ground, "peak", biome.peak);
+	biome.width = ground.real("width");
+	biome.detail = ground.integer<uint32_t>("detail", 1, 16);
+	biome.seed = ground.integer<uint32_t>("seed", 0, kMaxLandBiomes - 1);
+	if (ground.has("ridged")) biome.ridged = ground.boolean("ridged");
+	if (json.has("mapColor")) {
+		const JsonValue::Array& color = json.array("mapColor");
+		if (color.size() != 3) json.fail("needs three numbers for mapColor");
+		for (int i = 0; i < 3; i++) {
+			biome.mapColor[i] = static_cast<float>(color[static_cast<size_t>(i)].asDouble());
+		}
+	}
+	return biome;
+}
+
+/** Every parameter is optional and defaults to LandSettings. */
+std::unique_ptr<TerrainGenerator> createLandGenerator(const JsonValue& parameters) {
+	const JsonReader json(parameters, "land terrain generator");
+	LandSettings settings;
+	if (json.has("seed")) settings.seed = json.integer<uint32_t>("seed", 0, UINT32_MAX);
+	readReal(json, "regionSize", settings.regionSize);
+	readReal(json, "oceanSpacing", settings.oceanSpacing);
+	readReal(json, "riverChance", settings.riverChance);
+	if (json.has("biomes")) {
+		settings.biomes.clear();
+		for (const JsonValue& biome : json.array("biomes")) {
+			settings.biomes.push_back(biomeFromJson(biome));
+		}
+	}
+	auto generator = std::make_unique<LandTerrainGenerator>(settings);
 	if (json.has("groundRules")) generator->setGroundRules(rulesFromJson(json));
 	return generator;
 }
 
 std::map<std::string, TerrainGeneratorRegistry::Factory>& factories() {
 	static std::map<std::string, TerrainGeneratorRegistry::Factory> registered{
-			{"noise", createNoiseGenerator}};
+			{"noise", createNoiseGenerator}, {"land", createLandGenerator}};
 	return registered;
 }
 
@@ -93,6 +172,23 @@ float TerrainGenerator::foliageDensity(
 	return 1.0f;
 }
 
+int32_t TerrainGenerator::biomeAt(const WorldVector2& /*position*/) const {
+	return -1;
+}
+
+bool TerrainGenerator::hasWater() const {
+	return false;
+}
+
+WaterSurface TerrainGenerator::waterSurfaceAt(const WorldVector2& /*position*/) const {
+	return {};
+}
+
+bool TerrainGenerator::hasInlandWater(
+		const WorldVector2& /*low*/, const WorldVector2& /*high*/) const {
+	return false;
+}
+
 void TerrainGenerator::setGroundRules(const GroundRules& rules) {
 	m_rules = rules;
 }
@@ -103,7 +199,22 @@ NoiseTerrainGenerator::NoiseTerrainGenerator(const TerrainNoiseSettings& setting
 void NoiseTerrainGenerator::heights(const WorldVector2* positions, size_t count, float* out) const {
 	for (size_t i = 0; i < count; i++) {
 		out[i] = m_noise.sampleWorld(positions[i].x, positions[i].y);
+		if (!m_mountainNoise) continue;
+		const float rise = m_mountainNoise->sampleWorld(positions[i].x, positions[i].y);
+		out[i] += m_mountains.height * glm::smoothstep(m_mountains.start, m_mountains.full, rise);
 	}
+}
+
+void NoiseTerrainGenerator::setMountains(TerrainMountains mountains) {
+	if (!std::isfinite(mountains.height) || !std::isfinite(mountains.start) ||
+			!std::isfinite(mountains.full) || !(mountains.full > mountains.start)) {
+		throw std::invalid_argument(
+				"NoiseTerrainGenerator: mountains need finite values and start below full");
+	}
+	mountains.noise.amplitude = 1.0f;
+	mountains.noise.baseHeight = 0.0f;
+	m_mountainNoise.emplace(mountains.noise);
+	m_mountains = mountains;
 }
 
 void TerrainGeneratorRegistry::add(const std::string& name, Factory factory) {

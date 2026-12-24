@@ -48,12 +48,15 @@ The manifest's `mode` states where the ground comes from:
 - `BuildTools --new-world <world-dir> [--seed <n>]` writes a generated world.
 - `--split-terrain ... --surround` writes a blended one.
 - `WorldManifest::makeInfinite` does the same from code.
+- `--world-map <world-dir> <map.bmp> [--size <meters>] [--pixels <n>] [--center <x> <z>] [--seed <n>]` draws generated ground from above, to judge a world or to look for a seed.
 
 Manifests of version 1 open as handmade worlds. Cells are numbered with 32 bits, which permits some 5 x 10^11 m in every direction with 256 m cells.
 
 ### Writing a generator
 
-The engine supplies one simple generator, `"noise"`. A game with its own ideas (biomes, islands, craters) derives from `TerrainGenerator` and registers the class **before** opening a world:
+The engine supplies two generators. `"land"` makes oceans, regions of different biomes, rivers and lakes (see below). `"noise"` is simple. Its parameter `mountains` raises highlands where a second, slow noise passes a threshold: `{"seed", "octaves", "frequency", "lacunarity", "gain", "height", "start", "full"}`. The ground begins to rise at the noise value `start` and has gained `height` meters at `full`. Without this parameter there are no mountains.
+
+A game with its own ideas (biomes, islands, craters) derives from `TerrainGenerator` and registers the class **before** opening a world:
 
 ```cpp
 class DuneGenerator : public bird::TerrainGenerator {
@@ -78,14 +81,50 @@ bird::TerrainGeneratorRegistry::add("dunes", [](const bird::JsonValue& parameter
 });
 ```
 
-The manifest stores the name and the parameters: `"generator": {"name": "dunes", "parameters": {"seed": 7}}`. Two further functions are optional:
+The manifest stores the name and the parameters: `"generator": {"name": "dunes", "parameters": {"seed": 7}}`. Further functions are optional:
 
 - `groundWeights` chooses the four ground layers. The default applies rules of height and slope (`setGroundRules`).
 - `foliageDensity` thins the plants of a foliage rule, for clearings or biomes. The function applies to generated cells only.
+- `biomeAt` numbers the landscapes. A game reads the number through `StreamedWorld::getBiome(x, z)`, in Dart as well, so that its plants and creatures match the ground.
+- `hasWater` and `waterSurfaceAt` tell where water stands and how it runs. The world then draws it (see below). `StreamedWorld::getWaterLevel(x, z)` hands the level to a game, and `getWaterSurface(x, z)` the level plus the swell of the sea at this moment, for swimmers and boats.
 
 **The one obligation:** a result must depend solely on the position and the generator's settings. Neighboring tiles are generated independently, on several threads, and meet without a seam only on that condition. Use `TerrainNoise::sampleWorld`, which neither repeats nor loses precision far from the origin; `sample` does both. `BiomeGenerator` in `test/main.cpp` is a complete example.
 
 Generators are written in C++, because Dart code cannot run on the worker threads. Dart games open worlds whose manifests name a registered generator.
+
+### The land generator
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| `seed` | 1 | Another seed is another world |
+| `regionSize` | 2000 | Typical width of a region of one biome, in meters |
+| `oceanSpacing` | 14000 | Typical distance between oceans, in meters |
+| `riverChance` | 0.6 | Chance that a river springs where one could |
+| `groundRules` | | The four ground layers, as for `"noise"` |
+| `biomes` | the seven below | Up to 16 kinds of landscape, see below |
+
+1. **Ocean** (`RegionMap::continent`): one very broad noise decides where the sea is and how high the land lies. The sea stands at height 0.
+2. **Regions** (`RegionMap`): the cells of a hexagonal grid with displaced corners, bent by noise. Uplift, warmth, moisture and height at a region's center choose its biome: the first in the list whose climate fits.
+3. **Rivers** (`RiverNetwork`): three regions meet at each corner. Water there takes the border toward the lowest neighboring corner on the ocean noise, so rivers follow borders, join, widen and reach the sea. Where every neighbor is higher, a lake forms. Chance omits springs only, hence no river breaks off.
+4. **Ground** (`LandTerrainGenerator`): the slow height, the relief of the biomes here (blended near borders), and the valleys that rivers cut. `WaterPiece` holds the level and width of the water.
+5. **Water** (`WaterCellLoader`): one sheet of triangles for each cell follows `waterSurfaceAt`, flat on a sea or lake and sloping along a river, so waters join without gaps or overlaps. Triangles are 4 m wide at sea and 2 m wide near rivers and lakes; where the two meet, the finer sheet drops every other corner of its edge. `water.vert` moves the corners as waves that depend on world coordinates alone, and `water.frag` lights each triangle flat, draws surf at sea, slides finer triangles, waves and foam down each river along its `RiverPlace` (meters downstream and from the middle), and lets that foam gather around the stones that the game names in the parameters of `getWaterMaterial()`. A game needs `water.vert`, `water.frag` and `include/water_noise.glsl` among its own shaders. Seen from below, the surface shows the sky through a round window overhead and the depths around it. Water has no effect on physics: a game moves its swimmers itself.
+
+Each entry of `biomes` describes one landscape:
+
+```json
+{
+  "name": "pine",
+  "climate": [{ "uplift": { "min": 0.09 } }, { "warmth": { "max": -0.24 } }],
+  "ground": { "height": 36, "hills": 55, "width": 340, "detail": 6, "ridged": false, "seed": 5 },
+  "mapColor": [0.14, 0.36, 0.34]
+}
+```
+
+- `climate` lists the places where the biome may lie; any one suffices. A place limits `uplift`, `warmth`, `moisture` and `inland` (0 at the coast) by `min` and `max`; the values reach from about -0.6 to 0.6. The last biome has no climate and takes every region that is left.
+- `ground` spans about `height` ± `hills` meters above the slow lie of the land, in hills some `width` meters wide with `detail` octaves. `peak` (0 when left out) makes the ground climb toward the middle: by that many meters in a region of usual size, and up to twice as many in a larger area. It is measured from all land with a lower peak (`LandSwell`), so foothills go on rising into the mountains behind them; beside rivers it stays down. Each biome needs a `seed` of its own from 0 to 15; keep it, so that the hills stay when biomes are added or reordered.
+- `mapColor` is its color on `BuildTools --world-map`.
+
+A biome's number is its place in the list. Without the parameter: alpine, pine, wetland, forest, autumn, deadwood, meadow. By and in the water: 16 beach, 17 riverbank, 18 river, 19 lake, 20 sea.
 
 ### Placing things on the ground
 
@@ -124,6 +163,7 @@ A new content type needs only a `CellLoader`: `load()` runs on a worker and must
 
 - **Terrain.** Neighboring tiles repeat their border samples and know the next ones (the apron), so heights, normals and layer blending meet without a seam. `TerrainTileSet` selects levels of detail across all loaded tiles at once.
 - **Foliage.** Every cell grows its plants from the manifest's rules on a worker. Instance ids derive from the scatter grid, so the same plants return regardless of load order. Only painted differences are stored.
+- **Foliage from game code.** `StreamedWorld::growFoliage(prototypes, rules, loadRadius)` adds a foliage layer whose prototypes and rules come from the game rather than the manifest, also from Dart. Its cells grow on worker threads like any other; `getCellScene(layer, x, z)` reaches the foliage of a loaded cell, for instance to clear plants from beneath a building. Such changes are not stored.
 - **Objects.** `streamObject` moves an object of the root scene into the world. A dynamic object that crosses a border joins the cell it enters, or the root scene when that cell is not loaded. An object that left its cell is not created a second time when the cell reloads.
 
 `save()` writes edited cells; edited and selected cells stay pinned in the level editor until then.

@@ -295,6 +295,11 @@ Events.subscribe('net.peer_returned', (event) => hideWaiting(event['peerId']));
 
 Net.ban(peerId, 'cheating', duration: const Duration(days: 7));
 Net.unban(playerId);
+
+Net.host(whitelist: true); // only players approved beforehand
+Events.subscribe('net.peer_refused',
+    (event) => askWhetherToAdmit(event['name'], event['playerId']));
+Net.allow(playerId, name: 'Ada'); // admitted from the next attempt on
 ```
 
 - `playerId` is known to the host alone. Names prove nothing; anybody may choose any.

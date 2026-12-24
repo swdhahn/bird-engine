@@ -27,6 +27,7 @@ Omit `password` to admit everybody. The most important further settings:
 | `directory` | List service for players everywhere; the publisher of the game provides its address | empty |
 | `reconnectSeconds` | How long a disconnected player's place is kept | 60 |
 | `allowGuests` | Admit players without a device key or account | `false` |
+| `whitelist` | Admit only the players in `server.whitelist.json` | `false` |
 
 ---
 
@@ -74,12 +75,14 @@ kick 3 please rejoin with another name
 ban 3 7d cheating
 banip 3 cheating
 unban device:4be1...
+allow device:9c02... Bob
 level desert
 say The server restarts in five minutes
 stop
 ```
 
 - `ban` names the player's identity, which outlives a change of name. A determined player can delete that identity; `banip` also names the address, which a household shares and which may pass to somebody else.
+- `allow` puts a player on the whitelist, which takes effect with `"whitelist": true`. The log names every player who was refused, together with the id to type.
 - These commands work in this terminal alone. To govern from afar, connect to the computer through SSH and run the server inside `tmux` or `screen`.
 
 ---

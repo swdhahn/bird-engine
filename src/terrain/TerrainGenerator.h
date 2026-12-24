@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -29,6 +30,28 @@ struct TerrainSurfacePoint {
 
 	/** Degrees from horizontal. */
 	float slopeDegrees() const;
+};
+
+/** A place given by the river it lies in or beside. */
+struct RiverPlace {
+	/** Meters downstream, counted from any one point, and continuous where rivers meet. */
+	float along = 0.0f;
+	/** Meters from the middle of the river, positive toward (-heading.y, heading.x). */
+	float across = 0.0f;
+	/** Unit vector along world X and Z in which the river runs; zero where there is none. */
+	Vector2 heading{0.0f};
+};
+
+/** Water at one point of the generated ground. */
+struct WaterSurface {
+	/** Relative to the height of the world grid's origin. Ground below this is under water. */
+	float level = 0.0f;
+	/** Where the water runs, along world X and Z, in meters per second. */
+	Vector2 current{0.0f};
+	/** 1 at sea, 0 in rivers and lakes, between them at a river's mouth. */
+	float sea = 1.0f;
+	/** Lets patterns follow the bends of a river. */
+	RiverPlace river;
 };
 
 /**
@@ -67,6 +90,19 @@ class TerrainGenerator {
 	 */
 	virtual float foliageDensity(uint32_t prototype, const TerrainSurfacePoint& point) const;
 
+	/**
+	 * Number of the landscape here, for a game to choose plants and creatures by;
+	 * -1 where none applies. By default always -1.
+	 */
+	virtual int32_t biomeAt(const WorldVector2& position) const;
+
+	/** Whether this land has seas, lakes or rivers. By default not. */
+	virtual bool hasWater() const;
+	/** The water here, or that would be here if the ground were lower. */
+	virtual WaterSurface waterSurfaceAt(const WorldVector2& position) const;
+	/** Whether a river or lake may touch a rectangle: its water is drawn finely. */
+	virtual bool hasInlandWater(const WorldVector2& low, const WorldVector2& high) const;
+
 	/** Heights and slopes at which each layer appears. Set before the world uses this. */
 	void setGroundRules(const GroundRules& rules);
 	const GroundRules& getGroundRules() const {
@@ -77,16 +113,40 @@ class TerrainGenerator {
 	GroundRules m_rules;
 };
 
+/**
+ * Highlands among the hills: where a slow noise passes a threshold, the ground
+ * rises. Everywhere else it stays as it was.
+ */
+struct TerrainMountains {
+	/** Selects where mountains stand. Its amplitude is 1 and its base height 0. */
+	TerrainNoiseSettings noise;
+	/** Height added where the noise reaches `full`, in meters. */
+	float height = 60.0f;
+	/** Noise value, in [-1, 1], where the ground begins to rise. */
+	float start = 0.1f;
+	/** Noise value where the ground has risen by `height`; above `start`. */
+	float full = 0.45f;
+};
+
 /** Rolling ground from TerrainNoise. Registered as "noise". */
 class NoiseTerrainGenerator : public TerrainGenerator {
    public:
 	/** @throws std::invalid_argument on out-of-range settings. */
 	explicit NoiseTerrainGenerator(const TerrainNoiseSettings& settings);
 
+	/**
+	 * Raises mountains. Set before the world uses this.
+	 * @throws std::invalid_argument on out-of-range settings.
+	 */
+	void setMountains(TerrainMountains mountains);
+
 	void heights(const WorldVector2* positions, size_t count, float* out) const override;
 
    private:
 	TerrainNoise m_noise;
+	TerrainMountains m_mountains;
+	/** Empty without mountains. */
+	std::optional<TerrainNoise> m_mountainNoise;
 };
 
 /**

@@ -94,6 +94,16 @@ TEST_F(ServerConsoleTest, ManagesPlayers) {
 	EXPECT_FALSE(network.session().bans()[0].address.empty());
 }
 
+TEST_F(ServerConsoleTest, KeepsTheWhitelist) {
+	const std::string id = network.session().playerId(1);
+	EXPECT_EQ(console.execute("allowed"), "the whitelist is off; everybody may join");
+	EXPECT_EQ(console.execute("allow " + id + " Ada of Town"), "allowed");
+	EXPECT_TRUE(contains(console.execute("allowed"), id + "  Ada of Town"));
+	EXPECT_EQ(console.execute("allow Ada"), "a player id has the form provider:id");
+	EXPECT_EQ(console.execute("disallow " + id), "no longer allowed");
+	EXPECT_EQ(console.execute("disallow " + id), "nobody is allowed under that id");
+}
+
 TEST_F(ServerConsoleTest, RemovesChangesAndStops) {
 	EXPECT_EQ(console.execute("kick 1"), "removed");
 	run();

@@ -175,12 +175,17 @@ void NetConnection::settle(SentPacket& packet, bool delivered) {
 		m_outgoing.pop_front();
 		m_firstOutgoing++;
 	}
-	for (uint8_t index = 0; index < packet.tagCount; index++) {
-		m_outcomes.push_back({packet.tags[index], delivered});
+	if (!packet.lost) {
+		for (uint8_t index = 0; index < packet.tagCount; index++) {
+			m_outcomes.push_back({packet.tags[index], delivered});
+		}
+		(delivered ? m_periodDelivered : m_periodLost)++;
+		m_loss += ((delivered ? 0.0 : 1.0) - m_loss) * 0.05;
 	}
-	(delivered ? m_periodDelivered : m_periodLost)++;
-	m_loss += ((delivered ? 0.0 : 1.0) - m_loss) * 0.05;
-	packet.counter = 0;
+	// A round trip that outgrew the timeout shows only in late acknowledgements.
+	// Without them the estimate would never recover, nor would the window advance.
+	if (delivered) packet.counter = 0;
+	packet.lost = !delivered;
 }
 
 double NetConnection::retransmitTimeout() const {
@@ -195,7 +200,7 @@ void NetConnection::detectLosses(double nowSeconds) {
 	const double overtaken = std::min(timeout, m_rtt * 1.25 + m_rttVariation + kReorderGrace);
 	for (uint64_t counter = m_oldestUnsettled; counter <= m_lastSent; counter++) {
 		SentPacket& packet = m_history[counter % kPacketHistory];
-		if (packet.counter == counter) {
+		if (packet.counter == counter && !packet.lost) {
 			const double age = nowSeconds - packet.sentAt;
 			const bool lost = age > (counter < m_highestAcked ? overtaken : timeout);
 			if (!lost) continue;
@@ -311,7 +316,7 @@ bool NetConnection::sendPacket(double nowSeconds, bool allowMessages) {
 	m_lastSent = counter;
 	if (eliciting) {
 		SentPacket& slot = m_history[counter % kPacketHistory];
-		if (slot.counter != 0) settle(slot, false);	 // history overrun
+		if (slot.counter != 0 && !slot.lost) settle(slot, false);	// history overrun
 		record.counter = counter;
 		record.sentAt = nowSeconds;
 		slot = record;

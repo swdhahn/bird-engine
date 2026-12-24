@@ -168,16 +168,21 @@ TEST(ServerSettings, ChecksIdentityAndReturn) {
 	const ServerSettings ordinary = ServerSettings::fromJson("{}");
 	EXPECT_EQ(ordinary.identityProviders, std::vector<std::string>{"device"});
 	EXPECT_FALSE(ordinary.allowGuests);
+	EXPECT_FALSE(ordinary.whitelist);
 	EXPECT_EQ(ordinary.reconnectSeconds, 60.0f);
 	const ServerSettings changed = ServerSettings::fromJson(ServerSettings::fromJson(
 			R"({"identityProviders": ["device", "steam"], "allowGuests": true,
-				"banFile": "b.json", "reconnectSeconds": 0})").toJson());
+				"banFile": "b.json", "whitelist": true, "whitelistFile": "w.json",
+				"reconnectSeconds": 0})").toJson());
 	EXPECT_EQ(changed.identityProviders, (std::vector<std::string>{"device", "steam"}));
 	EXPECT_TRUE(changed.allowGuests);
 	EXPECT_EQ(changed.banFile, "b.json");
+	EXPECT_TRUE(changed.whitelist);
+	EXPECT_EQ(changed.whitelistFile, "w.json");
 	EXPECT_EQ(changed.reconnectSeconds, 0.0f);
 	for (const char* text : {R"({"identityProviders": "device"})", R"({"identityProviders": [1]})",
-				 R"({"allowGuests": 1})", R"({"banFile": 1})", R"({"reconnectSeconds": -1})"}) {
+				 R"({"allowGuests": 1})", R"({"banFile": 1})", R"({"whitelist": "yes"})",
+				 R"({"whitelistFile": 1})", R"({"reconnectSeconds": -1})"}) {
 		EXPECT_THROW(ServerSettings::fromJson(text), std::invalid_argument) << text;
 	}
 }

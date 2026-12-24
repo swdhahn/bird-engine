@@ -273,9 +273,11 @@ void NetSession::host(const ServerSettings& settings, const std::string& playerN
 			settings.identityFile.empty() ? ServerIdentity::generate()
 										  : ServerIdentity::loadOrCreate(settings.identityFile));
 	auto bans = std::make_unique<BanList>(settings.banFile);
+	auto whitelist = std::make_unique<Whitelist>(settings.whitelistFile);
 	openSocket(settings.bindAddress, settings.port);
 	m_identity = std::move(identity);
 	m_bans = std::move(bans);
+	m_whitelist = std::move(whitelist);
 	m_serverHandshake = std::make_unique<ServerHandshake>(*m_identity);
 	m_serverKey = m_identity->publicKey();
 	m_settings = settings;
@@ -336,7 +338,7 @@ void NetSession::registerIdentityProvider(std::shared_ptr<IdentityProvider> prov
 }
 
 void NetSession::requireHosting() const {
-	if (m_role != NetRole::Host) throw std::logic_error("NetSession: only a host keeps bans");
+	if (m_role != NetRole::Host) throw std::logic_error("NetSession: only a host decides who may enter");
 }
 
 std::string NetSession::playerId(uint32_t peerId) const {
@@ -376,6 +378,21 @@ const std::vector<Ban>& NetSession::bans() const {
 	return m_bans->entries();
 }
 
+void NetSession::allow(const std::string& playerId, const std::string& name) {
+	requireHosting();
+	m_whitelist->add({playerId, name});
+}
+
+bool NetSession::disallow(const std::string& playerId) {
+	requireHosting();
+	return m_whitelist->remove(playerId);
+}
+
+const std::vector<WhitelistEntry>& NetSession::allowed() const {
+	requireHosting();
+	return m_whitelist->entries();
+}
+
 uint32_t NetSession::linkNumber(uint32_t peerId) const {
 	const auto peer = m_peers.find(peerId);
 	return peer != m_peers.end() && peer->second->state == PeerState::Joined
@@ -413,6 +430,7 @@ void NetSession::replay(std::unique_ptr<SessionReplay> recording) {
 		if (!m_settings.dedicated) m_roster[kHostPeerId] = header.playerName;
 		m_hostPlayerId = header.playerId;
 		m_bans = std::make_unique<BanList>();
+		m_whitelist = std::make_unique<Whitelist>();
 	} else {
 		m_role = NetRole::Client;
 		m_join = JoinSettings();
@@ -805,6 +823,15 @@ void NetSession::enter(Peer& peer, double nowSeconds) {
 	const auto today = static_cast<int64_t>(std::time(nullptr));
 	if (const auto ban = m_bans->find(peer.playerId, peer.endpoint, today)) {
 		beginClosing(peer, bannedText(*ban), nowSeconds);
+		return;
+	}
+	if (m_settings.whitelist && !m_whitelist->contains(peer.playerId)) {
+		if (!peer.playerId.empty()) {
+			platform::log(platform::LogLevel::Info,
+					"Not on the whitelist: '" + peer.name + "', " + peer.playerId);
+			m_events.push_back({Event::Kind::PeerRefused, 0, peer.name, peer.playerId});
+		}
+		beginClosing(peer, "not on the whitelist", nowSeconds);
 		return;
 	}
 	const auto held = std::find_if(m_peers.begin(), m_peers.end(), [&](const auto& entry) {
@@ -1341,6 +1368,7 @@ void NetSession::reset() {
 	m_serverHandshake.reset();
 	m_identity.reset();
 	m_bans.reset();
+	m_whitelist.reset();
 	m_hostPlayerId.clear();
 	m_clientHandshake.reset();
 	m_proof = {};

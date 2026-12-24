@@ -7,6 +7,14 @@ add_library(
   TerrainNoise.cpp
   TerrainGenerator.h
   TerrainGenerator.cpp
+  RegionMap.h
+  RegionMap.cpp
+  RiverNetwork.h
+  RiverNetwork.cpp
+  LandSwell.h
+  LandSwell.cpp
+  LandTerrainGenerator.h
+  LandTerrainGenerator.cpp
   TerrainMesher.h
   TerrainMesher.cpp
   TerrainLod.h

@@ -114,6 +114,12 @@ class CollisionShape {
 									  uint32_t sampleCount, float spacing);
 
 	/**
+	 * A shape at `scale` times its size, sharing the original's data.
+	 * @throws std::invalid_argument for an empty shape or a non-positive scale.
+	 */
+	static CollisionShape scaled(const CollisionShape& shape, float scale);
+
+	/**
 	 * Several shapes rigidly joined.
 	 * @throws std::invalid_argument when parts is empty or a part is empty.
 	 */

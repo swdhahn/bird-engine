@@ -121,7 +121,7 @@ std::unique_ptr<CellContent> FoliageCellLoader::load(
 	const std::string path =
 			WorldManifest::cellPath(m_directory, coord, WorldManifest::kFoliageSuffix);
 	FoliageOverrides overrides;
-	if (platform::VFS::get().exists(path)) {
+	if (!m_directory.empty() && platform::VFS::get().exists(path)) {
 		const auto bytes = platform::VFS::get().readFile(path);
 		if (!bytes) throw std::runtime_error("FoliageCellLoader: cannot read " + path);
 		overrides = FoliageOverrides::parse(*bytes, path);

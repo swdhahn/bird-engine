@@ -37,6 +37,9 @@ constexpr const char* kHelp =
 		"banip <id> [time] [reason]   likewise, together with the network address\n"
 		"bans                         who is banned\n"
 		"unban <player id | address>  lift a ban\n"
+		"allow <player id> [name]     put a player on the whitelist\n"
+		"disallow <player id>         take a player off the whitelist\n"
+		"allowed                      who is on the whitelist\n"
 		"level <name>                 move everybody to a level\n"
 		"say <text>                   show a notice to everybody\n"
 		"stop                         end the server";
@@ -136,6 +139,16 @@ std::string describeBans(const NetSession& session) {
 	return text.str();
 }
 
+std::string describeAllowed(const NetSession& session) {
+	std::ostringstream text;
+	text << (session.settings().whitelist ? "the whitelist is in force"
+										  : "the whitelist is off; everybody may join");
+	for (const WhitelistEntry& entry : session.allowed()) {
+		text << "\n" << entry.playerId << "  " << entry.name;
+	}
+	return text.str();
+}
+
 }  // namespace
 
 struct ServerConsole::Input {
@@ -209,6 +222,16 @@ std::string ServerConsole::execute(const std::string& text) {
 		if (command == "unban") {
 			const std::string who = needed(word(line), "a player id or an address; see bans");
 			return session.unban(who) ? "ban lifted" : "nobody is banned under that name";
+		}
+		if (command == "allowed") return describeAllowed(session);
+		if (command == "allow") {
+			const std::string who = needed(word(line), "a player id; the log shows refused ones");
+			session.allow(who, remainder(line));
+			return "allowed";
+		}
+		if (command == "disallow") {
+			const std::string who = needed(word(line), "a player id; see allowed");
+			return session.disallow(who) ? "no longer allowed" : "nobody is allowed under that id";
 		}
 		if (command == "level") {
 			m_network.levels().change(needed(remainder(line), "a level"));

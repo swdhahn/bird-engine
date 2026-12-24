@@ -109,6 +109,14 @@ class ResourceManager {
 									   const std::string& fragmentPath);
 
 	/**
+	 * Resolves a path stored in the asset at @p path, relative to that asset's
+	 * folder. One file gives one result from any folder, so models in different
+	 * folders share their textures in the cache.
+	 */
+	BIRD_NO_EXPORT static std::string siblingPath(
+			const std::string& path, const std::string& relative);
+
+	/**
 	 * Loads material parameters and texture maps from disk.
 	 */
 	std::shared_ptr<Material> loadMaterial(const std::string& path);

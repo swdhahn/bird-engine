@@ -670,17 +670,17 @@ void PhysicsWorld::debugDraw(DebugDrawList& out, const PhysicsDebugSettings& set
 
 // ----------------------------------------------------- render interpolation
 
+void PhysicsWorld::setInterpolationAlpha(float alpha) {
+	m_impl->alpha = glm::clamp(alpha, 0.0f, 1.0f);
+}
+
 void PhysicsWorld::interpolate(float alpha) {
+	setInterpolationAlpha(alpha);
 	PhysicsWorldImpl& impl = *m_impl;
-	_setInterpolationAlpha(alpha);
 	for (CharacterControllerComponent* character : impl.characters) character->_interpolate();
 	for (const uint32_t id : impl.moved) {
 		if (RigidBodyComponent* body = lookup(impl, id)) body->_interpolate();
 	}
-}
-
-void PhysicsWorld::_setInterpolationAlpha(float alpha) {
-	m_impl->alpha = glm::clamp(alpha, 0.0f, 1.0f);
 }
 
 float PhysicsWorld::getInterpolationAlpha() const {

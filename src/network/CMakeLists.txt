@@ -69,6 +69,10 @@ add_library(
   identity/DeviceIdentity.cpp
   identity/BanList.h
   identity/BanList.cpp
+  identity/PrivateList.h
+  identity/PrivateList.cpp
+  identity/Whitelist.h
+  identity/Whitelist.cpp
   level/LevelSystem.h
   level/LevelSystem.cpp
   rpc/CallLimiter.h

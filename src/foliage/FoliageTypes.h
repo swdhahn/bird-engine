@@ -36,6 +36,11 @@ struct BIRD_NO_EXPORT FoliageInstance {
 	uint32_t id = 0;
 	/** Hash of id in [0, 1): instances of a chunk are stored sorted by rank. */
 	float rank = 0.0f;
+	/**
+	 * A number in (0, 1] of the game's own, which its vertex shader reads with
+	 * foliageOwnNumber(); 0 for none. Not saved with a world.
+	 */
+	float own = 0.0f;
 };
 
 /**
@@ -49,7 +54,10 @@ struct BIRD_NO_EXPORT FoliageInstanceGpu {
 	int16_t rotation[4];
 	/** Scale and rank (location 9, 2 x float16). */
 	uint16_t scaleRank[2];
-	/** Tint, sway phase, stiffness, variant (location 10, 4 x unorm8). */
+	/**
+	 * Tint, sway phase, stiffness, variant (location 10, 4 x unorm8). An
+	 * instance's own number takes the bytes of phase and stiffness.
+	 */
 	uint8_t variation[4];
 	/** Instance id (not read by shaders; picking and debugging). */
 	uint32_t id;
@@ -81,7 +89,7 @@ BIRD_NO_EXPORT FoliageInstanceGpu pack(const FoliageInstance& instance);
 
 /**
  * Builds an instance from the eight-float public layout
- * (x, y, z, yaw, scale, tint, alignment, reserved), aligning toward a
+ * (x, y, z, yaw, scale, tint, alignment, own number), aligning toward a
  * ground normal by the alignment fraction.
  *
  * @throws std::invalid_argument when a value is not finite or scale <= 0.

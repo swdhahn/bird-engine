@@ -24,6 +24,7 @@ class TerrainTileSource;
 class FoliageCellLoader : public CellLoader {
    public:
 	/**
+	 * @param directory World directory holding the painted changes; empty for none.
 	 * @param source Ground the plants stand on.
 	 * @param palette Prototypes by palette index, shared by every cell.
 	 * @param rules Rules this loader grows (they share one load radius).

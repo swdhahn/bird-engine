@@ -13,6 +13,7 @@
 
 namespace bird {
 
+class CollisionShape;
 class Mesh;
 class Material;
 struct ImpostorAtlas;
@@ -31,10 +32,12 @@ enum class FoliageImpostorMode : uint8_t {
 enum class FoliageCollisionKind : uint8_t {
 	/** Nothing: grass, flowers, ground cover. */
 	None = 0,
-	/** A solid upright capsule per instance (trunks, posts, rocks). */
+	/** A solid upright capsule per instance (trunks, posts). */
 	Capsule = 1,
 	/** A sensor capsule per instance: overlaps are reported, nothing is blocked (bushes). */
-	Sensor = 2
+	Sensor = 2,
+	/** The triangles of level 0 as drawn, solid (rocks, fallen logs). */
+	Mesh = 3
 };
 
 /**
@@ -239,10 +242,11 @@ class FoliagePrototype {
 
 	/**
 	 * Sets per-instance collision.
-	 * @param kind None, a solid capsule, or a sensor capsule.
-	 * @param radius Capsule radius at scale 1 (meters, > 0 unless None).
-	 * @param height Capsule height at scale 1 including caps (>= 2 * radius).
-	 * @throws std::invalid_argument for inconsistent dimensions.
+	 * @param kind None, a solid capsule, a sensor capsule, or level 0's triangles.
+	 * @param radius Capsule radius at scale 1 (meters, > 0); ignored without a capsule.
+	 * @param height Capsule height at scale 1 including caps (>= 2 * radius); likewise.
+	 * @throws std::invalid_argument for inconsistent dimensions, or for Mesh
+	 *         when level 0 has no CPU-side triangles.
 	 */
 	void setCollision(FoliageCollisionKind kind, float radius, float height);
 	FoliageCollisionKind getCollisionKind() const {
@@ -253,6 +257,15 @@ class FoliagePrototype {
 	}
 	float getCollisionHeight() const {
 		return m_collisionHeight;
+	}
+	/** Whether instances collide as a capsule, solid or sensor. */
+	bool hasCollisionCapsule() const {
+		return m_collisionKind == FoliageCollisionKind::Capsule ||
+			   m_collisionKind == FoliageCollisionKind::Sensor;
+	}
+	/** Level 0's triangles at scale 1, which every instance shares; null unless Mesh. */
+	BIRD_NO_EXPORT const std::shared_ptr<const CollisionShape>& getCollisionMesh() const {
+		return m_collisionMesh;
 	}
 
 	// ------------------------------------------------------- layout
@@ -316,6 +329,7 @@ class FoliagePrototype {
 	FoliageCollisionKind m_collisionKind = FoliageCollisionKind::None;
 	float m_collisionRadius = 0.0f;
 	float m_collisionHeight = 0.0f;
+	std::shared_ptr<const CollisionShape> m_collisionMesh;
 	float m_chunkSize = 16.0f;
 	bool m_chunkSizeExplicit = false;
 	AABB m_localBounds;

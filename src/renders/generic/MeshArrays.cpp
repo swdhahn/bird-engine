@@ -13,6 +13,7 @@ namespace {
 
 constexpr size_t kPositionComponents = 3;
 constexpr size_t kTextureCoordComponents = 2;
+constexpr size_t kTangentComponents = 4;
 
 void requireFinite(const std::vector<float>& values, const char* name) {
 	for (size_t i = 0; i < values.size(); i++) {
@@ -25,7 +26,7 @@ void requireFinite(const std::vector<float>& values, const char* name) {
 
 void validateArrays(const std::vector<float>& positions, const std::vector<uint32_t>& indices,
 		const std::shared_ptr<Material>& material, const std::vector<float>& normals,
-		const std::vector<float>& textureCoords) {
+		const std::vector<float>& textureCoords, const std::vector<float>& tangents) {
 	const std::string prefix = "createMeshFromArrays: ";
 	if (positions.empty() || positions.size() % kPositionComponents != 0) {
 		throw std::invalid_argument(prefix +
@@ -59,12 +60,18 @@ void validateArrays(const std::vector<float>& positions, const std::vector<uint3
 									std::to_string(vertexCount * kTextureCoordComponents) +
 									"), got " + std::to_string(textureCoords.size()));
 	}
+	if (!tangents.empty() && tangents.size() != vertexCount * kTangentComponents) {
+		throw std::invalid_argument(prefix + "tangents must be empty or hold 4 floats per vertex (" +
+									std::to_string(vertexCount * kTangentComponents) +
+									"), got " + std::to_string(tangents.size()));
+	}
 	if (material == nullptr) {
 		throw std::invalid_argument(prefix + "material must not be null");
 	}
 	requireFinite(positions, "positions");
 	requireFinite(normals, "normals");
 	requireFinite(textureCoords, "textureCoords");
+	requireFinite(tangents, "tangents");
 }
 
 template <typename T, uint8_t t_attributeSize = 3>
@@ -116,8 +123,9 @@ std::vector<float> computeSmoothNormals(
 
 std::shared_ptr<Mesh> createMeshFromArrays(const std::vector<float>& positions,
 		const std::vector<uint32_t>& indices, std::shared_ptr<Material> material,
-		const std::vector<float>& normals, const std::vector<float>& textureCoords) {
-	validateArrays(positions, indices, material, normals, textureCoords);
+		const std::vector<float>& normals, const std::vector<float>& textureCoords,
+		const std::vector<float>& tangents) {
+	validateArrays(positions, indices, material, normals, textureCoords, tangents);
 
 	MeshBuilder builder;
 	builder.setIndexBuffer(makeStagedBuffer(indices, BUFFER_ELEMENT_ARRAY))
@@ -129,6 +137,9 @@ std::shared_ptr<Mesh> createMeshFromArrays(const std::vector<float>& positions,
 	// An absent stream leaves the attribute disabled, which reads as zero.
 	if (!textureCoords.empty()) {
 		builder.setTextureCoordBuffer(makeStagedBuffer<float, 2>(textureCoords, BUFFER_ARRAY));
+	}
+	if (!tangents.empty()) {
+		builder.setTangentBuffer(makeStagedBuffer<float, 4>(tangents, BUFFER_ARRAY));
 	}
 	return builder.build();
 }

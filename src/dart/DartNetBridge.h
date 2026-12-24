@@ -84,8 +84,8 @@ BIRD_DART_NET_API void bird_net_host(const char* name, const char* playerName,
 		const char* bindAddress, int32_t port, int32_t maxPlayers, float tickRate,
 		const char* scene, const char* password, const char* gameId, const char* identityFile,
 		float viewDistance, float maxRewind, const char* identityProviders, bool allowGuests,
-		const char* banFile, float reconnectSeconds, bool publicListing,
-		const char* directory);
+		const char* banFile, bool whitelist, const char* whitelistFile, float reconnectSeconds,
+		bool publicListing, const char* directory);
 /** Begins a search for servers, in place of an earlier one. */
 BIRD_DART_NET_API void bird_net_search(const char* gameId, bool nearby, int32_t nearbyPort,
 		const char* directory, const char* directoryKey, const char* knownServersFile,
@@ -113,6 +113,11 @@ BIRD_DART_NET_API void bird_net_ban(
 		uint32_t peerId, const char* reason, int64_t seconds, bool address);
 /** @return False when nobody was banned under that id or address. */
 BIRD_DART_NET_API bool bird_net_unban(const char* playerIdOrAddress);
+BIRD_DART_NET_API void bird_net_allow(const char* playerId, const char* name);
+/** @return False when nobody was allowed under that id. */
+BIRD_DART_NET_API bool bird_net_disallow(const char* playerId);
+/** Everyone on the whitelist: `id<tab>name` per line. Valid until the next call. */
+BIRD_DART_NET_API const char* bird_net_allowed(void);
 /** Valid until the next call. */
 BIRD_DART_NET_API const char* bird_net_player_id(uint32_t peerId);
 BIRD_DART_NET_API void bird_net_register_identity(int32_t providerIndex, const char* name);

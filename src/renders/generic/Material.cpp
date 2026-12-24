@@ -96,6 +96,11 @@ Material& Material::setDoubleSided(bool doubleSided) {
 	return *this;
 }
 
+Material& Material::setNearClipped(bool nearClipped) {
+	m_nearClipped = nearClipped;
+	return *this;
+}
+
 Material& Material::setForceForward(bool forceForward) {
 	m_forceForward = forceForward;
 	return *this;
@@ -179,6 +184,7 @@ void Material::swapFrom(Material& other) {
 	m_domain = other.m_domain;
 	m_blendMode = other.m_blendMode;
 	m_doubleSided = other.m_doubleSided;
+	m_nearClipped = other.m_nearClipped;
 	m_forceForward = other.m_forceForward;
 	m_castsShadows = other.m_castsShadows;
 	m_textures = other.m_textures;

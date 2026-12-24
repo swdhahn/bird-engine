@@ -107,8 +107,9 @@ class FoliageSystem : public ProcessScriptComponent {
 	/**
 	 * Adds instances from eight floats each (FOLIAGE_INSTANCE_FLOATS):
 	 * x, y, z relative to getOrigin(), yaw in radians, scale, tint in [0, 1], ground alignment in
-	 * [0, 1] (tilts toward +Y here; scatterOnTerrain aligns to the ground),
-	 * reserved. A Dart Float32List crosses as one block copy.
+	 * [0, 1] (no effect here, where the ground counts as level),
+	 * a number in (0, 1] of the game's own for its vertex shader or 0 (see
+	 * foliageOwnNumber() in foliage_vertex.glsl). A Dart Float32List crosses as one block copy.
 	 *
 	 * @return Id of the first instance added; ids are consecutive.
 	 * @throws std::out_of_range for an unknown prototype.
@@ -116,6 +117,17 @@ class FoliageSystem : public ProcessScriptComponent {
 	 *         of eight, or a value is not finite, or a scale is <= 0.
 	 */
 	uint32_t addInstances(uint32_t prototypeId, const std::vector<float>& packed);
+
+	/**
+	 * As addInstances(), on sloping ground: each instance leans toward the
+	 * ground's normal by its ground alignment.
+	 * @param rises Two floats per instance: how many meters the ground rises
+	 *        per meter along +X and along +Z.
+	 * @throws As addInstances(), and std::invalid_argument when rises has
+	 *         another length or a value that is not finite.
+	 */
+	uint32_t addInstancesOnSlopes(uint32_t prototypeId, const std::vector<float>& packed,
+			const std::vector<float>& rises);
 
 	/** Adds one upright instance. @return Its id. @throws as addInstances(). */
 	uint32_t addInstance(
@@ -188,7 +200,7 @@ class FoliageSystem : public ProcessScriptComponent {
 
 	/**
 	 * Nearest instance hit by a ray, tested against each instance's
-	 * collision capsule (or its bounding sphere when it has none). Works
+	 * collision capsule, or its bounding sphere when it has none. Works
 	 * everywhere, whether or not collision bodies are built.
 	 * @throws std::invalid_argument for a zero direction or negative distance.
 	 */
