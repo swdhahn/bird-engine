@@ -178,6 +178,27 @@ TEST(NetConnection, MeasuresRoundTripAndLoss) {
 	EXPECT_NEAR(lossy.a.connection.stats().packetLoss, 0.2, 0.15);
 }
 
+TEST(NetConnection, RecoversWhenTheRoundTripGrowsBeyondTheTimeout) {
+	Link link;
+	link.run(3.0);
+	NetConditions distant;
+	distant.latencySeconds = 0.15;
+	link.a.simulator.setConditions(distant);
+	link.b.simulator.setConditions(distant);
+	std::vector<Bytes> sent;
+	// More than the window holds, so chunks nobody saw acknowledged would stall it.
+	for (int i = 0; i < 600; i++) {
+		sent.push_back(patterned(20, i));
+		link.a.connection.sendReliable(sent.back().data(), sent.back().size());
+		link.tick();
+	}
+	link.run(2.0);
+	EXPECT_EQ(link.b.reliable, sent);
+	EXPECT_TRUE(link.a.connection.reliableIdle());
+	EXPECT_NEAR(link.a.connection.stats().rttSeconds, 0.3, 0.05);
+	EXPECT_LT(link.a.connection.stats().packetLoss, 0.05);
+}
+
 TEST(NetConnection, IdleLinksStayAliveCheaply) {
 	Link link;
 	link.run(20.0);

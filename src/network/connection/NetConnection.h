@@ -154,6 +154,7 @@ class NetConnection {
 	struct SentPacket {
 		uint64_t counter = 0;  // 0 marks a slot whose fate is settled
 		double sentAt = 0.0;
+		bool lost = false;	// given up, yet its acknowledgement may still come
 		std::array<uint64_t, kMaxChunksPerPacket> chunks{};
 		std::array<uint32_t, kMaxTagsPerPacket> tags{};
 		uint8_t chunkCount = 0;
