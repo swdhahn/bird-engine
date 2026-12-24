@@ -4,14 +4,15 @@
 
 #include "ResourceManager.h"
 
+#include <algorithm>
 #include <optional>
 #include <sstream>
 #include <vector>
 
 #include "../animation/skeletal/PoseOps.h"
-#include "../platform/Log.h"
 #include "../diagnostics/FallbackAssets.h"
 #include "../diagnostics/Logger.h"
+#include "../platform/Log.h"
 #include "../platform/VFS.h"
 #ifdef BIRD_ENABLE_HOT_RELOAD
 #include "../hotreload/HotReloadManager.h"
@@ -19,26 +20,9 @@
 
 namespace bird {
 
-namespace {
-
-/**
- * Opens a baked asset through the platform VFS as an in-memory stream, so
- * assets inside an APK or an app bundle load like files on a desktop.
- * @return nullptr when the file is missing. O(file size).
- */
-std::unique_ptr<std::istringstream> openBaked(const std::string& path) {
-	std::optional<std::vector<uint8_t>> bytes =
-		platform::VFS::get().readFile(path);
-	if (!bytes) return nullptr;
-	return std::make_unique<std::istringstream>(
-		std::string(bytes->begin(), bytes->end()), std::ios::binary);
-}
-
-}  // namespace
-
 ResourceManager::ResourceManager() {
-	m_resources = new std::unordered_map<
-		std::string, std::shared_ptr<Resource>>[ASSET_TYPE_CUSTOM + 1];
+	m_resources =
+			new std::unordered_map<std::string, std::shared_ptr<Resource>>[ASSET_TYPE_PREFAB + 1];
 }
 
 ResourceManager::~ResourceManager() {
@@ -46,6 +30,78 @@ ResourceManager::~ResourceManager() {
 	disableHotReload();
 #endif
 	delete[] m_resources;
+}
+
+std::shared_ptr<const std::string> ResourceManager::prefetchFile(const std::string& path) {
+	{
+		std::lock_guard<std::mutex> lock(m_prefetchMutex);
+		const auto found = m_prefetched.find(path);
+		if (found != m_prefetched.end()) return found->second;
+	}
+	const std::optional<std::vector<uint8_t>> bytes = platform::VFS::get().readFile(path);
+	if (!bytes) return nullptr;
+	auto text = std::make_shared<const std::string>(bytes->begin(), bytes->end());
+	std::lock_guard<std::mutex> lock(m_prefetchMutex);
+	m_prefetched[path] = text;
+	return text;
+}
+
+std::unique_ptr<std::istringstream> ResourceManager::openBaked(const std::string& path) {
+	{
+		std::lock_guard<std::mutex> lock(m_prefetchMutex);
+		const auto found = m_prefetched.find(path);
+		if (found != m_prefetched.end()) {
+			auto stream = std::make_unique<std::istringstream>(*found->second, std::ios::binary);
+			m_prefetched.erase(found);
+			return stream;
+		}
+	}
+	// Through the platform VFS, so assets inside an APK load like files.
+	const std::optional<std::vector<uint8_t>> bytes = platform::VFS::get().readFile(path);
+	if (!bytes) return nullptr;
+	return std::make_unique<std::istringstream>(
+			std::string(bytes->begin(), bytes->end()), std::ios::binary);
+}
+
+void ResourceManager::prefetchModel(const std::string& path) {
+	const std::string root = RESOURCE_PATH + path;
+	const auto model = prefetchFile(root + ".bird");
+	uint16_t meshCount = 0;
+	if (!model || model->size() < sizeof(meshCount)) return;
+	std::memcpy(&meshCount, model->data(), sizeof(meshCount));
+	if (platform::VFS::get().exists(root + ".skel.bird")) prefetchFile(root + ".skel.bird");
+	const std::string directory = std::filesystem::path(root).remove_filename().string();
+	// Materials are numbered from zero; a model never has more than meshes.
+	for (uint32_t i = 0; i < meshCount; i++) {
+		const std::string name = root + std::to_string(i) + ".mat.bird";
+		if (!platform::VFS::get().exists(name)) break;
+		const auto material = prefetchFile(name);
+		if (!material) break;
+		std::istringstream stream(*material, std::ios::binary);
+		for (const auto& [slot, texture] : format::readMaterialFile(stream).textures) {
+			prefetchFile(directory + texture + ".bird");
+		}
+	}
+}
+
+size_t ResourceManager::unloadUnused() {
+	size_t dropped = 0;
+	// Meshes hold materials and materials hold textures: release in that order.
+	for (auto it = m_meshes.begin(); it != m_meshes.end();) {
+		const bool unused = std::all_of(it->second.begin(), it->second.end(),
+				[](const auto& mesh) { return mesh.use_count() == 1; });
+		it = unused ? (dropped++, m_meshes.erase(it)) : std::next(it);
+	}
+	for (AssetType type : {ASSET_TYPE_MATERIAL, ASSET_TYPE_TEXTURE}) {
+		auto& cache = m_resources[type];
+		for (auto it = cache.begin(); it != cache.end();) {
+			it = it->second.use_count() == 1 ? (dropped++, cache.erase(it)) : std::next(it);
+		}
+	}
+	std::lock_guard<std::mutex> lock(m_prefetchMutex);
+	dropped += m_prefetched.size();
+	m_prefetched.clear();
+	return dropped;
 }
 
 void ResourceManager::init() {
@@ -133,9 +189,21 @@ std::shared_ptr<Font> ResourceManager::buildFontFromBaked(
 
 	format::FontHeader header{};
 	file->read(reinterpret_cast<char*>(&header), sizeof(header));
+	if (!*file || header.version < format::FONT_FORMAT_MIN_VERSION ||
+		header.version > format::FONT_FORMAT_VERSION ||
+		header.glyphCount == 0 || header.glyphCount > 65536) {
+		throw std::runtime_error("Unsupported or corrupt font file: " + path +
+								 ".bird (re-run BuildTools)");
+	}
 	std::vector<format::FontGlyph> glyphs(header.glyphCount);
 	file->read(reinterpret_cast<char*>(glyphs.data()),
 			   glyphs.size() * sizeof(format::FontGlyph));
+	std::vector<uint32_t> codepoints;
+	if (header.version >= 3) {
+		codepoints.resize(header.glyphCount);
+		file->read(reinterpret_cast<char*>(codepoints.data()),
+				   codepoints.size() * sizeof(uint32_t));
+	}
 	const size_t texelCount =
 		static_cast<size_t>(header.atlasWidth) * header.atlasHeight;
 	std::vector<uint8_t> distance(texelCount);
@@ -159,6 +227,10 @@ std::shared_ptr<Font> ResourceManager::buildFontFromBaked(
 			.generateMipMaps()
 			.build();
 
+	if (header.version >= 3) {
+		return std::make_shared<Font>(header, std::move(glyphs),
+									  std::move(codepoints), atlas);
+	}
 	return std::make_shared<Font>(header, std::move(glyphs), atlas);
 }
 

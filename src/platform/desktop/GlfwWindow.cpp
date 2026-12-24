@@ -10,6 +10,8 @@
 #include <GLFW/glfw3.h>
 
 #include <cctype>
+#include <cstdio>
+#include <cstdlib>
 #include <stdexcept>
 
 #include "../../renders/GraphicsConstants.h"
@@ -35,12 +37,38 @@ InputAction toAction(int glfwAction) {
 	}
 }
 
+/**
+ * Reads BIRD_PASSIVE_WINDOW ("x,y"), for automated checks beside other work:
+ * the window opens at that desktop position without taking the focus, and
+ * never captures the cursor. Returns whether it is set.
+ *
+ * Throws std::invalid_argument when it is malformed.
+ */
+bool passivePosition(int& x, int& y) {
+	const char* value = std::getenv("BIRD_PASSIVE_WINDOW");
+	if (value == nullptr || *value == '\0') return false;
+	char rest = '\0';
+	if (std::sscanf(value, "%d,%d%c", &x, &y, &rest) != 2) {
+		throw std::invalid_argument("BIRD_PASSIVE_WINDOW must be \"x,y\"");
+	}
+	return true;
+}
+
 }  // namespace
 
 GlfwWindow::GlfwWindow(uint32_t width, uint32_t height,
 					   const std::string& title) {
 	if (!glfwInit()) {
 		throw std::runtime_error("GLFW could not be initialized!");
+	}
+
+	int passiveX = 0, passiveY = 0;
+	m_passive = passivePosition(passiveX, passiveY);
+	if (m_passive) {
+		// Hidden until placed, so it never shows elsewhere or takes the focus.
+		glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+		glfwWindowHint(GLFW_FOCUSED, GLFW_FALSE);
+		glfwWindowHint(GLFW_FOCUS_ON_SHOW, GLFW_FALSE);
 	}
 
 	if (CURRENT_GRAPHICS_PIPELINE == GRAPHICS_PIPELINE_VULKAN) {
@@ -55,15 +83,24 @@ GlfwWindow::GlfwWindow(uint32_t width, uint32_t height,
 		glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
 		glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 0);
 #else
-		glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
-		glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 1);
 #ifdef __APPLE__
 		glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE);
 #endif
 		glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
 #endif
+#if defined(BIRD_GL_ES)
 		m_pWindow =
 			glfwCreateWindow(width, height, title.c_str(), nullptr, nullptr);
+#else
+		// Some drivers grant exactly the version requested: ask for the one
+		// with compute shaders first, then for the engine's baseline.
+		for (const auto& [major, minor] : {std::pair{4, 6}, std::pair{4, 1}}) {
+			glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, major);
+			glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, minor);
+			m_pWindow = glfwCreateWindow(width, height, title.c_str(), nullptr, nullptr);
+			if (m_pWindow != nullptr) break;
+		}
+#endif
 		if (m_pWindow == nullptr) {
 			glfwTerminate();
 			throw std::runtime_error("GLFW could not create an OpenGL window");
@@ -74,6 +111,10 @@ GlfwWindow::GlfwWindow(uint32_t width, uint32_t height,
 		glViewport(0, 0, fwidth, fheight);
 	} else {
 		throw std::invalid_argument("Graphics Pipeline is not supported!");
+	}
+	if (m_passive) {
+		glfwSetWindowPos(m_pWindow, passiveX, passiveY);
+		glfwShowWindow(m_pWindow);
 	}
 	int w, h, channels;
 	unsigned char* pixels = stbi_load("logo.jpg", &w, &h, &channels, 4);
@@ -113,6 +154,7 @@ bool GlfwWindow::pollResize() {
 }
 
 void GlfwWindow::setCursorMode(CursorMode mode) {
+	if (m_passive) return;
 	int value = GLFW_CURSOR_NORMAL;
 	if (mode == CursorMode::Hidden) value = GLFW_CURSOR_HIDDEN;
 	if (mode == CursorMode::Disabled) value = GLFW_CURSOR_DISABLED;
@@ -120,7 +162,7 @@ void GlfwWindow::setCursorMode(CursorMode mode) {
 }
 
 bool GlfwWindow::setRawMouseMotion(bool enabled) {
-	if (!glfwRawMouseMotionSupported()) return false;
+	if (m_passive || !glfwRawMouseMotionSupported()) return false;
 	glfwSetInputMode(m_pWindow, GLFW_RAW_MOUSE_MOTION,
 					 enabled ? GLFW_TRUE : GLFW_FALSE);
 	return true;

@@ -13,14 +13,12 @@ GLForwardPass::GLForwardPass(ResourceManager& resources,
 									  "assets/shaders/forward.frag"),
 				 resources.loadShader("assets/shaders/mesh_skinned.vert",
 									  "assets/shaders/forward.frag"),
-				 skinning),
+				 skinning, GLMeshPrograms::SurfaceOverride::Allow),
 	  m_particleRenderer(resources) {}
 
-void GLForwardPass::execute(
-	const RenderQueue& queue,
-	const std::vector<ParticleEmitter*>& particleEmitters,
-	const Matrix4& cameraView, GLRenderTargets& targets,
-	GLRenderState& state) {
+void GLForwardPass::execute(const RenderQueue& queue,
+		const std::vector<ParticleEmitter*>& particleEmitters, const Matrix4& cameraView,
+		const WorldVector3& renderOrigin, GLRenderTargets& targets, GLRenderState& state) {
 	const auto& opaque = queue.bucket(RenderBucket::ForwardOpaque);
 	const auto& transparent = queue.bucket(RenderBucket::Transparent);
 	if (opaque.empty() && transparent.empty() && particleEmitters.empty()) {
@@ -59,7 +57,7 @@ void GLForwardPass::execute(
 	// transparency pass with depth testing enabled, depth writes disabled,
 	// and alpha or additive blending.
 	if (!particleEmitters.empty()) {
-		m_particleRenderer.draw(particleEmitters, cameraView, state);
+		m_particleRenderer.draw(particleEmitters, cameraView, renderOrigin, state);
 	}
 
 	state.setDepthWrite(true);

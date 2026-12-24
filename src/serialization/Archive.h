@@ -43,6 +43,13 @@ struct SerializationContext {
 	PrefabManager* prefabManager = nullptr;
 
 	/**
+	 * Directory of the scene file being saved or loaded. Empty for an
+	 * in-memory archive. Terrain packages written beside the scene resolve
+	 * relative paths against this directory.
+	 */
+	std::string assetDirectory;
+
+	/**
 	 * Remaps an EntityRef using uuidRemap if present.
 	 * External references not in uuidRemap are returned unchanged.
 	 */
@@ -156,6 +163,7 @@ class Archive {
 	virtual bool field(const char* name, UUID& value) = 0;
 	virtual bool field(const char* name, Vector2& value) = 0;
 	virtual bool field(const char* name, Vector3& value) = 0;
+	virtual bool field(const char* name, WorldVector3& value) = 0;
 	virtual bool field(const char* name, Vector4& value) = 0;
 	virtual bool field(const char* name, Quaternion& value) = 0;
 	virtual bool field(const char* name, Matrix4& value) = 0;

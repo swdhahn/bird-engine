@@ -13,11 +13,17 @@ add_library(
   generic/ShaderBinary.h
   generic/Buffer.h
   generic/RawBuffer.h
+  generic/HostRawBuffer.h
+  generic/HostMesh.h
+  generic/FrameStats.h
+  generic/FrameStats.cpp
   generic/RawBuffer.cpp
   generic/Mesh.cpp
   generic/Mesh.h
   generic/Material.cpp
   generic/Material.h
+  generic/ShaderMaterial.cpp
+  generic/ShaderMaterial.h
   generic/Shader.cpp
   generic/Shader.h
   generic/FrameBuffer.h
@@ -30,6 +36,8 @@ add_library(
   generic/GpuLayouts.h
   generic/RenderQueue.h
   generic/RenderQueue.cpp
+  generic/Fog.h
+  generic/Fog.cpp
   generic/LightList.h
   generic/LightList.cpp
   generic/ShadowAtlas.h
@@ -39,7 +47,9 @@ add_library(
   generic/ShadowPlanner.h
   generic/ShadowPlanner.cpp
   generic/PrimitiveMeshes.h
-  generic/PrimitiveMeshes.cpp)
+  generic/PrimitiveMeshes.cpp
+  generic/MeshArrays.cpp
+  generic/MeshArrays.h)
 
 # add_subdirectory(vulkan)
 

@@ -52,6 +52,46 @@ class Mesh : public Resource {
 	Buffer<float, 4>* getTangentBuffer();
 
 	/**
+	 * Replaces the triangle list while keeping every vertex stream, e.g. to
+	 * switch a terrain chunk between level-of-detail index sets. The GPU
+	 * copy is re-uploaded immediately.
+	 *
+	 * @param indices Triangle indices into the existing vertex streams.
+	 * @param count Number of indices (a multiple of 3).
+	 * @throws std::invalid_argument when the mesh has no index buffer, the
+	 *         count is not a multiple of 3, or an index is out of range.
+	 */
+	void replaceIndices(std::unique_ptr<uint32_t[]> indices, size_t count);
+
+	/**
+	 * Draws with an element buffer owned outside this mesh. Every chunk of
+	 * one level of detail binds the same buffer; the draw count is that
+	 * buffer's size. Replaces any previous private or shared index buffer.
+	 *
+	 * @throws std::invalid_argument when the buffer is empty or its count
+	 *         is not a multiple of 3.
+	 */
+	void useSharedIndexBuffer(std::shared_ptr<Buffer<uint32_t>> indices);
+
+	/**
+	 * Replaces the position stream in place. The count is the number of
+	 * floats and must match the stream created with the mesh.
+	 *
+	 * @throws std::invalid_argument when the mesh has no positions or the
+	 *         count differs.
+	 */
+	void replacePositions(const float* positions, size_t count);
+
+	/**
+	 * Replaces the normal stream in place. The count is the number of floats
+	 * and must match the stream created with the mesh.
+	 *
+	 * @throws std::invalid_argument when the mesh has no normals or the
+	 *         count differs.
+	 */
+	void replaceNormals(const float* normals, size_t count);
+
+	/**
 	 * Attaches skinning influences: four joint indices and four weights
 	 * per vertex. A skinned mesh is drawn with the skinned shader variants
 	 * when its object has a SkeletalAnimationComponent, and in its bind
@@ -90,11 +130,22 @@ class Mesh : public Resource {
 	 */
 	void recomputeBounds();
 
+	/** Bumped by every recomputeBounds(); lets caches detect edited geometry. */
+	uint64_t getBoundsRevision() const { return m_boundsRevision; }
+
+	/**
+	 * Bumped when an existing mesh's geometry changes. Building a mesh does
+	 * not count: nothing can hold stale bounds of a mesh that just appeared.
+	 */
+	BIRD_NO_EXPORT static uint64_t boundsEpoch();
+
 	void setMaterial(const std::shared_ptr<Material>& material);
 	const std::shared_ptr<Material>& getMaterial() const;
 
    protected:
 	std::unique_ptr<Buffer<uint32_t>> m_indexBuffer = nullptr;
+	/** When set, getIndexBuffer() returns this instead of m_indexBuffer. */
+	std::shared_ptr<Buffer<uint32_t>> m_sharedIndexBuffer;
 	std::unique_ptr<Buffer<float>> m_vertexBuffer = nullptr;
 	std::unique_ptr<Buffer<float>> m_normalBuffer = nullptr;
 	std::unique_ptr<Buffer<float, 2>> m_textureCoordBuffer = nullptr;
@@ -106,9 +157,19 @@ class Mesh : public Resource {
 	std::shared_ptr<Material> m_material = nullptr;
 	AABB m_localBounds;
 	BoundingSphere m_localSphere;
+	uint64_t m_boundsRevision = 0;
 
 	/** Backend hook: expose the new skin streams to the vertex stage. */
 	virtual void onSkinAttached() {}
+
+	/**
+	 * Backend hook: store and upload a validated index list. The default
+	 * keeps the CPU copy only; backends with GPU state must override it.
+	 */
+	virtual void uploadIndices(std::unique_ptr<uint32_t[]> indices, size_t count);
+
+	/** Backend hook: bind m_sharedIndexBuffer as this mesh's element buffer. */
+	virtual void bindSharedIndices();
 };
 
 /**

@@ -70,6 +70,20 @@ class SceneSerializer {
 												  Archive& ar);
 
 	/**
+	 * Serializes one entity subtree as scene files store it, with prefab
+	 * instances compressed. @param prefabs Defaults to PrefabManager::get().
+	 */
+	BIRD_NO_EXPORT static void serializeEntity(
+			const WorldObject& entity, Archive& ar, PrefabManager* prefabs = nullptr);
+
+	/**
+	 * Reads one entity subtree written by serializeEntity().
+	 * @return The entity, not yet initialized, or null when its prefab is unknown.
+	 */
+	BIRD_NO_EXPORT static _own<WorldObject> deserializeEntity(
+			Archive& ar, PrefabManager* prefabs = nullptr);
+
+	/**
 	 * Deserializes an entity node as part of Prefab instantiation, remapping
 	 * local UUIDs via the archive's SerializationContext, attaching
 	 * PrefabInstanceComponent metadata, and applying overrides BEFORE init().

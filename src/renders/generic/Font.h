@@ -38,6 +38,15 @@ class Font : public Resource {
 	Font(const format::FontHeader& header,
 		 std::vector<format::FontGlyph> glyphs,
 		 std::shared_ptr<Texture> atlas);
+	/**
+	 * Font with an explicit codepoint per glyph (format version 3).
+	 * @param codepoints - strictly ascending, one per glyph.
+	 * @throws std::invalid_argument on a size mismatch, unsorted or
+	 *         duplicate codepoints, or no '?' glyph.
+	 */
+	Font(const format::FontHeader& header,
+		 std::vector<format::FontGlyph> glyphs,
+		 std::vector<uint32_t> codepoints, std::shared_ptr<Texture> atlas);
 	~Font() override;
 
 	void read() override;
@@ -50,8 +59,8 @@ class Font : public Resource {
 	float getLineHeight(float pixelHeight) const;
 
 	/**
-	 * Lays out one line of ASCII text. Characters outside the baked range
-	 * render as '?'.
+	 * Lays out one line of UTF-8 text. Each codepoint without a baked glyph
+	 * renders as a single '?' (malformed bytes too, one per byte).
 	 * @param text - the line to lay out; newlines are not interpreted.
 	 * @param pixelHeight - target font size in pixels.
 	 * @return quads for visible glyphs; whitespace advances without a quad.
@@ -61,14 +70,19 @@ class Font : public Resource {
 	/** @return the line box size (total advance, line height) in pixels. */
 	Vector2 measureLine(const std::string& text, float pixelHeight) const;
 	/**
-	 * Caret x positions for every boundary of a line: element i is the pen
-	 * position before character i, so the result has text.size() + 1
-	 * entries. O(n).
+	 * Caret x positions for every byte boundary of a line: element i is the
+	 * pen position before byte i, so the result has text.size() + 1
+	 * entries. Bytes inside a multi-byte character share the position of
+	 * the character's start. O(n).
 	 */
 	std::vector<float> caretOffsets(const std::string& text,
 									float pixelHeight) const;
-	/** Horizontal advance of one character at a pixel height. */
+	/** Horizontal advance of one ASCII character at a pixel height. */
 	float advance(char character, float pixelHeight) const;
+	/** Horizontal advance of one codepoint at a pixel height. */
+	float advanceCodepoint(uint32_t codepoint, float pixelHeight) const;
+	/** True when the font has a glyph for the codepoint (no fallback). */
+	bool hasGlyph(uint32_t codepoint) const;
 
 	/**
 	 * Swaps glyph metrics, header, and SDF atlas texture in place with `other`.
@@ -80,11 +94,19 @@ class Font : public Resource {
 	BIRD_NO_EXPORT void swapFrom(Font& other);
 
    private:
-	const format::FontGlyph& glyphFor(char character) const;
+	const format::FontGlyph& glyphFor(uint32_t codepoint) const;
+	/** Index of the codepoint's glyph, or -1. O(1) for ASCII, else O(log n). */
+	int32_t findGlyph(uint32_t codepoint) const;
 	float scaleFor(float pixelHeight) const;
+	void validateAndIndex();
 
 	format::FontHeader m_header;
 	std::vector<format::FontGlyph> m_glyphs;
+	/** Ascending codepoint of each glyph. */
+	std::vector<uint32_t> m_codepoints;
+	/** Glyph index for codepoints 0..127, -1 when absent. */
+	int16_t m_asciiIndex[128];
+	int32_t m_fallbackIndex = -1;
 	std::shared_ptr<Texture> m_atlas;
 };
 

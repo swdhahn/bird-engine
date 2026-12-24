@@ -27,6 +27,14 @@ constexpr uint32_t UBO_BINDING_MATERIAL = 1;
 constexpr uint32_t UBO_BINDING_LIGHTS = 2;
 constexpr uint32_t UBO_BINDING_SHADOWS = 3;
 constexpr uint32_t UBO_BINDING_SKINNING = 4;
+/** ShaderMaterial parameter block (include/custom_material.glsl). */
+constexpr uint32_t UBO_BINDING_CUSTOM_MATERIAL = 5;
+/** Wind, foliage interactors and the trample region (include/foliage_wind_block.glsl). */
+constexpr uint32_t UBO_BINDING_WIND = 6;
+/** Camera fog (include/fog.glsl). */
+constexpr uint32_t UBO_BINDING_FOG = 7;
+/** Local fog volumes (fog_scatter.frag). */
+constexpr uint32_t UBO_BINDING_FOG_VOLUMES = 8;
 
 constexpr uint32_t SAMPLER_BINDING_GBUFFER_ALBEDO = 5;
 constexpr uint32_t SAMPLER_BINDING_GBUFFER_NORMAL = 6;
@@ -36,6 +44,10 @@ constexpr uint32_t SAMPLER_BINDING_SHADOW_LOCAL = 9;
 constexpr uint32_t SAMPLER_BINDING_IBL_IRRADIANCE = 10;
 constexpr uint32_t SAMPLER_BINDING_IBL_PREFILTER = 11;
 constexpr uint32_t SAMPLER_BINDING_IBL_BRDF_LUT = 12;
+/** Foliage trample map, sampled by foliage vertex stages. */
+constexpr uint32_t SAMPLER_BINDING_TRAMPLE = 13;
+/** Volumetric fog grid (3D), sampled by include/fog.glsl. */
+constexpr uint32_t SAMPLER_BINDING_FOG_GRID = 14;
 
 /** Number of roughness mip levels in the specular prefiltered cubemap. */
 constexpr uint32_t IBL_PREFILTER_MIP_LEVELS = 5;
@@ -56,12 +68,24 @@ struct GlobalUBOData {
 	Vector4 ambientAndExposure;
 	/** x = near, y = far, z = debug view mode, w = IBL intensity (0 = disabled). */
 	Vector4 cameraParams;
+	/**
+	 * x = seconds since start (wrapped every hour), y = frame delta,
+	 * z = frame counter (wrapped at 2^24), w unused. For animated shaders.
+	 */
+	Vector4 timeParams;
+	/**
+	 * xyz = the render origin, wrapped (see RenderOrigin.h). Positions in
+	 * shaders are relative to it; add it to anchor a pattern to the world.
+	 */
+	Vector4 renderOrigin;
 };
 static_assert(offsetof(GlobalUBOData, viewPos) == 128, "std140 drift");
 static_assert(offsetof(GlobalUBOData, inverseProjection) == 144, "std140 drift");
 static_assert(offsetof(GlobalUBOData, screenSize) == 272, "std140 drift");
 static_assert(offsetof(GlobalUBOData, cameraParams) == 304, "std140 drift");
-static_assert(sizeof(GlobalUBOData) == 320, "std140 drift");
+static_assert(offsetof(GlobalUBOData, timeParams) == 320, "std140 drift");
+static_assert(offsetof(GlobalUBOData, renderOrigin) == 336, "std140 drift");
+static_assert(sizeof(GlobalUBOData) == 352, "std140 drift");
 
 /** Bit positions within MaterialUBOData::textureMask. */
 enum MaterialTextureBits : uint32_t {
@@ -75,7 +99,9 @@ enum MaterialTextureBits : uint32_t {
 /** Bit positions within MaterialUBOData::flags. */
 enum MaterialFlagBits : uint32_t {
 	MATERIAL_FLAG_ALPHA_TEST = 1u << 0,
-	MATERIAL_FLAG_UNLIT = 1u << 1
+	MATERIAL_FLAG_UNLIT = 1u << 1,
+	/** Adds light to the background, so fog dims it without tinting. */
+	MATERIAL_FLAG_ADDITIVE = 1u << 2
 };
 
 /** Metallic-roughness PBR parameters (binding 1). */
@@ -95,6 +121,15 @@ struct MaterialUBOData {
 static_assert(offsetof(MaterialUBOData, metallic) == 32, "std140 drift");
 static_assert(offsetof(MaterialUBOData, textureMask) == 52, "std140 drift");
 static_assert(sizeof(MaterialUBOData) == 64, "std140 drift");
+
+/** Number of vec4 parameters a ShaderMaterial exposes to its shader. */
+constexpr uint32_t CUSTOM_MATERIAL_PARAMETER_COUNT = 16;
+
+/** std140 mirror of the CustomMaterial block in include/custom_material.glsl. */
+struct CustomMaterialUBOData {
+	Vector4 params[CUSTOM_MATERIAL_PARAMETER_COUNT];
+};
+static_assert(sizeof(CustomMaterialUBOData) == 256, "std140 drift");
 
 /**
  * Per-draw object transform (push constants). The normal matrix occupies
@@ -225,7 +260,10 @@ static_assert(sizeof(IBLPrefilterPushConstants) == 80, "push constant drift");
 
 /** Per-emitter push constants for batched particle rendering (16 bytes). */
 struct ParticlePushConstants {
-	/** x = 1.0 when sampling a sprite texture, 0.0 for procedural soft circle. */
+	/**
+	 * x = 1.0 when sampling a sprite texture, 0.0 for procedural soft circle,
+	 * y = 1.0 for additive blending.
+	 */
 	Vector4 params;
 };
 static_assert(sizeof(ParticlePushConstants) == 16, "push constant drift");
@@ -244,6 +282,125 @@ struct ProceduralSkyUBOData {
 	Vector4 groundColor;
 };
 static_assert(sizeof(ProceduralSkyUBOData) == 80, "std140 drift");
+
+/** Interactor spheres per frame in WindUBOData (FOLIAGE_MAX_INTERACTORS). */
+constexpr uint32_t WIND_MAX_INTERACTORS = 16;
+
+/** Wind, foliage interactors and the trample region (binding 6). */
+struct WindUBOData {
+	/** xyz = unit horizontal wind direction, w = steady strength. */
+	Vector4 direction;
+	/** x = gust strength, y = gust scale (m), z = gust speed (m/s), w = turbulence. */
+	Vector4 gust;
+	/** x, y = trample region minimum (world x, z), z = size (m), w = enabled. */
+	Vector4 trampleRegion;
+	/** x = interactor count. */
+	Vector4 interactorInfo;
+	/** xyz = interactor center, w = radius. */
+	Vector4 interactors[WIND_MAX_INTERACTORS];
+	/** Interactor strengths, four per vector. */
+	Vector4 interactorStrength[WIND_MAX_INTERACTORS / 4];
+};
+static_assert(offsetof(WindUBOData, interactors) == 64, "std140 drift");
+static_assert(sizeof(WindUBOData) == 384, "std140 drift");
+
+/** Camera fog (binding 7); built by bird::fog::resolve. */
+struct FogUBOData {
+	/** rgb = scattered ambient light, w = blend toward the sky's color. */
+	Vector4 color;
+	/** x = haze per meter, y = extra below a height, z = height, w = falloff rate. */
+	Vector4 density;
+	/** x = start distance, y = greatest opacity, z = amount over the sky, w = anisotropy. */
+	Vector4 shape;
+	/** rgb = sunlight times scattering, w = scattering. */
+	Vector4 sunColor;
+	/** xyz = unit direction toward the sun. */
+	Vector4 sunDirection;
+	/** x = grid distance (m), y = 1 when filled, z = slices, w = 1 when fog is on. */
+	Vector4 grid;
+	/** x = noise strength, y = noise cells per meter. */
+	Vector4 noise;
+	/** xyz = noise cell coordinates of the render origin. */
+	Vector4 noiseOffset;
+};
+static_assert(offsetof(FogUBOData, grid) == 80, "std140 drift");
+static_assert(sizeof(FogUBOData) == 128, "std140 drift");
+
+/** Local fog volumes drawn at once. */
+constexpr uint32_t MAX_FOG_VOLUMES = 16;
+
+/** One local fog volume (std140, 96 bytes). */
+struct GpuFogVolume {
+	/** Rows of the world-to-volume transform. */
+	Vector4 worldToLocal[3];
+	/** xyz = half size, w = 1 for spheres. */
+	Vector4 halfSizeShape;
+	/** rgb = tint of scattered light, w = density per meter. */
+	Vector4 colorDensity;
+	/** x = edge softness (m), y = height falloff rate. */
+	Vector4 params;
+};
+static_assert(sizeof(GpuFogVolume) == 96, "std140 drift");
+
+/** Local fog volumes (binding 8); built by bird::fog::buildVolumesBlock. */
+struct FogVolumesUBOData {
+	GpuFogVolume volumes[MAX_FOG_VOLUMES];
+	/** x = volume count. */
+	int32_t counts[4];
+};
+static_assert(sizeof(FogVolumesUBOData) == 96 * MAX_FOG_VOLUMES + 16, "std140 drift");
+
+/** Per-draw foliage constants (include/foliage_common.glsl, 128 bytes). */
+struct FoliagePushConstants {
+	Matrix4 viewProjection;
+	/** xyz = main camera position (shadow views too); w = impostor capture radius. */
+	Vector4 cameraPosition;
+	/** x = band near, y = band far, z = crossfade width, w = translucency. */
+	Vector4 lodBand;
+	/** x = falloff start, y = falloff end, z = floor, w = fade width (rank units). */
+	Vector4 density;
+	/**
+	 * Mesh levels: x = height, y = sway amplitude, z = canopy radius,
+	 * w = interaction strength. Impostors: x = frames per side (negative
+	 * for octahedral), yzw = capture center (local).
+	 */
+	Vector4 prototypeParams;
+};
+static_assert(sizeof(FoliagePushConstants) == 128, "push constant drift");
+
+/** Trample map update (foliage_trample.frag, 32 bytes). */
+struct TramplePushConstants {
+	/** x, y = region minimum (world x, z), z = size, w = decay multiplier. */
+	Vector4 region;
+	/** xy = uv offset from the new map to the previous one. */
+	Vector4 shift;
+};
+static_assert(sizeof(TramplePushConstants) == 32, "push constant drift");
+
+/**
+ * One indirect draw command (GL DrawElementsIndirectCommand), read by
+ * glMultiDrawElementsIndirect from a GL_DRAW_INDIRECT_BUFFER.
+ */
+struct IndirectDrawCommand {
+	uint32_t count = 0;
+	uint32_t instanceCount = 0;
+	uint32_t firstIndex = 0;
+	int32_t baseVertex = 0;
+	uint32_t baseInstance = 0;
+};
+static_assert(sizeof(IndirectDrawCommand) == 20, "indirect command layout");
+
+/** Impostor frame bake (impostor_bake.vert and .frag, 80 bytes). */
+struct ImpostorBakePushConstants {
+	Matrix4 viewProjection;
+	/**
+	 * x = 1 when the mesh has texture coordinates, so the material's base
+	 * color and metallic-roughness maps apply; 0 skips them, since without
+	 * coordinates every sample would read the map's corner texel.
+	 */
+	Vector4 options;
+};
+static_assert(sizeof(ImpostorBakePushConstants) == 80, "push constant drift");
 
 }  // namespace bird
 

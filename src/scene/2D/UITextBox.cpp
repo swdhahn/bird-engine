@@ -1,4 +1,5 @@
 #include "UITextBox.h"
+#include "../../util/Utf8.h"
 
 #include <algorithm>
 #include <cmath>
@@ -179,13 +180,17 @@ UITextBox& UITextBox::setPassword(bool password) {
 }
 
 bool UITextBox::acceptsCharacter(uint32_t codepoint) const {
-	// The font atlas is ASCII; other characters and controls are ignored.
-	return codepoint >= 32 && codepoint <= 126;
+	// Printable characters only: no C0/C1 controls, DEL, surrogates or
+	// noncharacters. Glyphs the font lacks still draw as '?'.
+	return codepoint >= 32 && codepoint != 127 &&
+		   !(codepoint >= 0x80 && codepoint <= 0x9F) &&
+		   !(codepoint >= 0xD800 && codepoint <= 0xDFFF) &&
+		   codepoint <= 0x10FFFF && (codepoint & 0xFFFE) != 0xFFFE;
 }
 
 bool UITextBox::onChar(uint32_t codepoint) {
 	if (!acceptsCharacter(codepoint)) return false;
-	afterEdit(m_state.insert(std::string(1, static_cast<char>(codepoint))));
+	afterEdit(m_state.insert(utf8::encode(codepoint)));
 	return true;
 }
 

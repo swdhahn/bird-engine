@@ -44,6 +44,7 @@ flowchart TD
     Arch --> A16["Frustum Culling"]
     Arch --> A17["CPU Billboard Particle System"]
     Arch --> A18["Level Editor & Gizmos"]
+    Arch --> A19["Large Worlds & Streaming"]
 ```
 
 ---
@@ -76,8 +77,13 @@ Under-the-hood technical references detailing internal mechanics and design deci
 - **[Rendering Pipeline](architecture/rendering_pipeline.md)**: Multi-backend rendering (`GLPipeline`, `VKPipeline`), offscreen FBOs, post-processing (FXAA), and UI blending passes.
 - **[2D UI Framework](architecture/ui_framework.md)**: The two-pass layout system (measure & arrange), event bubbling, popups and focus, `UIDrawList` batching, and the widget library including virtualized lists and trees, the colour picker, and rich inputs.
 - **[Resource Management](architecture/resource_management.md)**: Asset caching in `ResourceManager`, binary `.bird` formats, and `BuildTools` compilation.
+- **[Large Worlds & Streaming](architecture/large_worlds.md)**: World directories, streaming layers and budgets, tiled terrain, grown foliage, streamed objects, and double-precision positions.
 - **[Physics](architecture/physics.md)**: Jolt integration: per-scene worlds, the fixed-step loop, transform synchronization, character controllers, main-thread contact and trigger events (characters included), collision layers, queries, joints, render interpolation, chunked level collision, and cached debug wireframes.
 - **[Navigation & AI Pathfinding](architecture/navigation.md)**: Recast & Detour integration: voxelized NavMesh baking, `.bnav` binary serialization, point-to-point funnel pathfinding, nearest-point queries, per-scene `NavWorld` Detour Crowd simulation, `NavAgent` steering, and cached 3D debug wireframes.
+- **[Foliage](architecture/foliage.md)**: Instanced grass and trees in chunks with rank-sorted density falloff, chunk-level frustum and shadow culling, dithered level-of-detail cross-fades, baked billboard and octahedral impostors, vertex hooks with wind and interactors, trample maps, collision streaming, the editor brush and the `BFOL` package.
+- **[Fog](architecture/fog.md)**: Distance and height fog, volumetric light shafts and lamp glow, local fog volumes, platform defaults, and measured cost.
+- **[Spatial Partition](architecture/spatial_partition.md)**: Per-scene hashed grid (or flat) index of renderables, static and dynamic objects, and partition-driven camera and shadow culling.
+- **[Terrain](architecture/terrain.md)**: Chunked height fields, crack-free geomipmap level of detail, splat materials, heightfield colliders, height queries and raycasts, navmesh baking, and the `BTRN` scene package.
 - **[Animation](architecture/animation.md)**: Shared curves, easing and playback clocks; the `AnimationSystem`; UI transitions through `UIAnimator` and the post-layout visual transform; world tweens; and the skeletal runtime with Assimp-based baking.
 - **[Event & Messaging System](architecture/event_bus.md)**: Decoupled C++ and Dart publish-subscribe bus (`EventBus` / `Events`), queued ring-buffer vs. immediate synchronous dispatch, variant `EventPayload` conventions, built-in physics/input/animation events, and automatic entity lifecycle cleanup.
 - **[Audio System](architecture/audio.md)**: Encapsulated `miniaudio` integration, hierarchical mixing buses (`Master`, `Music`, `SFX`, `Voice`, and custom buses), 2D/streamed music playback, 3D spatialization with `AudioListenerComponent` and `AudioSourceComponent`, and Dart FFI usage.

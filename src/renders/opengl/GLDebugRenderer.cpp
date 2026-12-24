@@ -1,4 +1,5 @@
 #include "GLDebugRenderer.h"
+#include "../generic/FrameStats.h"
 
 #include "GLApi.h"
 
@@ -7,6 +8,11 @@
 #include "../DebugDraw.h"
 
 namespace bird::gl {
+
+namespace {
+/** Constant (never enabled) attribute: layer origin relative to the render origin. */
+constexpr GLuint kOffsetAttribute = 2;
+}  // namespace
 
 GLDebugRenderer::LineBuffer::LineBuffer() {
 	glGenVertexArrays(1, &vao);
@@ -41,6 +47,7 @@ void GLDebugRenderer::LineBuffer::draw() const {
 	if (count == 0) return;
 	glBindVertexArray(vao);
 	glDrawArrays(GL_LINES, 0, static_cast<GLsizei>(count));
+	frame_stats::recordDraw(0);	 // lines, not triangles
 	glBindVertexArray(0);
 }
 
@@ -60,8 +67,11 @@ void GLDebugRenderer::draw(const DebugDrawList& list) {
 			buffer->upload(layer.vertices.data(), layer.vertices.size());
 			buffer->version = layer.version;
 		}
+		const Vector3 offset(layer.origin - list.getOrigin());
+		glVertexAttrib3f(kOffsetAttribute, offset.x, offset.y, offset.z);
 		buffer->draw();
 	}
+	glVertexAttrib3f(kOffsetAttribute, 0.0f, 0.0f, 0.0f);
 	if (!list.vertices().empty()) {
 		if (!m_transient) m_transient = std::make_unique<LineBuffer>();
 		m_transient->upload(list.vertices().data(), list.vertices().size());

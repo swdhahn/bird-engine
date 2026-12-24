@@ -8,10 +8,10 @@
 #include <cstdlib>
 
 #include "animation/AnimationSystem.h"
-#include "events/EventBus.h"
+#include "audio/AudioSystem.h"
 #include "diagnostics/Logger.h"
 #include "diagnostics/Profiler.h"
-#include "audio/AudioSystem.h"
+#include "events/EventBus.h"
 #include "platform/Clock.h"
 #include "platform/Log.h"
 #include "renders/Window.h"
@@ -21,6 +21,7 @@
 #include "scene/components/Component.h"
 #include "scene/components/ProcessScript.h"
 #include "scene/components/Script.h"
+#include "world/WorldStreamer.h"
 
 namespace bird {
 
@@ -91,6 +92,7 @@ void Application::start(Script<Scene>* script) {
 	stage("scene ready");
 
 	m_lastFrameTime = platform::now();
+	m_startTime = m_lastFrameTime;
 	m_fpsWindowStart = m_lastFrameTime;
 }
 
@@ -113,6 +115,7 @@ void Application::tick() {
 	const double frameTime = platform::now();
 	const float delta = static_cast<float>(frameTime - m_lastFrameTime);
 	m_lastFrameTime = frameTime;
+	m_lastDelta = delta;
 
 	if (m_graphicsPipeline->getCamera()->needsMatrixUpdate()) {
 		m_graphicsPipeline->getCamera()->updateTransformationMatrix();
@@ -128,16 +131,15 @@ void Application::tick() {
 			const int physicsSteps = m_physicsClock.advance(delta);
 			const float fixedStep = m_physicsClock.getStep();
 			for (int step = 0; step < physicsSteps; step++) {
-				for (size_t i = 0; i < m_processableScripts.size(); i++) {
-					m_processableScripts[i]->physicsProcess(fixedStep);
-				}
+				m_processableScripts.forEach([fixedStep](ProcessScriptComponent& s) {
+					s.physicsProcess(fixedStep);
+				});
 				m_physicsServer->step(fixedStep);
 			}
 		}
 		if (m_physicsDebugDraw) {
 			Camera* camera = m_graphicsPipeline->getCamera();
-			const Vector3 eye =
-				camera ? camera->getWorldPosition() : Vector3(0.0f);
+			const WorldVector3 eye = camera ? camera->getWorldPosition() : WorldVector3(0.0);
 			for (PhysicsWorld* world : m_physicsServer->getWorlds()) {
 				world->debugDraw(m_graphicsPipeline->getDebugDraw(),
 								 m_physicsDebugSettings, eye);
@@ -160,10 +162,11 @@ void Application::tick() {
 	// paused; UI, the editor, matrices, audio and rendering keep running.
 	if (!m_simulationPaused) {
 		PROFILE_SCOPE("Scripts");
-		for (size_t i = 0; i < m_processableScripts.size(); i++) {
-			m_processableScripts[i]->process(delta);
-		}
+		m_processableScripts.forEach(
+			[delta](ProcessScriptComponent& s) { s.process(delta); });
 	}
+	// Before matrices update, so cells activated now draw this frame.
+	WorldStreamer::_updateAll();
 	// After scripts (animation and navigation win over script-written transforms
 	// for the frame), before matrices update and skinning palettes upload.
 	{
@@ -185,7 +188,7 @@ void Application::tick() {
 
 	{
 		PROFILE_SCOPE("SceneUpdate");
-		processScene(m_scene, delta);
+		WorldObject::_updateDirtyTransforms();
 		// After matrix updates: draw moving bodies between their last two
 		// physics poses so motion is smooth at any frame rate.
 		if (!m_simulationPaused && m_physicsInterpolation) {
@@ -203,6 +206,7 @@ void Application::tick() {
 
 	{
 		PROFILE_SCOPE("Render");
+		m_graphicsPipeline->setFrameTime(frameTime - m_startTime, delta);
 		m_graphicsPipeline->renderRootScene(m_scene);
 	}
 	m_framesThisSecond++;
@@ -222,6 +226,13 @@ void Application::tick() {
 	}
 }
 
+FrameStats Application::getFrameStats() const {
+	FrameStats stats = m_graphicsPipeline ? m_graphicsPipeline->getFrameStats()
+										  : FrameStats{};
+	stats.frameMilliseconds = m_lastDelta * 1000.0f;
+	return stats;
+}
+
 void Application::processScene(Scene* scene, float delta) {
 	for (auto& obj : scene->getChildren()) {
 		if (obj->needsMatrixUpdate()) {
@@ -234,12 +245,11 @@ void Application::processScene(Scene* scene, float delta) {
 }
 
 void Application::addProcessableScript(ProcessScriptComponent* script) {
-	m_processableScripts.push_back(script);
+	m_processableScripts.add(script);
 }
+
 void Application::removeProcessableScript(ProcessScriptComponent* script) {
-	m_processableScripts.erase(std::remove(m_processableScripts.begin(),
-										   m_processableScripts.end(), script),
-							   m_processableScripts.end());
+	m_processableScripts.remove(script);
 }
 
 void Application::deinit() {

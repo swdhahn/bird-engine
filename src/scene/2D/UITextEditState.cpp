@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cctype>
 
+#include "../../util/Utf8.h"
+
 namespace bird {
 
 namespace {
@@ -14,7 +16,9 @@ bool isSpace(char c) {
 UITextEditState::UITextEditState(size_t maxLength) : m_maxLength(maxLength) {}
 
 void UITextEditState::setText(std::string text) {
-	if (text.size() > m_maxLength) text.resize(m_maxLength);
+	if (text.size() > m_maxLength) {
+		text.resize(utf8::truncationPoint(text, m_maxLength));
+	}
 	m_text = std::move(text);
 	m_caret = m_anchor = m_text.size();
 }
@@ -48,7 +52,9 @@ bool UITextEditState::eraseSelection() {
 bool UITextEditState::insert(const std::string& text) {
 	const bool erased = eraseSelection();
 	const size_t capacity = m_maxLength - std::min(m_maxLength, m_text.size());
-	const std::string accepted = text.substr(0, capacity);
+	// Never split a multi-byte character at the length limit.
+	const std::string accepted =
+		text.substr(0, utf8::truncationPoint(text, capacity));
 	if (accepted.empty()) return erased;
 	m_text.insert(m_caret, accepted);
 	m_caret = m_anchor = m_caret + accepted.size();
@@ -58,14 +64,15 @@ bool UITextEditState::insert(const std::string& text) {
 bool UITextEditState::backspace(bool word) {
 	if (eraseSelection()) return true;
 	if (m_caret == 0) return false;
-	eraseRange(word ? wordLeft(m_caret) : m_caret - 1, m_caret);
+	eraseRange(word ? wordLeft(m_caret) : utf8::previous(m_text, m_caret),
+			   m_caret);
 	return true;
 }
 
 bool UITextEditState::deleteForward(bool word) {
 	if (eraseSelection()) return true;
 	if (m_caret >= m_text.size()) return false;
-	const size_t end = word ? wordRight(m_caret) : m_caret + 1;
+	const size_t end = word ? wordRight(m_caret) : utf8::next(m_text, m_caret);
 	const size_t start = m_caret;
 	eraseRange(start, end);
 	return true;
@@ -76,7 +83,7 @@ void UITextEditState::moveLeft(bool select, bool word) {
 		setCaret(selection().first, false);	 // collapse to the left edge
 		return;
 	}
-	setCaret(word ? wordLeft(m_caret) : (m_caret > 0 ? m_caret - 1 : 0),
+	setCaret(word ? wordLeft(m_caret) : utf8::previous(m_text, m_caret),
 			 select);
 }
 
@@ -85,9 +92,7 @@ void UITextEditState::moveRight(bool select, bool word) {
 		setCaret(selection().second, false);  // collapse to the right edge
 		return;
 	}
-	setCaret(word ? wordRight(m_caret)
-				  : std::min(m_caret + 1, m_text.size()),
-			 select);
+	setCaret(word ? wordRight(m_caret) : utf8::next(m_text, m_caret), select);
 }
 
 void UITextEditState::moveHome(bool select) {

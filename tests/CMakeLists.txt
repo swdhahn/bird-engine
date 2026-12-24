@@ -16,8 +16,35 @@ add_executable(Bird_unit_tests
   AudioTest.cpp
   AdvancedAnimationTest.cpp
   LevelEditorTest.cpp
+  LifetimeTest.cpp
+  CameraTest.cpp
+  TextUtf8Test.cpp
+  VisibilityAndStatsTest.cpp
+  TerrainTest.cpp
+  MeshArraysTest.cpp
+  JointAccessTest.cpp
+  ProceduralSkinningTest.cpp
+  SpatialPartitionTest.cpp
+  FoliageTest.cpp
+  LargeWorldTest.cpp
+  JobSystemTest.cpp
+  WorldStreamingTest.cpp
+  StreamedWorldTest.cpp
+  InfiniteWorldTest.cpp
+  RenderScaleTest.cpp
+  FogTest.cpp
 )
 target_include_directories(Bird_unit_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
+if(NOT BIRD_GL_PROFILE STREQUAL "ES")
+  # These open a window: skipped where no suitable OpenGL context exists.
+  target_sources(Bird_unit_tests PRIVATE
+    FoliageGpuCullingTest.cpp InfiniteWorldOnScreenTest.cpp FogOnScreenTest.cpp)
+  set_source_files_properties(
+    FoliageGpuCullingTest.cpp InfiniteWorldOnScreenTest.cpp FogOnScreenTest.cpp PROPERTIES
+    COMPILE_DEFINITIONS BIRD_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+  find_package(OpenGL REQUIRED)  # the fog tests read pixels back
+  target_link_libraries(Bird_unit_tests PRIVATE OpenGL::GL)
+endif()
 target_link_libraries(Bird_unit_tests PRIVATE Bird_core GTest::gtest_main)
 if(BIRD_ENABLE_HOT_RELOAD)
   target_sources(Bird_unit_tests PRIVATE HotReloadTest.cpp)
@@ -29,7 +56,7 @@ gtest_discover_tests(Bird_unit_tests)
 # Bake tests link the BuildTools library only; no engine runtime or GL.
 # The import test also plays the baked clip, so it compiles the runtime
 # pieces it needs instead of linking the whole engine.
-add_executable(Bird_bake_tests ShaderBakeTest.cpp SkeletalImportTest.cpp
+add_executable(Bird_bake_tests ShaderBakeTest.cpp SkeletalImportTest.cpp ModelBakeTest.cpp
   ${CMAKE_SOURCE_DIR}/src/animation/PlaybackClock.cpp
   ${CMAKE_SOURCE_DIR}/src/animation/skeletal/AnimationParameters.cpp
   ${CMAKE_SOURCE_DIR}/src/animation/skeletal/BoneMask.cpp

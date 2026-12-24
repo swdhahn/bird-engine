@@ -108,16 +108,15 @@ Joint* PhysicsWorld::createFixedJoint(RigidBodyComponent* a, RigidBodyComponent*
 	return addJoint(this, JointType::Fixed, a, b, s);
 }
 
-Joint* PhysicsWorld::createPointJoint(RigidBodyComponent* a, RigidBodyComponent* b,
-									  const Vector3& anchor) {
+Joint* PhysicsWorld::createPointJoint(
+		RigidBodyComponent* a, RigidBodyComponent* b, const WorldVector3& anchor) {
 	JPH::PointConstraintSettings s;
 	s.mPoint1 = s.mPoint2 = toJolt(anchor);
 	return addJoint(this, JointType::Point, a, b, s);
 }
 
 Joint* PhysicsWorld::createHingeJoint(RigidBodyComponent* a, RigidBodyComponent* b,
-									  const Vector3& anchor, const Vector3& axis,
-									  float minAngle, float maxAngle) {
+		const WorldVector3& anchor, const Vector3& axis, float minAngle, float maxAngle) {
 	JPH::HingeConstraintSettings s;
 	s.mPoint1 = s.mPoint2 = toJolt(anchor);
 	s.mHingeAxis1 = s.mHingeAxis2 = unitAxis(axis);
@@ -141,8 +140,8 @@ Joint* PhysicsWorld::createSliderJoint(RigidBodyComponent* a, RigidBodyComponent
 }
 
 Joint* PhysicsWorld::createDistanceJoint(RigidBodyComponent* a, RigidBodyComponent* b,
-										 const Vector3& anchorA, const Vector3& anchorB,
-										 float minDistance, float maxDistance, float springHz) {
+		const WorldVector3& anchorA, const WorldVector3& anchorB, float minDistance,
+		float maxDistance, float springHz) {
 	JPH::DistanceConstraintSettings s;
 	s.mPoint1 = toJolt(anchorA);
 	s.mPoint2 = toJolt(anchorB);

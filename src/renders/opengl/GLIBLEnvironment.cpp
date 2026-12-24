@@ -1,4 +1,5 @@
 #include "GLIBLEnvironment.h"
+#include "../generic/FrameStats.h"
 
 #include "GLApi.h"
 
@@ -150,6 +151,7 @@ void GLIBLEnvironment::drawUnitCube() {
 	ensureCubeGeometry();
 	glBindVertexArray(s_shared.cubeVao);
 	glDrawArrays(GL_TRIANGLES, 0, 36);
+	frame_stats::recordDraw(12);
 	glBindVertexArray(0);
 }
 

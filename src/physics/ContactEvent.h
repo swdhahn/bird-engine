@@ -38,7 +38,7 @@ struct ContactEvent {
 	WorldObject* selfObject = nullptr;
 	WorldObject* otherObject = nullptr;
 	/** World-space contact point (begin events only; zero for end events). */
-	Vector3 point{0.0f};
+	WorldVector3 point{0.0};
 	/**
 	 * World-space contact normal pointing from self towards other (begin
 	 * events only; zero for end events).

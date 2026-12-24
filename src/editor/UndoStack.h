@@ -20,7 +20,7 @@ namespace bird::editor {
  * state when stopping Play Mode.
  */
 struct TransformSnapshot {
-	Vector3 worldPosition{0.0f};
+	WorldVector3 worldPosition{0.0};
 	Vector3 localPosition{0.0f};
 	Quaternion worldRotation{1.0f, 0.0f, 0.0f, 0.0f};
 	Quaternion localRotation{1.0f, 0.0f, 0.0f, 0.0f};

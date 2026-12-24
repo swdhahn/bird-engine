@@ -194,7 +194,7 @@ class AudioSourceComponent : public Component {
 	void _forgetSystem();
 
    private:
-	Vector3 computeWorldPosition() const;
+	WorldVector3 computeWorldPosition() const;
 	Vector3 computeWorldForward() const;
 
 	AudioSystem* m_system = nullptr;
@@ -212,7 +212,7 @@ class AudioSourceComponent : public Component {
 
 	Audio3DSettings m_spatial{};
 	bool m_hasPrevPosition = false;
-	Vector3 m_prevPosition{0.0f, 0.0f, 0.0f};
+	WorldVector3 m_prevPosition{0.0};
 	bool m_hasVelocityOverride = false;
 	Vector3 m_velocityOverride{0.0f, 0.0f, 0.0f};
 };

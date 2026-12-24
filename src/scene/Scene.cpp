@@ -7,15 +7,36 @@
 #include <memory>
 #include <stdexcept>
 
+#include "../Application.h"
+#include "../foliage/FoliageSystem.h"
 #include "../navigation/NavServer.h"
 #include "../physics/PhysicsServer.h"
+#include "../renders/GraphicsPipeline.h"
 #include "Camera.h"
+#include "components/MeshComponent.h"
 
 namespace bird {
 
 Scene::Scene() : WorldObject(), m_childrenScenes(), m_children() {}
 
-Scene::~Scene() = default;
+Scene::~Scene() {
+	// A scene destroyed while live (a dropped sub-scene, a level swap) must
+	// unregister its children from the renderer, physics and scripts first;
+	// otherwise those systems keep pointers into freed objects (issue #27).
+	// The scene's own physics world dies with the scene, so its removals stay
+	// silent: event callbacks may reference state that no longer exists.
+	if (m_physicsWorld) m_physicsWorld->_beginTeardown();
+	Scene::deinit();
+}
+
+void Scene::init(Scene* parent) {
+	WorldObject::init(parent);
+	m_childrenDeferred = false;
+	// By index: initializing a child may add siblings (terrain chunks do).
+	for (size_t i = 0; i < m_children.size(); i++) {
+		if (!m_children[i]->isInitiated()) m_children[i]->init(this);
+	}
+}
 
 void Scene::deinit() {
 	for (auto& child : m_children) {
@@ -30,19 +51,25 @@ void Scene::addChild(_own<WorldObject> worldObject) {
 		m_childrenScenes.push_back((Scene*)world);
 	}
 	m_children.push_back(_mv(worldObject));
-	world->init(this);
+	if (!m_childrenDeferred) world->init(this);
 }
 
 _own<WorldObject> Scene::detachChild(WorldObject* worldObject) {
-	auto it = std::find_if(m_children.begin(), m_children.end(),
-						   [worldObject](const _own<WorldObject>& childPtr) {
-							   return childPtr.get() == worldObject;
-						   });
-	if (it == m_children.end()) {
+	// Searched from the back: objects created at run time are the ones that
+	// come and go. Erasing keeps the children's order, which saves rely on.
+	const auto find = [this, worldObject] {
+		return std::find_if(m_children.rbegin(), m_children.rend(),
+				[worldObject](const _own<WorldObject>& childPtr) {
+					return childPtr.get() == worldObject;
+				});
+	};
+	if (find() == m_children.rend()) {
 		throw std::invalid_argument("Scene::detachChild: not a child of this scene");
 	}
 	// Deinitialize while still attached, so components can reach the scene.
 	worldObject->deinit();
+	// deinit() may add or remove siblings (terrain chunks do), so look again.
+	const auto it = std::prev(find().base());
 	_own<WorldObject> owned = _mv(*it);
 	m_children.erase(it);
 	if (worldObject->getType() == SCENE) {
@@ -112,6 +139,82 @@ NavWorld* Scene::getNavWorld() {
 
 bool Scene::ownsNavWorld() const {
 	return m_navWorld != nullptr;
+}
+
+namespace {
+
+/**
+ * Collects the mesh components of a subtree that index into the partition
+ * the subtree's root uses: stops at sub-scenes owning their own partition.
+ */
+void collectPartitionedMeshes(Scene* scene, bool isRoot, std::vector<MeshComponent*>& out) {
+	if (!isRoot && scene->ownsSpatialPartition()) return;
+	auto collectFrom = [&out](WorldObject* object) {
+		for (auto& component : object->getComponents()) {
+			if (auto* mesh = dynamic_cast<MeshComponent*>(component.get())) out.push_back(mesh);
+		}
+	};
+	collectFrom(scene);
+	for (auto& child : scene->getChildren()) {
+		if (auto* sub = dynamic_cast<Scene*>(child.get())) {
+			collectPartitionedMeshes(sub, false, out);
+		} else {
+			collectFrom(child.get());
+		}
+	}
+}
+
+}  // namespace
+
+void Scene::setSpatialPartitionSettings(const SpatialPartitionSettings& settings) {
+	std::unique_ptr<SpatialPartition> replacement = SpatialPartition::create(settings);
+	std::vector<MeshComponent*> meshes;
+	collectPartitionedMeshes(this, true, meshes);
+	// Detach every proxy first: the old partition may be this scene's own
+	// (about to be destroyed) or an ancestor's (kept for other meshes).
+	// The pipeline counts meshes per partition, so it must do the removal.
+	GraphicsPipeline* pipeline = APPLICATION ? APPLICATION->getGraphicsPipeline() : nullptr;
+	if (pipeline != nullptr) {
+		for (MeshComponent* mesh : meshes) pipeline->_detachSpatialProxy(mesh);
+	}
+	m_spatialPartition = std::move(replacement);
+	if (pipeline != nullptr) {
+		for (MeshComponent* mesh : meshes) pipeline->_requeueSpatialProxy(mesh);
+	}
+}
+
+SpatialPartition* Scene::getSpatialPartition() {
+	for (Scene* scene = this; scene != nullptr; scene = scene->getParent()) {
+		if (scene->m_spatialPartition) return scene->m_spatialPartition.get();
+		if (scene->getParent() == nullptr) {
+			scene->m_spatialPartition = SpatialPartition::create(SpatialPartitionSettings{});
+			return scene->m_spatialPartition.get();
+		}
+	}
+	return nullptr;	 // unreachable: the loop always reaches the root
+}
+
+SpatialPartitionSettings Scene::getSpatialPartitionSettings() {
+	return getSpatialPartition()->getSettings();
+}
+
+bool Scene::ownsSpatialPartition() const {
+	return m_spatialPartition != nullptr;
+}
+
+uint32_t Scene::getSpatialProxyCount() {
+	return getSpatialPartition()->getProxyCount();
+}
+
+uint32_t Scene::getSpatialCellCount() {
+	return getSpatialPartition()->getCellCount();
+}
+
+FoliageSystem* Scene::getFoliageSystem() {
+	for (auto& component : getComponents()) {
+		if (auto* foliage = dynamic_cast<FoliageSystem*>(component.get())) return foliage;
+	}
+	return nullptr;
 }
 
 }  // namespace bird

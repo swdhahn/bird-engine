@@ -25,7 +25,7 @@ JsonValue serializedValueToJson(const SerializedValue& value) {
 			return obj;
 		}
 		case SerializedValueType::Vec3: {
-			const Vector3 v = value.asVec3();
+			const WorldVector3 v = value.asWorldVec3();
 			JsonValue obj = JsonValue::object();
 			obj.set("$type", "vec3");
 			JsonValue arr = JsonValue::array();
@@ -117,9 +117,7 @@ SerializedValue jsonToSerializedValue(const JsonValue& json,
 				if (t == "vec3" && val->isArray() && val->size() == 3) {
 					const auto& a = val->asArray();
 					return SerializedValue(
-						Vector3(static_cast<float>(a[0].asDouble()),
-								static_cast<float>(a[1].asDouble()),
-								static_cast<float>(a[2].asDouble())));
+							WorldVector3(a[0].asDouble(), a[1].asDouble(), a[2].asDouble()));
 				}
 				if (t == "vec4" && val->isArray() && val->size() == 4) {
 					const auto& a = val->asArray();
@@ -278,6 +276,15 @@ bool JsonWriteArchive::field(const char* name, Vector3& value) {
 	arr.pushBack(static_cast<double>(value.x));
 	arr.pushBack(static_cast<double>(value.y));
 	arr.pushBack(static_cast<double>(value.z));
+	writeKeyValue(name, std::move(arr));
+	return true;
+}
+
+bool JsonWriteArchive::field(const char* name, WorldVector3& value) {
+	JsonValue arr = JsonValue::array();
+	arr.pushBack(value.x);
+	arr.pushBack(value.y);
+	arr.pushBack(value.z);
 	writeKeyValue(name, std::move(arr));
 	return true;
 }
@@ -461,6 +468,14 @@ bool JsonReadArchive::field(const char* name, Vector3& value) {
 	value = Vector3(static_cast<float>(a[0].asDouble()),
 					static_cast<float>(a[1].asDouble()),
 					static_cast<float>(a[2].asDouble()));
+	return true;
+}
+
+bool JsonReadArchive::field(const char* name, WorldVector3& value) {
+	const JsonValue* v = findField(name);
+	if (!v || !v->isArray() || v->size() != 3) return false;
+	const auto& a = v->asArray();
+	value = WorldVector3(a[0].asDouble(), a[1].asDouble(), a[2].asDouble());
 	return true;
 }
 

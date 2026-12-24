@@ -3,7 +3,10 @@
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
+#include <iostream>
 #include <set>
+#include <sstream>
 #include <string>
 #include <unordered_map>
 
@@ -24,6 +27,9 @@
 #include "serialization/SaveGame.h"
 #include "serialization/SceneSerializer.h"
 #include "serialization/UUID.h"
+#include "terrain/HeightField.h"
+#include "terrain/TerrainComponent.h"
+#include "terrain/TerrainMaterial.h"
 
 using namespace bird;
 
@@ -672,6 +678,24 @@ TEST_F(SerializationTest, SaveGameDirectoryResolutionAndAtomicIO) {
 	EXPECT_THROW(SaveGame::getSaveFilePath(appName, "/etc/passwd"),
 				 std::invalid_argument);
 
+	// A link inside the directory must not lead out of it. Creating one may
+	// need a privilege on Windows; the check is then left to other systems.
+	const fs::path outside = tempBase / "outside";
+	const fs::path link = fs::path(dataDir) / "link";
+	std::error_code linkError;
+	fs::create_directories(outside);
+	fs::create_directories(dataDir);
+	fs::remove(link, linkError);
+	fs::create_directory_symlink(outside, link, linkError);
+	if (!linkError) {
+		EXPECT_THROW(
+				SaveGame::writeTextFile(appName, "link/slot.json", "x"), std::invalid_argument);
+		EXPECT_TRUE(fs::is_empty(outside));
+		fs::remove(link);
+	} else {
+		std::cout << "symbolic links unavailable: " << linkError.message() << "\n";
+	}
+
 	// Atomic text save / read / overwrite / delete round-trip
 	const std::string payload = "{\"slot\":1,\"gold\":999}";
 	EXPECT_FALSE(SaveGame::fileExists(appName, "slots/slot1.json"));
@@ -702,4 +726,121 @@ TEST_F(SerializationTest, SaveGameDirectoryResolutionAndAtomicIO) {
 	else
 		unsetenv("XDG_CONFIG_HOME");
 #endif
+}
+
+TEST_F(SerializationTest, SaveGameRejectsNamesThatLeaveItsDirectory) {
+	const std::string app = "BirdTestGame";
+	const std::vector<std::string> badFiles = {"", "/etc/passwd", "\\Windows\\x",
+			"//server/share/x", "\\\\server\\share\\x", "C:\\x", "C:/x", "C:x", "slot.json:stream",
+			"..", ".", "a/../../x", "a\\..\\..\\x", "a/.. /x", "a/.../x", "a//x", "a/",
+			std::string("a\0b", 3)};
+	for (const std::string& file : badFiles) {
+		EXPECT_THROW(SaveGame::getSaveFilePath(app, file), std::invalid_argument) << file;
+		EXPECT_THROW(SaveGame::getConfigFilePath(app, file), std::invalid_argument) << file;
+		EXPECT_THROW(SaveGame::writeTextFile(app, file, "x"), std::invalid_argument) << file;
+		EXPECT_THROW(SaveGame::deleteFile(app, file), std::invalid_argument) << file;
+	}
+	for (const std::string& name : {"", ".", "..", ".. ", "a/b", "a\\b", "C:", "/a"}) {
+		EXPECT_THROW(SaveGame::getUserDataDirectory(name), std::invalid_argument) << name;
+		EXPECT_THROW(SaveGame::getConfigDirectory(name), std::invalid_argument) << name;
+	}
+	for (const std::string& file :
+			{"slot1.json", "saves/slot 1.json", ".hidden", "a..b/v1.2.json"}) {
+		EXPECT_NO_THROW(SaveGame::getSaveFilePath(app, file)) << file;
+	}
+}
+
+TEST_F(SerializationTest, SkipsEphemeralChildren) {
+	auto root = _own_mk<Scene>();
+	auto kept = _own_mk<WorldObject>();
+	kept->setName("Kept");
+	auto dropped = _own_mk<WorldObject>();
+	dropped->setName("Dropped");
+	dropped->setEphemeral(true);
+	root->addChild(_mv(kept));
+	root->addChild(_mv(dropped));
+
+	const std::string json = SceneSerializer::serializeSceneToJson(root.get());
+	EXPECT_NE(json.find("Kept"), std::string::npos);
+	EXPECT_EQ(json.find("Dropped"), std::string::npos);
+
+	std::string error;
+	auto loaded = SceneSerializer::deserializeSceneFromJson(json, &error);
+	ASSERT_TRUE(loaded) << error;
+	ASSERT_EQ(loaded->getChildren().size(), 1u);
+	EXPECT_EQ(loaded->getChildren()[0]->getName(), "Kept");
+}
+
+TEST_F(SerializationTest, TerrainPackageRoundTripsBesideTheScene) {
+	auto root = _own_mk<Scene>();
+	root->setName("TerrainLevel");
+	auto field = std::make_shared<HeightField>(5, 5, 2.0f, 1.0f);
+	field->setSample(2, 2, 7.0f);
+	auto material = TerrainMaterial::create(4, 2);
+	TerrainLayer rock;
+	rock.tint = Vector3(0.4f, 0.3f, 0.2f);
+	rock.tiling = 6.0f;
+	rock.albedoPath = "assets/textures/missing-rock.png";
+	material->setLayer(1, rock);
+	material->setHeightBlend(2.5f);
+	material->getSplatMap().paint(Vector2(0.5f, 0.5f), Vector2(0.8f, 0.8f), 1, 1.0f);
+
+	TerrainSettings settings;
+	settings.chunkQuads = 4;
+	settings.lodLevels = 2;
+	settings.lodDistance = 73.5f;
+	settings.collision = false;
+	settings.castShadows = false;
+	root->addComponent(_own_mk<TerrainComponent>(field, material, settings));
+
+	const std::filesystem::path directory =
+		std::filesystem::temp_directory_path() / ("bird-terrain-scene-" + root->getUUIDString());
+	std::filesystem::create_directories(directory);
+	const std::filesystem::path scenePath = directory / "level.scene.json";
+	ASSERT_TRUE(SceneSerializer::saveSceneToFile(root.get(), scenePath.string()));
+
+	std::string error;
+	auto parsed = JsonValue::parse([&] {
+		std::ifstream in(scenePath);
+		std::ostringstream text;
+		text << in.rdbuf();
+		return text.str();
+	}(),
+								   &error);
+	ASSERT_TRUE(parsed.has_value()) << error;
+	JsonValue* data = parsed->find("scene")->find("components")->asArray()[0].find("data");
+	ASSERT_NE(data, nullptr);
+	ASSERT_NE(data->find("terrainAsset"), nullptr);
+	const std::string asset = data->find("terrainAsset")->asString();
+	EXPECT_EQ(asset.find('/'), std::string::npos);
+	EXPECT_TRUE(std::filesystem::exists(directory / asset));
+	data->set("lodDistance", JsonValue(19.25));
+	{
+		std::ofstream out(scenePath, std::ios::trunc);
+		out << parsed->dump(2);
+	}
+
+	auto loaded = SceneSerializer::loadSceneFromFile(scenePath.string(), &error);
+	ASSERT_TRUE(loaded) << error;
+	TerrainComponent* terrain = nullptr;
+	for (auto& component : loaded->getComponents()) {
+		terrain = dynamic_cast<TerrainComponent*>(component.get());
+		if (terrain != nullptr) break;
+	}
+	ASSERT_NE(terrain, nullptr);
+	EXPECT_EQ(loaded->getChildren().size(), 0u);
+	EXPECT_NEAR(terrain->getLodDistance(), 19.25f, 1e-3f);
+	EXPECT_FALSE(terrain->getCollision());
+	EXPECT_FALSE(terrain->getCastShadows());
+	EXPECT_NEAR(terrain->getHeightField().getSample(2, 2), 7.0f, 0.02f);
+	EXPECT_NEAR(terrain->getHeightField().getSample(0, 0), 1.0f, 0.02f);
+	EXPECT_EQ(terrain->getMaterial().getSplatMap().getWidth(), 4u);
+	EXPECT_EQ(terrain->getMaterial().getSplatMap().getHeight(), 2u);
+	EXPECT_GT(terrain->getMaterial().getSplatMap().getWeights(2, 1).y, 0.5f);
+	EXPECT_EQ(terrain->getMaterial().getLayer(1).albedoPath, rock.albedoPath);
+	EXPECT_FLOAT_EQ(terrain->getMaterial().getHeightBlend(), 2.5f);
+	EXPECT_EQ(terrain->getAssetPath(), asset);
+
+	std::error_code removeError;
+	std::filesystem::remove_all(directory, removeError);
 }

@@ -72,11 +72,29 @@ Recast voxelizes input triangle soup into a solid heightfield, filters out non-w
 | `vertsPerPoly` | `6` | count | Maximum vertices per convex NavMesh polygon (`3..6`). |
 | `detailSampleDist` | `6.0f` | voxels | Detail height-mesh sample spacing (`0` disables detail sampling). |
 | `detailSampleMaxError` | `1.0f` | voxels | Maximum vertical deviation allowed for detail mesh simplification. |
+| `tileSize` | `64` | voxels | Width of one square bake tile, in `[16, 1024]`. See *Tiled Baking* below. |
+
+### Tiled Baking
+
+Every bake is tiled. The world's XZ bounds are cut into `tileSize x tileSize` cell tiles; each tile voxelizes only the triangles overlapping it (plus a border of `ceil(agentRadius / cellSize) + 3` cells, so erosion and connectivity match across seams) and is baked on a worker thread. Detour stitches the tiles at load time.
+
+Tiling bounds the cost of each bake step, so a 280 m arena or a full level bakes in under a second instead of exhausting memory or exceeding Detour's 65 535-vertex limit for a single tile (issue #32). Each tile still holds at most 65 535 vertices; Detour's 22-bit polygon reference caps a mesh at 16 384 tiles, and a bake past that limit throws `std::invalid_argument` naming a larger `tileSize` or `cellSize`.
+
+### Choosing What a Mesh Contributes (`NavContribution`)
+
+`MeshComponent::setNavContribution` decides how `buildFromScene` treats a mesh:
+
+| Value | Effect |
+|-------|--------|
+| `Auto` (default) | Walkable, except skinned meshes and `Transparent` or `Additive` materials (characters, glass, effects), which are skipped. |
+| `Walkable` | Floors and ramps; triangles under `agentMaxSlope` become navigable. |
+| `Obstacle` | Blocks agents but is never walkable, even on its flat top (crates, tables, clutter). |
+| `Ignore` | Not baked at all (foliage, decorations, triggers). |
 
 ### Baking Entry Points
 
 1. **From a Scene hierarchy (`NavMesh::buildFromScene`)**:
-   Recursively collects every `WorldObject` in the scene tree that has a `MeshComponent`, transforms its vertices by the entity's world matrix, and skips entities that carry a `NavAgent` component (so dynamic agents are never baked into static floor geometry).
+   Recursively collects every `WorldObject` in the scene tree that has a `MeshComponent`, transforms its vertices by the entity's world matrix, applies each mesh's `NavContribution`, and skips entities that carry a `NavAgent` component (so dynamic agents are never baked into static floor geometry).
 2. **From Mesh resources (`NavMesh::buildFromMeshes`)**:
    Merges CPU-side vertex and index buffers from a vector of `_ref<Mesh>`.
 3. **From raw triangle soup (`NavMesh::build`)**:
@@ -90,8 +108,8 @@ Baking a large level can take tens to hundreds of milliseconds. To avoid rebakin
 
 - **Format**:
   - `uint32_t magic` (`0x56414E42`, `"BNAV"`)
-  - `uint32_t version` (`1`)
-  - `NavMeshBuildSettings` fields
+  - `uint32_t version` (`2`; version `1` files still load, with the default `tileSize`)
+  - `NavMeshBuildSettings` fields (version `2` appends `tileSize`)
   - `dtNavMeshParams` header
   - `int32_t tileCount`, followed by `(uint32_t tileRef, int32_t dataSize, uint8_t[dataSize])` for each tile.
 - **Saving**: `navMesh->saveToFile("assets/nav/level01.bnav")` or `navMesh->serialize()`.

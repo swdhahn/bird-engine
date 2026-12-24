@@ -43,10 +43,9 @@ class GLForwardPass {
 	 * @param targets Frame render targets.
 	 * @param state Cached GL state tracker.
 	 */
-	void execute(const RenderQueue& queue,
-				 const std::vector<ParticleEmitter*>& particleEmitters,
-				 const Matrix4& cameraView, GLRenderTargets& targets,
-				 GLRenderState& state);
+	void execute(const RenderQueue& queue, const std::vector<ParticleEmitter*>& particleEmitters,
+			const Matrix4& cameraView, const WorldVector3& renderOrigin, GLRenderTargets& targets,
+			GLRenderState& state);
 
    private:
 	GLMeshPrograms m_programs;

@@ -80,6 +80,57 @@ class WorldObject : public Object {
 	/** True between init() and deinit(). */
 	bool isInitiated() const;
 
+	/**
+	 * Shows or hides this object and, through inheritance, every object in
+	 * it when it is a Scene. A hidden object is skipped by rendering,
+	 * shadows, lights and particle drawing, but keeps running: scripts,
+	 * physics, navigation and animation are unaffected. Unlike removing
+	 * the object, nothing is deinitialized.
+	 */
+	void setVisible(bool visible) { m_visible = visible; }
+	/** This object's own flag (ignores parents). */
+	bool isVisible() const { return m_visible; }
+	/**
+	 * True when this object and every enclosing scene are visible.
+	 * O(depth of the scene tree).
+	 */
+	bool isVisibleInHierarchy() const;
+	/**
+	 * Marks the object as runtime-only. Scene saves skip an ephemeral object.
+	 * Terrain chunks use this so a saved scene keeps the terrain component
+	 * without a copy of every chunk.
+	 */
+	void setEphemeral(bool ephemeral);
+	bool isEphemeral() const;
+
+	/**
+	 * Marks the object as static: it rarely moves after placement. The
+	 * renderer then skips its per-frame bounds check, which makes static
+	 * geometry free to maintain in the scene's spatial partition. A static
+	 * object may still move; each move costs one pass over the static set.
+	 * Animated (skinned) meshes are always treated as dynamic.
+	 */
+	void setStatic(bool isStatic);
+	/** Whether the object was marked static. */
+	bool isStatic() const { return m_static; }
+
+	/**
+	 * Counter bumped whenever any static object moves or changes its static
+	 * flag; the renderer re-checks static bounds only when it changes.
+	 */
+	BIRD_NO_EXPORT static uint64_t staticEpoch();
+
+	/**
+	 * Recomputes the matrix of every live object whose transform changed
+	 * since the last call. O(changed objects); main thread only.
+	 */
+	BIRD_NO_EXPORT static void _updateDirtyTransforms();
+
+	/** Bumped whenever a component is added or removed. */
+	BIRD_NO_EXPORT uint32_t getComponentRevision() const {
+		return m_componentRevision;
+	}
+
 	const uint64_t& getID() const;
 	bool operator==(const WorldObject& e);
 
@@ -105,7 +156,7 @@ class WorldObject : public Object {
 	 * Translates the object along world axes and marks the transform dirty.
 	 * @param delta Translation vector in world coordinates.
 	 */
-	void translate(const Vector3& delta);
+	void translate(const WorldVector3& delta);
 
 	/**
 	 * Translates the object relative to its current orientation and marks dirty.
@@ -127,19 +178,41 @@ class WorldObject : public Object {
 	 */
 	void rotateLocal(const Vector3& axis, const float& angle);
 
-	const Vector3& getWorldPosition() const;
-	void setWorldPosition(Vector3 worldPosition);
+	const WorldVector3& getWorldPosition() const;
+	void setWorldPosition(WorldVector3 worldPosition);
 	const Vector3& getLocalPosition() const;
 	void setLocalPosition(Vector3 localPosition);
 	const Quaternion& getWorldRotation() const;
 	void setWorldRotation(Quaternion worldRotation);
 	const Quaternion& getLocalRotation() const;
 	void setLocalRotation(Quaternion localRotation);
+	/**
+	 * The model matrix. Its translation is single precision, which is coarse
+	 * far from the world origin (6 cm at 1,000 km); see getRenderMatrix().
+	 */
 	const Matrix4& getTransformMatrix() const;
 	const Vector3& getScale() const;
 	void setScale(Vector3 scale);
 
+	/** Overrides the matrix until the next transform change. */
 	void setTransformMatrix(Matrix4 transformMatrix);
+
+	/** Exact world position the current matrix places the object at. */
+	BIRD_NO_EXPORT const WorldVector3& getTransformPosition() const {
+		return m_transformPosition;
+	}
+	/**
+	 * The current matrix relative to a world position: exact at any distance
+	 * from the world origin as long as `origin` is near the object.
+	 */
+	BIRD_NO_EXPORT Matrix4 getRenderMatrix(const WorldVector3& origin) const;
+	/**
+	 * Draws the object at a pose other than its own until the transform next
+	 * changes (render interpolation).
+	 * @param position World position, local offset included.
+	 * @param rotation World rotation, local rotation included.
+	 */
+	BIRD_NO_EXPORT void _setRenderPose(const WorldVector3& position, const Quaternion& rotation);
 
 	/**
 	 * Recomputes the 4x4 transformation matrix from translation, rotation,
@@ -183,12 +256,14 @@ class WorldObject : public Object {
 	UUID m_uuid;
 	// Optional human-readable entity name
 	std::string m_name;
-	Vector3 m_worldPosition;
+	WorldVector3 m_worldPosition;
 	Vector3 m_localPosition;
 	Vector3 m_scale;
 	Quaternion m_worldRotation;
 	Quaternion m_localRotation;
 	Matrix4 m_transformMatrix;
+	/** Translation of m_transformMatrix, in full precision. */
+	WorldVector3 m_transformPosition;
 
 	Scene* m_parent;
 
@@ -200,10 +275,25 @@ class WorldObject : public Object {
 	 */
 	bool m_needsMatrixUpdate;
 	bool m_isInitiated;
+	bool m_visible = true;
+	/** Runtime-only. Scene serialization skips the object. */
+	bool m_ephemeral = false;
+	/** Rarely moves; see setStatic(). */
+	bool m_static = false;
 	uint64_t m_transformRevision = 0;
 
 	/** Marks the matrix dirty and bumps the transform revision. */
 	void markTransformChanged();
+	/** Tells this static object's components that it changed. */
+	void notifyStaticChanged();
+	/** Lists a live object for the next _updateDirtyTransforms(). O(1). */
+	void enqueueTransform();
+	void dequeueTransform();
+
+	static constexpr uint32_t kNotQueued = 0xFFFFFFFFu;
+	/** Position in the dirty-transform list, or kNotQueued. */
+	uint32_t m_dirtyIndex = kNotQueued;
+	uint32_t m_componentRevision = 0;
 
    private:
 	inline static uint64_t s_uniqueIdentificationIndex = 0;

@@ -187,3 +187,13 @@ A header with a disclosure triangle above `getContent()`. Collapsing hides the c
 | **`UIKeyBindField`** | Click, Enter or Space starts capturing; the next key press of any kind (including Tab and modifiers) becomes the binding, stored as the raw platform key code (`GLFW_KEY_*`). Escape cancels, Backspace/Delete clears to `kUnbound`, clicking elsewhere cancels. While capturing it owns the keyboard, so the key does not also trigger game actions. Names come from `UIPlatform::keyName()` ("W", "Space", "F5"). |
 | **`UIImage`** | Shows a `Texture` with `UIImageFit::Stretch`, `Contain` (letterboxed) or `Cover` (cropped through the UVs), plus `setTint()` and `setCornerRadius()`. Its natural size is the texture's pixel size. |
 | **`UISplitter`** | Two panes, `getFirst()` and `getSecond()`, separated by a divider. Drag to resize; each pane keeps at least `setMinPaneSize()`; double-click the divider to restore the initial ratio. Panes clip their children. |
+
+---
+
+## 9. Text Encoding (UTF-8)
+
+All UI strings are UTF-8. Layout, measurement, wrapping and caret placement decode whole characters (`util/Utf8.h`), so "café", "—" or "€" each draw as one glyph rather than one replacement per byte (issue #28).
+
+- **Baked range:** fonts bake ASCII, Latin-1 Supplement, Latin Extended-A, General Punctuation (dashes, curly quotes, ellipsis), currency, arrows and a few symbols such as ✓, filtered to the glyphs the font actually contains. A character outside the baked set draws as `?`.
+- **Editing:** `UITextBox` and `UITextArea` accept any printable character; arrows, Backspace and Delete step over whole characters, and `setMaxLength` never cuts a character in half. Caret offsets remain byte offsets into the UTF-8 string; every byte of a multi-byte character reports that character's start.
+- **Malformed input** decodes as one U+FFFD per invalid byte and never reads past the string.

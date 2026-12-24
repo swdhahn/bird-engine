@@ -56,6 +56,7 @@ class JsonWriteArchive final : public Archive {
 	bool field(const char* name, UUID& value) override;
 	bool field(const char* name, Vector2& value) override;
 	bool field(const char* name, Vector3& value) override;
+	bool field(const char* name, WorldVector3& value) override;
 	bool field(const char* name, Vector4& value) override;
 	bool field(const char* name, Quaternion& value) override;
 	bool field(const char* name, Matrix4& value) override;
@@ -115,6 +116,7 @@ class JsonReadArchive final : public Archive {
 	bool field(const char* name, UUID& value) override;
 	bool field(const char* name, Vector2& value) override;
 	bool field(const char* name, Vector3& value) override;
+	bool field(const char* name, WorldVector3& value) override;
 	bool field(const char* name, Vector4& value) override;
 	bool field(const char* name, Quaternion& value) override;
 	bool field(const char* name, Matrix4& value) override;

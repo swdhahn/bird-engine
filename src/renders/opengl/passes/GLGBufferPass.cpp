@@ -14,11 +14,11 @@ GLGBufferPass::GLGBufferPass(ResourceManager& resources,
 									  "assets/shaders/gbuffer.frag"),
 				 resources.loadShader("assets/shaders/mesh_skinned.vert",
 									  "assets/shaders/gbuffer.frag"),
-				 skinning) {}
+				 skinning, GLMeshPrograms::SurfaceOverride::Allow) {}
 
 void GLGBufferPass::execute(const std::vector<RenderItem>& items,
 							GLRenderTargets& targets, const Vector3& clearColor,
-							GLRenderState& state) {
+							GLRenderState& state, const std::function<void()>& extraDraws) {
 	targets.gBuffer().bindForDrawing();
 	state.setDepthWrite(true);	// glClear honors the depth mask
 	const float zeros[4] = {0.0f, 0.0f, 0.0f, 0.0f};
@@ -38,6 +38,11 @@ void GLGBufferPass::execute(const std::vector<RenderItem>& items,
 	const bool srgbToggle = GLCapabilities::current().srgbWriteControl;
 	if (srgbToggle) glEnable(GL_FRAMEBUFFER_SRGB);
 	drawItems(items, m_programs, state);
+	// Instanced geometry (foliage) shares the target and sRGB encoding.
+	if (extraDraws) {
+		extraDraws();
+		m_programs.reset();
+	}
 	if (srgbToggle) glDisable(GL_FRAMEBUFFER_SRGB);
 }
 

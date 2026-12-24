@@ -212,7 +212,7 @@ void AudioSourceComponent::_syncTransform(float delta) {
 	if (m_hasVelocityOverride) {
 		velocity = m_velocityOverride;
 	} else if (m_hasPrevPosition && delta > 1e-6f) {
-		velocity = (pos - m_prevPosition) / delta;
+		velocity = Vector3(pos - m_prevPosition) / delta;
 	}
 
 	m_prevPosition = pos;
@@ -228,8 +228,8 @@ void AudioSourceComponent::_forgetSystem() {
 	m_handle = AudioHandle{};
 }
 
-Vector3 AudioSourceComponent::computeWorldPosition() const {
-	if (!m_object) return Vector3(0.0f);
+WorldVector3 AudioSourceComponent::computeWorldPosition() const {
+	if (!m_object) return WorldVector3(0.0);
 	return m_object->getWorldPosition() + m_object->getLocalPosition();
 }
 

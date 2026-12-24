@@ -88,6 +88,10 @@ The same setters also increment a **transform revision** (`getTransformRevision(
 - `Scene::detachChild()` deinitializes the same way but hands ownership back, so the object can be added to another scene (a physics body is rebuilt in that scene's world).
 - `Scene::deinit()` deinitializes every child first, recursing into sub-scenes.
 - `WorldObject::removeComponent()` deinitializes the component only when the object is initialized.
+- Destroying a live object or scene (dropping its `_own`, swapping levels) deinitializes it first, exactly once, so the renderer, physics and script registries never keep pointers into freed memory (issue #27).
+
+### Visibility
+`WorldObject::setVisible(false)` hides an object without removing it: its meshes, lights and particle emitters are skipped by every render pass (shadows included), while scripts, physics and navigation keep running. Hiding a `Scene` hides everything inside it; `isVisibleInHierarchy()` reports the combined result, and `FrameStats::hiddenMeshes` counts the skipped draws.
 
 ---
 
@@ -138,3 +142,5 @@ Every frame, the application invokes:
 virtual void process(float delta);
 ```
 Used for continuous gameplay logic, physics, player controllers, and animated cameras.
+
+A script may destroy itself, destroy other scripted objects, or create new ones inside `process()`. Removed scripts are never called again (their slot is cleared, not shifted, so no neighbour is skipped), and scripts created during the loop first run on the next frame (`util/IterationSafeList.h`).

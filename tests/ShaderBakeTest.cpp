@@ -66,6 +66,24 @@ TEST(ShaderBake, ProducesEveryVariant) {
 	EXPECT_EQ(text(binary, format::SHADER_TARGET_GLSL_ES_300).rfind("#version 300 es", 0), 0u);
 }
 
+TEST(ShaderBake, ComputeBakesOnlyForGl46AndMayUseStorageBuffers) {
+	const char* source = R"(#version 450
+layout(local_size_x = 4) in;
+layout(std430, binding = 2) buffer Values { uint values[]; };
+layout(push_constant) uniform Constants { uint first; } constants;
+void main() { values[constants.first + gl_GlobalInvocationID.x] += 1u; })";
+	const ShaderBinary binary = bakeShader("test.comp", source);
+	EXPECT_EQ(binary.stage, format::SHADER_STAGE_COMPUTE);
+	EXPECT_EQ(binary.variants.size(), 2u);	// SPIR-V and GLSL 460
+	EXPECT_NE(text(binary, format::SHADER_TARGET_GLSL_460).find("binding = 2"), std::string::npos);
+	ASSERT_EQ(binary.pushConstants.size(), 1u);
+	EXPECT_EQ(binary.pushConstants[0].name, "constants.first");
+	expectRejected("test.vert", R"(#version 450
+layout(std430, binding = 0) buffer Values { vec4 values[]; };
+void main() { gl_Position = values[0]; })",
+			"storage buffers in compute");
+}
+
 TEST(ShaderBake, GlslEs300StripsBindingsAndUsesHighPrecision) {
 	const std::string es =
 		text(bakeShader("test.frag", kTwoSamplers),
@@ -231,7 +249,10 @@ namespace {
 class IncludeTree : public ::testing::Test {
    protected:
 	void SetUp() override {
-		m_root = std::filesystem::temp_directory_path() / "bird_include_test";
+		// One directory per test: ctest runs them in parallel processes.
+		m_root = std::filesystem::temp_directory_path() /
+				 (std::string("bird_include_test_") +
+						 ::testing::UnitTest::GetInstance()->current_test_info()->name());
 		std::filesystem::remove_all(m_root);
 		std::filesystem::create_directories(m_root / "lib");
 		write("lib/palette.glsl", "const vec3 PALETTE_RED = vec3(1, 0, 0);\n");

@@ -35,8 +35,15 @@ TEST(GLCapabilities, Desktop41HasCoreFeaturesButNoDebugOutput) {
 	EXPECT_TRUE(caps.geometryShaders);
 	EXPECT_TRUE(caps.tessellationShaders);
 	EXPECT_FALSE(caps.debugOutput);
-	EXPECT_TRUE(GLCapabilities::derive(context(GLApiFamily::Desktop, 4, 6))
-					.debugOutput);
+	EXPECT_FALSE(caps.gpuCulling);
+	auto newest = GLCapabilities::derive(context(GLApiFamily::Desktop, 4, 6));
+	EXPECT_TRUE(newest.debugOutput);
+	EXPECT_TRUE(newest.gpuCulling);
+	newest.disable("gpuCulling");
+	EXPECT_FALSE(newest.gpuCulling);
+	EXPECT_TRUE(caps.volumetricFog);
+	newest.disable("volumetricFog");
+	EXPECT_FALSE(newest.volumetricFog);
 }
 
 TEST(GLCapabilities, Es30BaselineNeedsExtensionsForOptionalFeatures) {
@@ -48,6 +55,7 @@ TEST(GLCapabilities, Es30BaselineNeedsExtensionsForOptionalFeatures) {
 	EXPECT_FALSE(caps.linearDepthFiltering);
 	EXPECT_FALSE(caps.geometryShaders);
 	EXPECT_FALSE(caps.debugOutput);
+	EXPECT_FALSE(caps.volumetricFog);
 
 	const auto extended = GLCapabilities::derive(
 		context(GLApiFamily::ES, 3, 0,
@@ -55,6 +63,7 @@ TEST(GLCapabilities, Es30BaselineNeedsExtensionsForOptionalFeatures) {
 				 "GL_EXT_sRGB_write_control", "GL_KHR_debug"}));
 	EXPECT_TRUE(extended.depthClamp);
 	EXPECT_TRUE(extended.halfFloatRenderTargets);
+	EXPECT_TRUE(extended.volumetricFog);
 	EXPECT_TRUE(extended.srgbWriteControl);
 	EXPECT_TRUE(extended.debugOutput);
 }
@@ -75,6 +84,33 @@ TEST(GLCapabilities, WebGlNeverReportsDebugOutputOrExtraStages) {
 	EXPECT_FALSE(caps.debugOutput);
 	EXPECT_FALSE(caps.geometryShaders);
 	EXPECT_TRUE(caps.halfFloatRenderTargets);
+}
+
+TEST(GLCapabilities, MultiDrawIndirectNeedsDesktop43OrBothExtensions) {
+	EXPECT_TRUE(GLCapabilities::derive(context(GLApiFamily::Desktop, 4, 3))
+					.multiDrawIndirect);
+	EXPECT_FALSE(GLCapabilities::derive(context(GLApiFamily::Desktop, 4, 1))
+					 .multiDrawIndirect);
+	// Base instances are core in 4.2; 4.1 also needs ARB_base_instance.
+	EXPECT_TRUE(GLCapabilities::derive(
+					context(GLApiFamily::Desktop, 4, 2, {"GL_ARB_multi_draw_indirect"}))
+					.multiDrawIndirect);
+	EXPECT_FALSE(GLCapabilities::derive(
+					 context(GLApiFamily::Desktop, 4, 1, {"GL_ARB_multi_draw_indirect"}))
+					 .multiDrawIndirect);
+	EXPECT_TRUE(GLCapabilities::derive(
+					context(GLApiFamily::Desktop, 4, 1,
+							{"GL_ARB_multi_draw_indirect", "GL_ARB_base_instance"}))
+					.multiDrawIndirect);
+	// ES and WebGL builds have no entry point for it.
+	EXPECT_FALSE(GLCapabilities::derive(
+					 context(GLApiFamily::ES, 3, 2, {"GL_EXT_multi_draw_indirect"}))
+					 .multiDrawIndirect);
+	EXPECT_FALSE(GLCapabilities::derive(context(GLApiFamily::WebGL, 3, 0))
+					 .multiDrawIndirect);
+	auto caps = GLCapabilities::derive(context(GLApiFamily::Desktop, 4, 6));
+	caps.disable("multiDrawIndirect");
+	EXPECT_FALSE(caps.multiDrawIndirect);
 }
 
 TEST(GLCapabilities, DisableClearsNamedFlagsAndRejectsUnknownOnes) {

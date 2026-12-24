@@ -10,13 +10,15 @@
 
 #include "../../util/File.h"
 #include "../GraphicsPipeline.h"
-#include "GLMesh.h"
-#include "GLShader.h"
-#include "GLTexture.h"
 #include "GLDebugRenderer.h"
+#include "GLFoliageRenderer.h"
+#include "GLMesh.h"
 #include "GLRenderState.h"
 #include "GLRenderTargets.h"
+#include "GLShader.h"
+#include "GLTexture.h"
 #include "GLUIRenderer.h"
+#include "passes/GLFogPass.h"
 #include "passes/GLForwardPass.h"
 #include "passes/GLGBufferPass.h"
 #include "passes/GLLightingPass.h"
@@ -35,10 +37,12 @@ namespace bird::gl {
  *  2. G-buffer: opaque and masked lit surfaces; emissive seeds HDR.
  *  3. Depth copy from the G-buffer into the HDR target.
  *  4. Lighting: ambient + directional fullscreen, point/spot volumes.
- *  5. Forward:  unlit/force-forward opaque, then sorted transparency.
- *  6. Debug lines into HDR.
- *  7. Post:     exposure + ACES tone mapping, then FXAA to the screen.
- *  8. UI.
+ *  5. Fog:      volumetric grid, then fog over the scene and the sky.
+ *  6. Forward:  unlit/force-forward opaque, then sorted transparency.
+ *  7. Debug lines into HDR.
+ *  8. Post:     exposure + ACES tone mapping, then FXAA to the screen,
+ *               averaging down when WorldEnvironment::renderScale > 1.
+ *  9. UI.
  */
 class GLPipeline : public GraphicsPipeline {
    public:
@@ -54,14 +58,13 @@ class GLPipeline : public GraphicsPipeline {
 	/** Executes scene rendering, post-processing, and UI passes for active scene. */
 	void renderRootScene(Scene* scene) override;
 
-	/** Re-sizes internal scene framebuffers and UI orthographic projection. */
-	void resize(uint32_t framebufferWidth, uint32_t framebufferHeight,
-				uint32_t uiWidth, uint32_t uiHeight) override;
-
 	std::string getName() const override;
 
+   protected:
+	void onFoliageSystemRemoved(FoliageSystem* foliage) override;
+
    private:
-	/** Executes passes 1 through 7 for the active camera. */
+	/** Executes passes 1 through 8 for the active camera. */
 	void renderWorld();
 
 	/** Draws the debug line list into the HDR target (before post). */
@@ -70,8 +73,11 @@ class GLPipeline : public GraphicsPipeline {
 	/** Draws the batched UI mesh with an orthographic projection. */
 	void renderUI();
 
-	/** (Re)creates the screen-sized targets at the current size. */
-	void createRenderTargets();
+	/**
+	 * Recreates the world's targets when the window size or the active
+	 * camera's WorldEnvironment::renderScale asks for another size.
+	 */
+	void updateRenderTargets();
 
 	/**
 	 * Development aid: when BIRD_CAPTURE names a file, writes the finished
@@ -83,14 +89,18 @@ class GLPipeline : public GraphicsPipeline {
 	std::shared_ptr<Shader> m_postProcessShader;
 	GLRenderState m_state;
 	uint64_t m_frameIndex = 0;
+	/** GL_MAX_TEXTURE_SIZE of the context. */
+	uint32_t m_maxTextureSize = 0;
 	std::unique_ptr<GLRenderTargets> m_targets;
 	std::unique_ptr<Buffer<LightsUBOData>> m_lightsBlock;
 	/** Declared before the passes that reference it (destroyed after). */
 	std::unique_ptr<GLSkinningBlock> m_skinning;
 	std::unique_ptr<GLShadowPass> m_shadowPass;
+	std::unique_ptr<GLFoliageRenderer> m_foliage;
 	std::unique_ptr<GLGBufferPass> m_gBufferPass;
 	std::unique_ptr<GLLightingPass> m_lightingPass;
 	std::unique_ptr<GLSkyboxPass> m_skyboxPass;
+	std::unique_ptr<GLFogPass> m_fogPass;
 	std::unique_ptr<GLForwardPass> m_forwardPass;
 	std::unique_ptr<GLPostProcessPass> m_postProcessPass;
 	std::unique_ptr<GLUIRenderer> m_uiRenderer;

@@ -1,5 +1,7 @@
 #include "CharacterControllerComponent.h"
 
+#include <algorithm>
+#include <cmath>
 #include <stdexcept>
 #include <string>
 #include <unordered_set>
@@ -79,7 +81,7 @@ void CharacterControllerComponent::_init() {
 	m_native->update.mWalkStairsStepUp = JPH::Vec3(0, m_settings.stepHeight, 0);
 	m_native->update.mStickToFloorStepDown = JPH::Vec3(0, -m_settings.stickToFloorDistance, 0);
 
-	m_native->character = new JPH::CharacterVirtual(
+	m_native->character = new BirdCharacterVirtual(
 		settings, bird::toJolt(object->getWorldPosition()), JPH::Quat::sIdentity(),
 		reinterpret_cast<JPH::uint64>(this), &impl.system);
 	m_native->character->SetCharacterVsCharacterCollision(&impl.characterVsCharacter);
@@ -134,7 +136,7 @@ void CharacterControllerComponent::_step(float fixedDelta) {
 		character.SetPosition(bird::toJolt(object->getWorldPosition()));  // game moved it
 	}
 
-	m_previousPosition = bird::toBird(JPH::Vec3(character.GetPosition()));
+	m_previousPosition = toBirdWorld(character.GetPosition());
 	const JPH::Vec3 up = character.GetUp();
 	const JPH::Vec3 gravity = gravityFor(m_world, m_settings.gravityFactor);
 	JPH::Vec3 velocity;
@@ -156,8 +158,17 @@ void CharacterControllerComponent::_step(float fixedDelta) {
 		velocity += move - up * move.Dot(up);
 	}
 	m_jumpRequested = false;
+
+	// Knockback: the vertical part launches once; the horizontal part
+	// persists across steps on top of the steering velocity.
+	const JPH::Vec3 impulse = bird::toJolt(m_pendingImpulse);
+	m_pendingImpulse = Vector3(0.0f);
+	velocity += up * impulse.Dot(up);
+	JPH::Vec3 knockback = bird::toJolt(m_knockback) + (impulse - up * impulse.Dot(up));
+	velocity += knockback;
 	character.SetLinearVelocity(velocity);
 
+	const JPH::RVec3 positionBefore = character.GetPosition();
 	m_native->touches.clear();
 	character.ExtendedUpdate(fixedDelta, gravity, m_native->update,
 							 impl.system.GetDefaultBroadPhaseLayerFilter(m_native->layer),
@@ -166,7 +177,26 @@ void CharacterControllerComponent::_step(float fixedDelta) {
 							 *impl.server->tempAllocator);
 	diffTouches();
 
-	object->setWorldPosition(toBird(JPH::Vec3(character.GetPosition())));
+	// Walls absorb knockback: keep at most the speed actually travelled
+	// along it (measured by displacement, which excludes the solver's
+	// residual velocity), then fade it by ground friction or air drag.
+	const float knockbackSpeed = knockback.Length();
+	if (knockbackSpeed > 1e-4f) {
+		const JPH::Vec3 direction = knockback / knockbackSpeed;
+		const JPH::Vec3 travelled = JPH::Vec3(character.GetPosition() - positionBefore);
+		const float achieved = std::max(0.0f, travelled.Dot(direction) / fixedDelta);
+		const bool grounded =
+			character.GetGroundState() == JPH::CharacterBase::EGroundState::OnGround;
+		const float damping = grounded ? m_settings.knockbackGroundDamping
+									   : m_settings.knockbackAirDamping;
+		const float kept = std::min(knockbackSpeed, achieved) *
+						   std::exp(-damping * fixedDelta);
+		m_knockback = kept < 0.01f ? Vector3(0.0f) : toBird(direction * kept);
+	} else {
+		m_knockback = Vector3(0.0f);
+	}
+
+	object->setWorldPosition(toBirdWorld(character.GetPosition()));
 	m_syncedRevision = object->getTransformRevision();
 }
 
@@ -191,6 +221,59 @@ Vector3 CharacterControllerComponent::getVelocity() const {
 void CharacterControllerComponent::setVelocity(const Vector3& velocity) {
 	m_velocityOverride = velocity;
 	m_hasVelocityOverride = true;
+	clearKnockback();
+}
+
+void CharacterControllerComponent::addImpulse(const Vector3& impulse) {
+	if (!std::isfinite(impulse.x) || !std::isfinite(impulse.y) ||
+		!std::isfinite(impulse.z)) {
+		throw std::invalid_argument(
+			"CharacterControllerComponent::addImpulse: impulse must be finite");
+	}
+	m_pendingImpulse += impulse / m_settings.mass;
+}
+
+void CharacterControllerComponent::clearKnockback() {
+	m_knockback = Vector3(0.0f);
+	m_pendingImpulse = Vector3(0.0f);
+}
+
+bool CharacterControllerComponent::setCapsule(float height, float radius) {
+	CharacterSettings next = m_settings;
+	next.height = height;
+	next.radius = radius;
+	next.shape = CollisionShape();
+	validate(next);
+	if (m_world == nullptr) {  // not simulated yet: applies at _init
+		m_settings = next;
+		return true;
+	}
+	PhysicsWorldImpl& impl = m_world->_impl();
+	BirdCharacterVirtual& character = *m_native->character;
+	JPH::RefConst<JPH::Shape> shape = characterShape(next);
+	// Tolerate only Jolt's own collision slop: anything deeper means the
+	// new capsule does not fit here.
+	const float maxPenetration = character.GetCharacterPadding() + 1.0e-3f;
+	if (!character.SetShape(shape, maxPenetration,
+							impl.system.GetDefaultBroadPhaseLayerFilter(m_native->layer),
+							impl.system.GetDefaultLayerFilter(m_native->layer),
+							impl.innerBodyFilter, JPH::ShapeFilter(),
+							*impl.server->tempAllocator)) {
+		return false;
+	}
+	character.SetInnerBodyShape(shape);
+	// Contacts below the lower hemisphere's centre support the character.
+	character.setSupportingVolume(JPH::Plane(JPH::Vec3::sAxisY(), -radius));
+	m_settings = next;
+	return true;
+}
+
+bool CharacterControllerComponent::setHeight(float height) {
+	return setCapsule(height, m_settings.radius);
+}
+
+bool CharacterControllerComponent::setRadius(float radius) {
+	return setCapsule(m_settings.height, radius);
 }
 
 GroundState CharacterControllerComponent::getGroundState() const {
@@ -239,13 +322,13 @@ std::vector<RigidBodyComponent*> CharacterControllerComponent::getTouchingBodies
 	return bodies;
 }
 
-Vector3 CharacterControllerComponent::getInterpolatedPosition() const {
+WorldVector3 CharacterControllerComponent::getInterpolatedPosition() const {
 	requireWorld("getInterpolatedPosition");
-	return glm::mix(m_previousPosition, toBird(JPH::Vec3(m_native->character->GetPosition())),
-					m_world->getInterpolationAlpha());
+	return glm::mix(m_previousPosition, toBirdWorld(m_native->character->GetPosition()),
+			m_world->getInterpolationAlpha());
 }
 
-void CharacterControllerComponent::teleport(const Vector3& position) {
+void CharacterControllerComponent::teleport(const WorldVector3& position) {
 	requireWorld("teleport");
 	m_previousPosition = position;
 	world_object()->setWorldPosition(position);
@@ -262,8 +345,8 @@ void PhysicsWorldImpl::CharacterContactRecorder::record(const JPH::CharacterVirt
 	auto it = m_impl.byId.find(body.GetIndexAndSequenceNumber());
 	if (it == m_impl.byId.end()) return;  // not a component's body
 	auto* self = reinterpret_cast<CharacterControllerComponent*>(character->GetUserData());
-	self->_recordTouch(it->first, it->second->getSettings().isSensor, false,
-					   toBird(JPH::Vec3(point)), toBird(normal));
+	self->_recordTouch(it->first, it->second->getSettings().isSensor, false, toBirdWorld(point),
+			toBird(normal));
 }
 
 void PhysicsWorldImpl::CharacterContactRecorder::recordCharacter(
@@ -272,13 +355,12 @@ void PhysicsWorldImpl::CharacterContactRecorder::recordCharacter(
 	auto* self = reinterpret_cast<CharacterControllerComponent*>(character->GetUserData());
 	auto* otherComponent =
 		reinterpret_cast<CharacterControllerComponent*>(other->GetUserData());
-	self->_recordTouch(otherComponent->_innerBodyId(), false, true, toBird(JPH::Vec3(point)),
-					   toBird(normal));
+	self->_recordTouch(
+			otherComponent->_innerBodyId(), false, true, toBirdWorld(point), toBird(normal));
 }
 
 void CharacterControllerComponent::_recordTouch(uint32_t otherId, bool sensor,
-												bool otherIsCharacter, const Vector3& point,
-												const Vector3& normal) {
+		bool otherIsCharacter, const WorldVector3& point, const Vector3& normal) {
 	// Several sub-shape contacts with one body collapse into one touch.
 	m_native->touches.emplace(otherId, Native::Touch{sensor, otherIsCharacter, point, normal});
 }
@@ -296,7 +378,7 @@ void CharacterControllerComponent::diffTouches() {
 	while (it != impl.characterPairs.end() && it->first.first == self) {
 		if (m_native->touches.count(it->first.second) == 0) {
 			impl.characterEvents.push_back(
-				{false, self, it->first.second, it->second, Vector3(0.0f), Vector3(0.0f)});
+					{false, self, it->first.second, it->second, WorldVector3(0.0), Vector3(0.0f)});
 			it = impl.characterPairs.erase(it);
 		} else {
 			++it;

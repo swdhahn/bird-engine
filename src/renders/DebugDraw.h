@@ -10,7 +10,7 @@
 
 namespace bird {
 
-/** One endpoint of a debug line. */
+/** One endpoint of a debug line, relative to the origin of its list or layer. */
 struct DebugVertex {
 	Vector3 position;
 	Vector4 color;
@@ -24,6 +24,8 @@ struct DebugDrawLayer {
 	std::vector<DebugVertex> vertices;
 	/** Producer-defined; 0 means "never built". See DebugDrawList::newVersion. */
 	uint64_t version = 0;
+	/** World position the vertices are relative to; set it with them. */
+	WorldVector3 origin{0.0};
 	/** Requested this frame (only used layers are drawn). */
 	bool used = false;
 };
@@ -42,9 +44,22 @@ struct DebugDrawLayer {
  */
 class DebugDrawList {
    public:
-	void line(const Vector3& from, const Vector3& to, const Vector4& color) {
-		m_vertices.push_back({from, color});
-		m_vertices.push_back({to, color});
+	void line(const WorldVector3& from, const WorldVector3& to, const Vector4& color) {
+		m_vertices.push_back({Vector3(from - m_origin), color});
+		m_vertices.push_back({Vector3(to - m_origin), color});
+	}
+
+	/** World position vertices() and overlayVertices() are relative to. */
+	const WorldVector3& getOrigin() const {
+		return m_origin;
+	}
+	/** Changes the origin; lines already added keep their world position. */
+	void setOrigin(const WorldVector3& origin) {
+		if (origin == m_origin) return;
+		const Vector3 shift(m_origin - origin);
+		for (DebugVertex& vertex : m_vertices) vertex.position += shift;
+		for (DebugVertex& vertex : m_overlayVertices) vertex.position += shift;
+		m_origin = origin;
 	}
 
 	/**
@@ -54,18 +69,16 @@ class DebugDrawList {
 	 * @param to World-space end point.
 	 * @param color RGBA line color.
 	 */
-	void overlayLine(const Vector3& from, const Vector3& to,
-					 const Vector4& color) {
-		m_overlayVertices.push_back({from, color});
-		m_overlayVertices.push_back({to, color});
+	void overlayLine(const WorldVector3& from, const WorldVector3& to, const Vector4& color) {
+		m_overlayVertices.push_back({Vector3(from - m_origin), color});
+		m_overlayVertices.push_back({Vector3(to - m_origin), color});
 	}
 
 	/** Twelve edges of an axis-aligned box. */
-	void box(const Vector3& min, const Vector3& max, const Vector4& color) {
-		const Vector3 c[8] = {{min.x, min.y, min.z}, {max.x, min.y, min.z},
-							  {max.x, max.y, min.z}, {min.x, max.y, min.z},
-							  {min.x, min.y, max.z}, {max.x, min.y, max.z},
-							  {max.x, max.y, max.z}, {min.x, max.y, max.z}};
+	void box(const WorldVector3& min, const WorldVector3& max, const Vector4& color) {
+		const WorldVector3 c[8] = {{min.x, min.y, min.z}, {max.x, min.y, min.z},
+				{max.x, max.y, min.z}, {min.x, max.y, min.z}, {min.x, min.y, max.z},
+				{max.x, min.y, max.z}, {max.x, max.y, max.z}, {min.x, max.y, max.z}};
 		for (int i = 0; i < 4; i++) {
 			line(c[i], c[(i + 1) % 4], color);
 			line(c[i + 4], c[(i + 1) % 4 + 4], color);
@@ -133,6 +146,7 @@ class DebugDrawList {
 	bool drawOnTop = false;
 
    private:
+	WorldVector3 m_origin{0.0};
 	std::vector<DebugVertex> m_vertices;
 	std::vector<DebugVertex> m_overlayVertices;
 	std::unordered_map<const void*, DebugDrawLayer> m_layers;

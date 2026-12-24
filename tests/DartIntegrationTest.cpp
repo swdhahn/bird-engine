@@ -1,3 +1,8 @@
+#include "foliage/FoliagePrototype.h"
+#include "foliage/FoliageSystem.h"
+#include "renders/generic/Material.h"
+#include "renders/generic/MeshArrays.h"
+#include "scene/SpatialPartitionSettings.h"
 #include <gtest/gtest.h>
 
 #include <filesystem>
@@ -5,6 +10,8 @@
 #include <sstream>
 #include <string>
 
+#include "animation/skeletal/SkeletalAnimationComponent.h"
+#include "animation/skeletal/SkeletalAsset.h"
 #include "c_wrapper.h"
 #include "dart/DartRuntime.h"
 #include "events/EventBus.h"
@@ -53,6 +60,78 @@ TEST(DartIntegrationTest, GeneratedCWrapperRoundTrip) {
 	bird_Action_delete(actionPtr);
 
 	bird_Scene_delete(scenePtr);
+}
+
+TEST(DartIntegrationTest, FoliageAndPartitionBindingsRoundTrip) {
+	// Scene partition settings: read, change, apply.
+	void* scenePtr = bird_Scene_new();
+	void* settings = bird_Scene_getSpatialPartitionSettings(scenePtr);
+	ASSERT_NE(settings, nullptr);
+	EXPECT_EQ(bird_SpatialPartitionSettings_get_kind(settings),
+			  static_cast<int32_t>(bird::SpatialPartitionKind::HashedGrid));
+	bird_SpatialPartitionSettings_set_kind(settings,
+										   static_cast<int32_t>(bird::SpatialPartitionKind::Flat));
+	bird_Scene_setSpatialPartitionSettings(scenePtr, settings);
+	bird_SpatialPartitionSettings_delete(settings);
+	settings = bird_Scene_getSpatialPartitionSettings(scenePtr);
+	EXPECT_EQ(bird_SpatialPartitionSettings_get_kind(settings),
+			  static_cast<int32_t>(bird::SpatialPartitionKind::Flat));
+	bird_SpatialPartitionSettings_delete(settings);
+	bird_Scene_delete(scenePtr);
+
+	// A foliage system fed through the bulk float path, then queried.
+	const std::vector<float> positions = {-0.5f, 0, -0.5f, -0.5f, 1, 0.5f, 0.5f, 1, 0.5f, 0.5f, 0, -0.5f};
+	const std::vector<uint32_t> indices = {0, 1, 2, 0, 2, 3};
+	auto prototype = bird::FoliagePrototype::fromMeshes(
+		{bird::createMeshFromArrays(positions, indices, std::make_shared<bird::Material>())});
+	auto* prototypeHandle = new std::shared_ptr<bird::FoliagePrototype>(prototype);
+	void* foliage = bird_FoliageSystem_new();
+	const uint32_t id = bird_FoliageSystem_addPrototype(foliage, prototypeHandle);
+	const float packed[16] = {10, 0, 0, 0, 1, 0.5f, 0, 0, 20, 0, 0, 0, 1, 0.5f, 0, 0};
+	EXPECT_EQ(bird_FoliageSystem_addInstances(foliage, id, packed, 16), 0u);
+	EXPECT_EQ(bird_FoliageSystem_getInstanceCount(foliage, id), 2u);
+	void* hit = bird_FoliageSystem_raycast(foliage, BVec3{0, 0.5f, 0}, BVec3{1, 0, 0}, 100.0f);
+	ASSERT_NE(hit, nullptr);
+	EXPECT_EQ(bird_FoliageHit_get_instanceId(hit), 0u);
+	bird_FoliageHit_delete(hit);
+	EXPECT_EQ(bird_FoliageSystem_raycast(foliage, BVec3{0, 50, 0}, BVec3{1, 0, 0}, 100.0f), nullptr);
+
+	// A bad list length reports std::invalid_argument instead of terminating.
+	bird_error_clear();
+	bird_FoliageSystem_addInstances(foliage, id, packed, 3);
+	ASSERT_NE(*bird_error_pending_flag(), 0);
+	EXPECT_STREQ(bird_error_type(), "std::invalid_argument");
+	bird_error_clear();
+	EXPECT_EQ(bird_FoliageSystem_getInstanceCount(foliage, id), 2u);
+	bird_FoliageSystem_delete(foliage);
+	delete prototypeHandle;
+}
+
+TEST(DartIntegrationTest, CWrapperReportsCppExceptionsInsteadOfTerminating) {
+	void* material = bird_Material_create();
+	ASSERT_NE(material, nullptr);
+	const float positions[] = {0, 0, 0, 1, 0, 0, 0, 0, 1};
+	const uint32_t badIndices[] = {0, 1, 7};
+	const int32_t* pending = bird_error_pending_flag();
+	ASSERT_EQ(*pending, 0);
+
+	void* mesh = bird_fn_createMeshFromArrays(
+			positions, 9, badIndices, 3, material, nullptr, 0, nullptr, 0);
+	EXPECT_EQ(mesh, nullptr);
+	EXPECT_EQ(*pending, 1);
+	EXPECT_STREQ(bird_error_type(), "std::invalid_argument");
+	EXPECT_NE(std::string(bird_error_message()).find("exceeds vertex count"), std::string::npos);
+	bird_error_clear();
+	EXPECT_EQ(*pending, 0);
+	EXPECT_STREQ(bird_error_message(), "");
+
+	const uint32_t goodIndices[] = {0, 2, 1};
+	mesh = bird_fn_createMeshFromArrays(
+			positions, 9, goodIndices, 3, material, nullptr, 0, nullptr, 0);
+	EXPECT_NE(mesh, nullptr);
+	EXPECT_EQ(*pending, 0);
+	bird_Mesh_ref_delete(mesh);
+	bird_Material_ref_delete(material);
 }
 
 TEST(DartIntegrationTest, GeneratedDartContainsCppDocumentation) {
@@ -215,6 +294,44 @@ TEST(DartIntegrationTest, EmbeddedDartVmExecutesScriptEndToEnd) {
 			runtime.invokeTopLevelVoid("runNavigationIntegrationChecks");
 		fs::remove(tmpNavPath);
 		ASSERT_TRUE(navOk) << runtime.lastError();
+	}
+
+	// Procedural meshes built from raw Dart vertex arrays
+	ASSERT_TRUE(runtime.invokeTopLevelVoid("runMeshArraysIntegrationChecks"))
+		<< runtime.lastError();
+
+	// Scene partitions and foliage through the generated Dart API
+	ASSERT_TRUE(runtime.invokeTopLevelVoid("runFoliageIntegrationChecks"))
+		<< runtime.lastError();
+
+	// Procedural joint poses, world reads and bone attachment from Dart
+	{
+		auto skeleton = std::make_shared<bird::Skeleton>();
+		skeleton->addJoint("root", -1, bird::Matrix4(1.0f), {});
+		bird::JointTransform tip;
+		tip.translation = bird::Vector3(0, 1, 0);
+		skeleton->addJoint("tip", 0, bird::Matrix4(1.0f), tip);
+		auto asset = std::make_shared<bird::SkeletalAsset>();
+		asset->skeleton = skeleton;
+
+		bird::Scene stage;
+		stage.init(nullptr);
+		auto character = std::make_unique<bird::WorldObject>();
+		character->setWorldPosition(bird::Vector3(5, 0, 0));
+		auto animation = std::make_unique<bird::SkeletalAnimationComponent>(asset);
+		bird::SkeletalAnimationComponent* animationPtr = animation.get();
+		character->addComponent(std::move(animation));
+		stage.addChild(std::move(character));
+
+		ASSERT_TRUE(runtime.invokeTopLevelPtr("runJointAccessIntegrationChecks", animationPtr))
+				<< runtime.lastError();
+		// The Dart-created sword stays attached after Dart returns.
+		ASSERT_EQ(stage.getChildren().size(), 2u);
+		animationPtr->setJointLocalRotation(0, bird::Quaternion(1, 0, 0, 0));
+		animationPtr->process(0.0f);
+		const bird::Vector3 sword = stage.getChildren()[1]->getWorldPosition();
+		EXPECT_NEAR(sword.x, 5.0f, 1e-4f);
+		EXPECT_NEAR(sword.y, 1.0f, 1e-4f);
 	}
 
 	// Deinit triggers Dart deinit() and closes NativeCallables cleanly before VM shutdown

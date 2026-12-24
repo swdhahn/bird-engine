@@ -35,6 +35,10 @@ class GLTexture : public Texture {
 	 */
 	void swapFrom(Texture& other) override;
 
+	/** Uploads an RGBA rectangle with glTexSubImage2D and patches the CPU copy. */
+	void updateRegion(uint32_t x, uint32_t y, uint32_t width, uint32_t height,
+					  const uint8_t* pixels) override;
+
    private:
 	uint32_t m_textureID;
 };

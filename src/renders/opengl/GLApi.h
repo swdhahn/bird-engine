@@ -57,8 +57,25 @@
 #ifndef GL_TESS_EVALUATION_SHADER
 #define GL_TESS_EVALUATION_SHADER 0x8E87  // EXT_tessellation_shader, ES 3.2
 #endif
+#ifndef GL_DRAW_INDIRECT_BUFFER
+#define GL_DRAW_INDIRECT_BUFFER 0x8F3F	// ES 3.1
+#endif
+
+#include <cstddef>
+#include <cstdint>
 
 namespace bird::gl {
+
+/**
+ * glMultiDrawElementsIndirect for GL_TRIANGLES with 32-bit indices: draws
+ * `drawCount` tightly packed IndirectDrawCommand records (GpuLayouts.h) starting `byteOffset` bytes into the
+ * bound GL_DRAW_INDIRECT_BUFFER. Call only when
+ * GLCapabilities::multiDrawIndirect is set; the function lives here so the
+ * ES headers, which lack it, never see the call.
+ *
+ * @throws std::logic_error in ES and WebGL builds.
+ */
+void multiDrawTrianglesIndirect(size_t byteOffset, uint32_t drawCount);
 
 /**
  * Resolves GL entry points for the current context. Desktop: initializes

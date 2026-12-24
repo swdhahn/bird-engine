@@ -58,6 +58,13 @@ struct NavMeshBuildSettings {
 	bool filterLedgeSpans = true;
 	/** Marks walkable spans as non-walkable if the clearance above them is less than agentHeight. */
 	bool filterWalkableLowHeightSpans = true;
+
+	/**
+	 * Tile edge length in cells (16..1024). Large maps bake as a grid of
+	 * independent tiles, in parallel, each inside Detour's per-tile limits;
+	 * 64 cells at the default cellSize is a 19.2 m tile.
+	 */
+	int tileSize = 64;
 };
 
 /**
@@ -67,7 +74,7 @@ struct NavMeshBuildSettings {
  */
 struct NavPoint {
 	/** Closest world-space position lying on a walkable NavMesh polygon. */
-	Vector3 position{0.0f};
+	WorldVector3 position{0.0};
 	/** Opaque Detour polygon reference (0 if invalid). */
 	uint32_t polyRef = 0;
 };
@@ -88,7 +95,7 @@ class NavPath {
 	 * @param points Ordered 3D corner waypoints from start to end.
 	 * @param partial True if the destination was unreachable and the path ends at the closest reachable polygon.
 	 */
-	BIRD_NO_EXPORT NavPath(std::vector<Vector3> points, bool partial = false)
+	BIRD_NO_EXPORT NavPath(std::vector<WorldVector3> points, bool partial = false)
 		: m_points(std::move(points)), m_partial(partial) {}
 
 	/** @return True when the path contains at least one waypoint. */
@@ -109,7 +116,7 @@ class NavPath {
 	 * @return World-space position of the waypoint.
 	 * @throws std::out_of_range when index >= getPointCount().
 	 */
-	Vector3 getPoint(size_t index) const {
+	WorldVector3 getPoint(size_t index) const {
 		if (index >= m_points.size()) {
 			throw std::out_of_range("NavPath::getPoint: index out of range");
 		}
@@ -123,16 +130,18 @@ class NavPath {
 	float getLength() const {
 		float total = 0.0f;
 		for (size_t i = 1; i < m_points.size(); ++i) {
-			total += glm::length(m_points[i] - m_points[i - 1]);
+			total += static_cast<float>(glm::length(m_points[i] - m_points[i - 1]));
 		}
 		return total;
 	}
 
 	/** Direct read-only access to the underlying waypoint vector (C++ convenience). */
-	BIRD_NO_EXPORT const std::vector<Vector3>& getPoints() const { return m_points; }
+	BIRD_NO_EXPORT const std::vector<WorldVector3>& getPoints() const {
+		return m_points;
+	}
 
    private:
-	std::vector<Vector3> m_points;
+	std::vector<WorldVector3> m_points;
 	bool m_partial = false;
 };
 

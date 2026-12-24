@@ -1,5 +1,6 @@
 #include "SaveGame.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -22,42 +23,78 @@ std::string getEnvVar(const char* name) {
 	return val ? std::string(val) : std::string();
 }
 
-void validateAppName(const std::string& appName) {
-	if (appName.empty()) {
-		throw std::invalid_argument("SaveGame: appName must not be empty");
+[[noreturn]] void rejectPath(const char* parameter, const std::string& value, const char* reason) {
+	throw std::invalid_argument(
+			std::string("SaveGame: ") + parameter + " " + reason + ": '" + value + "'");
+}
+
+/**
+ * True for names that do not stay in their directory: "", ".", "..", and
+ * variants such as ".. ", because Windows strips trailing dots and spaces.
+ */
+bool isDotName(const std::string& name) {
+	return name.find_first_not_of(". ") == std::string::npos;
+}
+
+/** Rejects what no file or application name may hold, on every platform. */
+void validateCharacters(const char* parameter, const std::string& value) {
+	if (value.empty()) {
+		throw std::invalid_argument(std::string("SaveGame: ") + parameter + " must not be empty");
 	}
-	if (appName == "." || appName == ".." ||
-		appName.find('/') != std::string::npos ||
-		appName.find('\\') != std::string::npos ||
-		appName.find('\0') != std::string::npos) {
-		throw std::invalid_argument(
-			"SaveGame: appName contains invalid path characters: '" + appName +
-			"'");
+	if (value.find('\0') != std::string::npos) rejectPath(parameter, value, "contains a null byte");
+	// Drive letters ("C:x") and NTFS alternate data streams ("file:stream").
+	if (value.find(':') != std::string::npos) rejectPath(parameter, value, "contains a colon");
+}
+
+void validateAppName(const std::string& appName) {
+	validateCharacters("appName", appName);
+	if (isDotName(appName) || appName.find_first_of("/\\") != std::string::npos) {
+		rejectPath("appName", appName, "is not a plain directory name");
 	}
 }
 
-fs::path validateRelativeFile(const std::string& relativeFile) {
-	if (relativeFile.empty()) {
-		throw std::invalid_argument("SaveGame: relativeFile must not be empty");
+/**
+ * Checks the text itself rather than fs::path, whose notion of an absolute
+ * path differs per platform: "/etc" is not absolute on Windows.
+ */
+void validateRelativeFile(const std::string& relativeFile) {
+	validateCharacters("relativeFile", relativeFile);
+	if (relativeFile.front() == '/' || relativeFile.front() == '\\') {
+		rejectPath("relativeFile", relativeFile, "must be relative, not rooted");
 	}
-	if (relativeFile.find('\0') != std::string::npos) {
-		throw std::invalid_argument(
-			"SaveGame: relativeFile contains null byte");
-	}
-	fs::path rel(relativeFile);
-	if (rel.is_absolute()) {
-		throw std::invalid_argument(
-			"SaveGame: relativeFile must be relative, not absolute: '" +
-			relativeFile + "'");
-	}
-	for (const auto& part : rel) {
-		if (part == "..") {
-			throw std::invalid_argument(
-				"SaveGame: relativeFile must not contain '..' traversal: '" +
-				relativeFile + "'");
+	size_t begin = 0;
+	while (begin <= relativeFile.size()) {
+		const size_t end = std::min(relativeFile.find_first_of("/\\", begin), relativeFile.size());
+		if (isDotName(relativeFile.substr(begin, end - begin))) {
+			rejectPath("relativeFile", relativeFile, "contains an empty or dot-only segment");
 		}
+		begin = end + 1;
 	}
-	return rel;
+}
+
+/**
+ * Joins a validated file name to its base directory, then confirms that the
+ * result lies inside once links in the existing part of the path are followed.
+ * O(path segments).
+ * @throws std::invalid_argument when the file would lie outside base.
+ * @throws std::runtime_error when the path cannot be resolved.
+ */
+std::string resolveInside(const fs::path& base, const std::string& relativeFile) {
+	validateRelativeFile(relativeFile);
+	const fs::path target = (base / relativeFile).lexically_normal();
+	std::error_code baseError;
+	std::error_code targetError;
+	const fs::path realBase = fs::weakly_canonical(base, baseError);
+	const fs::path realTarget = fs::weakly_canonical(target, targetError);
+	if (baseError || targetError) {
+		throw std::runtime_error("SaveGame: cannot resolve '" + target.string() + "'");
+	}
+	const auto [baseEnd, targetRest] =
+			std::mismatch(realBase.begin(), realBase.end(), realTarget.begin(), realTarget.end());
+	if (baseEnd != realBase.end() || targetRest == realTarget.end()) {
+		rejectPath("relativeFile", relativeFile, "leaves the application directory");
+	}
+	return target.string();
 }
 
 #if !defined(_WIN32) && !defined(__EMSCRIPTEN__) && !defined(__ANDROID__)
@@ -170,16 +207,12 @@ std::string SaveGame::getConfigDirectory(const std::string& appName) {
 
 std::string SaveGame::getSaveFilePath(const std::string& appName,
 									  const std::string& relativeFile) {
-	const fs::path base(getUserDataDirectory(appName));
-	const fs::path rel = validateRelativeFile(relativeFile);
-	return (base / rel).lexically_normal().string();
+	return resolveInside(getUserDataDirectory(appName), relativeFile);
 }
 
 std::string SaveGame::getConfigFilePath(const std::string& appName,
 										const std::string& relativeFile) {
-	const fs::path base(getConfigDirectory(appName));
-	const fs::path rel = validateRelativeFile(relativeFile);
-	return (base / rel).lexically_normal().string();
+	return resolveInside(getConfigDirectory(appName), relativeFile);
 }
 
 bool SaveGame::ensureDirectoryExists(const std::string& dirPath) {

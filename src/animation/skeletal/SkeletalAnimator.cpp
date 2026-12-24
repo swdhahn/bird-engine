@@ -3,9 +3,12 @@
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
+#include <string>
 #include <utility>
 
+#include "../Interpolation.h"
 #include "PoseOps.h"
+#include "SkeletalPoseMath.h"
 
 namespace bird {
 
@@ -289,6 +292,9 @@ void SkeletalAnimator::update(float delta) {
 	// Stage 3: Extract optional Root Motion and strip root offset from pose.
 	m_rootMotion.extract(*m_skeleton, m_local, loopWrapped);
 
+	// Stage 3b: Script-driven joint overrides replace the animated channels.
+	applyJointOverrides();
+
 	// Stages 4-6: FK -> 2-Bone Analytic IK -> GPU skinning palette.
 	computeOutputs();
 
@@ -309,6 +315,95 @@ void SkeletalAnimator::computeOutputs() {
 		solveTwoBoneIK(*m_skeleton, m_local, m_model, ik);
 	}
 	buildSkinningPalette(*m_skeleton, m_model, m_palette);
+}
+
+void SkeletalAnimator::requireJoint(int32_t joint, const char* caller) const {
+	if (joint < 0 || joint >= m_skeleton->getJointCount()) {
+		throw std::out_of_range(std::string(caller) + ": joint index " + std::to_string(joint) +
+								" is outside [0, " + std::to_string(m_skeleton->getJointCount()) +
+								")");
+	}
+}
+
+SkeletalAnimator::JointOverride& SkeletalAnimator::overrideFor(int32_t joint) {
+	for (JointOverride& o : m_jointOverrides) {
+		if (o.joint == joint) return o;
+	}
+	JointOverride created;
+	created.joint = joint;
+	created.value = m_skeleton->getRestPose().joints[static_cast<size_t>(joint)];
+	return m_jointOverrides.emplace_back(created);
+}
+
+void SkeletalAnimator::setJointOverrideTranslation(int32_t joint, const Vector3& translation) {
+	requireJoint(joint, "setJointOverrideTranslation");
+	if (!std::isfinite(translation.x) || !std::isfinite(translation.y) ||
+			!std::isfinite(translation.z)) {
+		throw std::invalid_argument("setJointOverrideTranslation: translation must be finite");
+	}
+	JointOverride& o = overrideFor(joint);
+	o.value.translation = translation;
+	o.translation = true;
+}
+
+void SkeletalAnimator::setJointOverrideRotation(int32_t joint, const Quaternion& rotation) {
+	requireJoint(joint, "setJointOverrideRotation");
+	const Quaternion unit = requireUnitRotation(rotation, "setJointOverrideRotation");
+	JointOverride& o = overrideFor(joint);
+	o.value.rotation = unit;
+	o.rotation = true;
+}
+
+void SkeletalAnimator::setJointOverrideScale(int32_t joint, const Vector3& scale) {
+	requireJoint(joint, "setJointOverrideScale");
+	if (!std::isfinite(scale.x) || !std::isfinite(scale.y) || !std::isfinite(scale.z)) {
+		throw std::invalid_argument("setJointOverrideScale: scale must be finite");
+	}
+	JointOverride& o = overrideFor(joint);
+	o.value.scale = scale;
+	o.scale = true;
+}
+
+void SkeletalAnimator::setJointOverrideWeight(int32_t joint, float weight) {
+	requireJoint(joint, "setJointOverrideWeight");
+	if (!(weight >= 0.0f && weight <= 1.0f)) {
+		throw std::invalid_argument("setJointOverrideWeight: weight must be within [0, 1]");
+	}
+	for (JointOverride& o : m_jointOverrides) {
+		if (o.joint == joint) {
+			o.weight = weight;
+			return;
+		}
+	}
+	throw std::out_of_range("setJointOverrideWeight: joint has no override; set a channel first");
+}
+
+bool SkeletalAnimator::hasJointOverride(int32_t joint) const {
+	return std::any_of(m_jointOverrides.begin(), m_jointOverrides.end(),
+			[joint](const JointOverride& o) { return o.joint == joint; });
+}
+
+bool SkeletalAnimator::clearJointOverride(int32_t joint) {
+	const auto it = std::find_if(m_jointOverrides.begin(), m_jointOverrides.end(),
+			[joint](const JointOverride& o) { return o.joint == joint; });
+	if (it == m_jointOverrides.end()) return false;
+	m_jointOverrides.erase(it);
+	return true;
+}
+
+void SkeletalAnimator::applyJointOverrides() {
+	for (const JointOverride& o : m_jointOverrides) {
+		JointTransform& animated = m_local.joints[static_cast<size_t>(o.joint)];
+		if (o.translation) {
+			animated.translation = interpolate(animated.translation, o.value.translation, o.weight);
+		}
+		if (o.rotation) {
+			animated.rotation = interpolate(animated.rotation, o.value.rotation, o.weight);
+		}
+		if (o.scale) {
+			animated.scale = interpolate(animated.scale, o.value.scale, o.weight);
+		}
+	}
 }
 
 Matrix4 SkeletalAnimator::getJointModelMatrix(int32_t joint) const {

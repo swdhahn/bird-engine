@@ -44,6 +44,7 @@ flowchart TD
 | `_ref<T>` (`std::shared_ptr<T>`) | `void*` (`std::shared_ptr<T>*`) | `<T>Ref` (`BirdNativeObject`) | Heap-allocated shared pointer handle freed by `NativeFinalizer`. |
 | `std::optional<T>` return | `void*` (`nullptr` when empty) | `T?` (`owned: true`) | Used for queries like `PhysicsWorld.raycast()` and `shapeCast()`. |
 | `std::vector<int>` / `std::vector<std::string>` | `BInt32List` / `BStrList` | `List<int>` / `List<String>` | Freed immediately after copying to Dart `List`. |
+| `std::vector<float>` / `std::vector<uint32_t>` (params only) | `(const float*, int32_t)` / `(const uint32_t*, int32_t)` | `List<double>` / `List<int>` | Bulk-copied into an arena buffer per call; `Float32List` / `Uint32List` arguments copy as one block. A `= {}` default becomes an optional `const []`. |
 | `std::vector<T*>` / `std::vector<_own<T>>` / `std::vector<T>` / `std::vector<_ref<T>>` | `BPtrList` (return), `(void* const*, int32_t)` (param) | `List<T>` / `List<TRef>` | Preserves ownership semantics per element kind. |
 | `std::function<void(Args...)>` | `void*` (function pointer) | `void Function(Args...)` | Backed by `NativeCallable.isolateLocal` + `BirdScopedDartIsolate` in C++. |
 | Public fields & `static constexpr` | `*_get_<field>` / `*_set_<field>` | `get` / `set` properties | `const` / `constexpr` fields emit read-only getters (e.g. `UIAlignment.TopLeft`). |
@@ -90,6 +91,29 @@ During normal C++ compilation, `BIRD_NO_EXPORT` expands to nothing. When `DartAp
 
 > [!NOTE]
 > C++ methods starting with `_` (such as internal framework hooks `Component::_init()` and `_deinit()`) and C++ operators (`operator==`, etc.) are automatically skipped.
+
+---
+
+## C++ Exceptions Across the FFI Boundary
+
+An exception must never unwind through an `extern "C"` frame into the Dart VM, because doing so terminates the process. Every generated method, constructor and free-function wrapper therefore runs its body inside `try { ... } catch (...)`:
+
+1. **C++ side:** the catch records the demangled exception type and `what()` text, sets a pending-error flag, and returns a zero value (`nullptr`, `0`, `{}`).
+2. **Dart side:** each binding in `bindings.dart` reads the flag right after the native call. The read is a single memory load through a pointer cached from `bird_error_pending_flag()`, so the success path adds no extra FFI call. When the flag is set, the binding reads the error, clears it and throws `BirdNativeException(type, message)`.
+
+```dart
+try {
+  createMeshFromArrays(positions, Uint32List.fromList([0, 1, 99]), material);
+} on BirdNativeException catch (e) {
+  print(e.type);     // std::invalid_argument
+  print(e.message);  // createMeshFromArrays: indices[2] = 99 exceeds vertex count 4
+}
+```
+
+An uncaught `BirdNativeException` inside a `BirdScript` lifecycle method is handled like any other script error: it is logged, and that script is disabled while the engine keeps running.
+
+> [!NOTE]
+> Field getters and setters, shared-ref helpers and destructors are not wrapped; they do not throw. The flag is reached through its address rather than an exported variable, because with `-Bsymbolic` copy relocation an executable would read its own duplicate. Error state is process-global, which assumes engine calls come from one isolate thread, as they do today.
 
 ---
 

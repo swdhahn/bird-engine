@@ -3,11 +3,12 @@
 #include <algorithm>
 #include <future>
 #include <limits>
-#include <unordered_map>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 
 #include "../renders/generic/Mesh.h"
+#include "../util/ResourceManager.h"
 #include "PhysicsInternal.h"
 
 namespace bird {
@@ -93,28 +94,66 @@ CollisionShape CollisionShape::box(const Vector3& halfExtents) {
 	requirePositive(halfExtents.y, "box");
 	requirePositive(halfExtents.z, "box");
 	const float smallest = std::min({halfExtents.x, halfExtents.y, halfExtents.z});
-	return wrap(JPH::BoxShapeSettings(toJolt(halfExtents), convexRadiusFor(smallest)),
-				Kind::Box, false, "box");
+	CollisionShape shape =
+			wrap(JPH::BoxShapeSettings(toJolt(halfExtents), convexRadiusFor(smallest)), Kind::Box,
+					false, "box");
+	shape.m_dimensions = halfExtents;
+	return shape;
 }
 
 CollisionShape CollisionShape::sphere(float radius) {
 	requirePositive(radius, "sphere");
-	return wrap(JPH::SphereShapeSettings(radius), Kind::Sphere, false, "sphere");
+	CollisionShape shape = wrap(JPH::SphereShapeSettings(radius), Kind::Sphere, false, "sphere");
+	shape.m_dimensions = Vector3(radius, 0.0f, 0.0f);
+	return shape;
 }
 
 CollisionShape CollisionShape::capsule(float halfHeight, float radius) {
 	requirePositive(halfHeight, "capsule");
 	requirePositive(radius, "capsule");
-	return wrap(JPH::CapsuleShapeSettings(halfHeight, radius), Kind::Capsule, false,
-				"capsule");
+	CollisionShape shape =
+			wrap(JPH::CapsuleShapeSettings(halfHeight, radius), Kind::Capsule, false, "capsule");
+	shape.m_dimensions = Vector3(halfHeight, radius, 0.0f);
+	return shape;
 }
 
 CollisionShape CollisionShape::cylinder(float halfHeight, float radius) {
 	requirePositive(halfHeight, "cylinder");
 	requirePositive(radius, "cylinder");
-	return wrap(JPH::CylinderShapeSettings(halfHeight, radius,
-										   convexRadiusFor(std::min(halfHeight, radius))),
-				Kind::Cylinder, false, "cylinder");
+	CollisionShape shape = wrap(JPH::CylinderShapeSettings(halfHeight, radius,
+										convexRadiusFor(std::min(halfHeight, radius))),
+			Kind::Cylinder, false, "cylinder");
+	shape.m_dimensions = Vector3(halfHeight, radius, 0.0f);
+	return shape;
+}
+
+CollisionShape CollisionShape::primitive(Kind kind, const Vector3& dimensions) {
+	switch (kind) {
+		case Kind::Box:
+			return box(dimensions);
+		case Kind::Sphere:
+			return sphere(dimensions.x);
+		case Kind::Capsule:
+			return capsule(dimensions.x, dimensions.y);
+		case Kind::Cylinder:
+			return cylinder(dimensions.x, dimensions.y);
+		default:
+			throw std::invalid_argument("CollisionShape::primitive: not a primitive kind");
+	}
+}
+
+CollisionShape CollisionShape::fromModel(Kind kind, const std::string& path) {
+	if (kind != Kind::TriangleMesh && kind != Kind::ConvexHull) {
+		throw std::invalid_argument("CollisionShape::fromModel: needs a triangle mesh or hull");
+	}
+	if (RESOURCE_MANAGER == nullptr) {
+		throw std::invalid_argument(
+				"CollisionShape::fromModel: no resource manager to load " + path);
+	}
+	const std::vector<std::shared_ptr<Mesh>> meshes = RESOURCE_MANAGER->loadMesh(path);
+	CollisionShape shape = kind == Kind::TriangleMesh ? triangleMesh(meshes) : convexHull(meshes);
+	shape.m_modelPath = path;
+	return shape;
 }
 
 CollisionShape CollisionShape::convexHull(const std::vector<Vector3>& points) {
@@ -157,6 +196,22 @@ CollisionShape CollisionShape::triangleMesh(const std::vector<Vector3>& vertices
 	}
 	return wrap(JPH::MeshShapeSettings(joltVertices, triangles), Kind::TriangleMesh, true,
 				"triangleMesh");
+}
+
+CollisionShape CollisionShape::heightField(const std::vector<float>& heights,
+										   uint32_t sampleCount, float spacing) {
+	if (sampleCount < 4 || heights.size() != static_cast<size_t>(sampleCount) * sampleCount) {
+		throw std::invalid_argument(
+			"CollisionShape::heightField: needs sampleCount^2 heights, sampleCount >= 4");
+	}
+	if (!(spacing > 0.0f)) {
+		throw std::invalid_argument("CollisionShape::heightField: spacing must be positive");
+	}
+	// Jolt's surface is offset + scale * (x, sample, z); unit vertical scale
+	// keeps samples in meters. Jolt pads the grid to its block size.
+	JPH::HeightFieldShapeSettings settings(heights.data(), JPH::Vec3::sZero(),
+										   JPH::Vec3(spacing, 1.0f, spacing), sampleCount);
+	return wrap(settings, Kind::HeightField, true, "heightField");
 }
 
 CollisionShape CollisionShape::triangleMesh(const std::vector<std::shared_ptr<Mesh>>& meshes) {

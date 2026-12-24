@@ -12,6 +12,12 @@ add_library(
   GLBuffer.h
   GLMesh.cpp
   GLMesh.h
+  GLFoliageCuller.cpp
+  GLFoliageCuller.h
+  GLFoliageRenderer.cpp
+  GLFoliageRenderer.h
+  GLVolumetricFog.cpp
+  GLVolumetricFog.h
   GLShader.cpp
   GLShader.h
   GLFrameBuffer.h
@@ -40,6 +46,8 @@ add_library(
   passes/GLLightingPass.cpp
   passes/GLSkyboxPass.h
   passes/GLSkyboxPass.cpp
+  passes/GLFogPass.h
+  passes/GLFogPass.cpp
   passes/GLForwardPass.h
   passes/GLForwardPass.cpp
   passes/GLPostProcessPass.h

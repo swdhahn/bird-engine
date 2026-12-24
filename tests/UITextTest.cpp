@@ -27,8 +27,9 @@ TEST(Font, LayoutSkipsWhitespaceAndPlacesOnBaseline) {
 }
 
 TEST(Font, UnknownCharactersFallBackToQuestionMark) {
+	// UTF-8 decoding: the two-byte "e acute" is one unknown character, one quad.
 	const auto font = bird::test::makeFakeFont();
-	EXPECT_EQ(font->layoutLine("\xC3\xA9", 10.0f).size(), 2u);
+	EXPECT_EQ(font->layoutLine("\xC3\xA9", 10.0f).size(), 1u);
 }
 
 TEST(Font, WhiteUVIsTexelCentre) {

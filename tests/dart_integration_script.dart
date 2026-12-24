@@ -1,4 +1,6 @@
+import 'dart:ffi' as ffi;
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:bird_engine/bird_engine.dart';
 
 void main() {}
@@ -587,4 +589,141 @@ void runNavigationIntegrationChecks() {
   agentSettings.dispose();
   navMesh.dispose();
   navServer.dispose();
+}
+
+/// Builds a quad from raw vertex arrays in Dart and attaches it to an entity.
+@pragma('vm:entry-point')
+void runMeshArraysIntegrationChecks() {
+  final material = Material.create()!;
+  final positions = Float32List.fromList([0, 0, 0, 0, 0, 1, 1, 0, 1, 1, 0, 0]);
+  final indices = Uint32List.fromList([0, 1, 2, 0, 2, 3]);
+  final uvs = <double>[0, 0, 0, 1, 1, 1, 1, 0];
+
+  final computed = createMeshFromArrays(positions, indices, material);
+  final textured =
+      createMeshFromArrays(positions, indices, material, const [], uvs);
+  if (computed == null || textured == null) {
+    throw StateError('createMeshFromArrays returned null');
+  }
+
+  final entity = WorldObject();
+  final meshes = MeshComponent.fromMeshRefList([computed, textured]);
+  entity.addComponent(meshes);
+  if (meshes.getMeshCount() != 2) {
+    throw StateError('Expected 2 meshes, got ${meshes.getMeshCount()}');
+  }
+  if (meshes.getMaterial(0) == null) {
+    throw StateError('Mesh built from arrays lost its material');
+  }
+
+  // A C++ exception surfaces as a catchable Dart exception, and the next
+  // call starts clean.
+  try {
+    createMeshFromArrays(positions, Uint32List.fromList([0, 1, 9]), material);
+    throw StateError('Out-of-range index should have thrown');
+  } on BirdNativeException catch (e) {
+    if (e.type != 'std::invalid_argument' ||
+        !e.message.contains('exceeds vertex count')) {
+      throw StateError('Unexpected native exception: $e');
+    }
+  }
+  final recovered = createMeshFromArrays(positions, indices, material);
+  if (recovered == null) throw StateError('Call after an exception failed');
+  recovered.dispose();
+
+  entity.dispose();
+  computed.dispose();
+  textured.dispose();
+  material.dispose();
+}
+
+/// Drives a two-joint arm from Dart: bulk overrides, world reads, attachment.
+@pragma('vm:entry-point')
+void runJointAccessIntegrationChecks(int animationAddr) {
+  final animation = SkeletalAnimationComponent.fromHandle(
+      ffi.Pointer.fromAddress(animationAddr));
+  final tip = animation.findJoint('tip');
+  if (animation.getJointCount() != 2 || animation.getJointParent(tip) != 0) {
+    throw StateError('Unexpected skeleton layout');
+  }
+
+  // 90 degrees about Z on the root, packed xyzw.
+  const s = 0.70710678;
+  animation.setJointLocalRotations(
+      Uint32List.fromList([0]), Float32List.fromList([0, 0, s, s]));
+  animation.process(0);
+  final p = animation.getJointWorldPosition(tip);
+  if ((p.x - 4).abs() > 1e-4 || p.y.abs() > 1e-4) {
+    throw StateError('Joint world position after override: $p');
+  }
+
+  final sword = WorldObject();
+  sword.addComponent(BoneAttachmentComponent(
+      animation, tip, Vector3(0, 0, 0), Quaternion(0, 0, 0, 1)));
+  animation.world_object()!.getParent()!.addChild(sword);
+  animation.process(0);
+  final swordPos = sword.getWorldPosition();
+  if ((swordPos.x - 4).abs() > 1e-4 || swordPos.y.abs() > 1e-4) {
+    throw StateError('Attachment did not follow the joint: $swordPos');
+  }
+
+  // Invalid input surfaces as a catchable exception (exception bridge).
+  try {
+    animation.setJointLocalRotations(
+        Uint32List.fromList([0, 1]), Float32List.fromList([0, 0, 0, 1]));
+    throw StateError('Mismatched bulk sizes should have thrown');
+  } on BirdNativeException catch (e) {
+    if (e.type != 'std::invalid_argument') throw StateError('Got $e');
+  }
+  try {
+    animation.getJointWorldPosition(99);
+    throw StateError('Out-of-range joint should have thrown');
+  } on BirdNativeException catch (e) {
+    if (e.type != 'std::out_of_range') throw StateError('Got $e');
+  }
+}
+
+/// Scene partitions and foliage from Dart: settings round trip, the bulk
+/// Float32List instance path, a raycast, and a native exception.
+@pragma('vm:entry-point')
+void runFoliageIntegrationChecks() {
+  final scene = Scene();
+  final settings = SpatialPartitionSettings()..kind = SpatialPartitionKind.Flat;
+  scene.setSpatialPartitionSettings(settings);
+  if (scene.getSpatialPartitionSettings().kind != SpatialPartitionKind.Flat) {
+    throw StateError('Scene did not keep its partition settings');
+  }
+
+  final material = Material.create()!;
+  final quad = createMeshFromArrays(
+      Float32List.fromList([-0.5, 0, -0.5, -0.5, 1, 0.5, 0.5, 1, 0.5, 0.5, 0, -0.5]),
+      Uint32List.fromList([0, 1, 2, 0, 2, 3]),
+      material)!;
+  final prototype = FoliagePrototype.fromMeshes([quad])!;
+  prototype.object.setDensityFalloff(20.0, 60.0, 0.35);
+  final foliage = FoliageSystem();
+  final id = foliage.addPrototype(prototype);
+  foliage.addInstances(
+      id, Float32List.fromList([10, 0, 0, 0, 1, 0.5, 0, 0, 20, 0, 0, 0, 1, 0.5, 0, 0]));
+  if (foliage.getInstanceCount(id) != 2) {
+    throw StateError('Expected 2 foliage instances, got ${foliage.getInstanceCount(id)}');
+  }
+  final hit = foliage.raycast(Vector3(0, 0.5, 0), Vector3(1, 0, 0), 100);
+  if (hit == null || hit.instanceId != 0) {
+    throw StateError('Foliage raycast missed the nearest instance');
+  }
+  try {
+    foliage.addInstances(id, [1.0, 2.0, 3.0]);
+    throw StateError('A partial instance should have thrown');
+  } on BirdNativeException catch (e) {
+    if (e.type != 'std::invalid_argument') throw StateError('Unexpected: $e');
+  }
+  if (foliage.removeInstancesInRadius(Vector3(10, 0, 0), 1, id) != 1) {
+    throw StateError('Radius removal should remove one instance');
+  }
+  foliage.dispose();
+  prototype.dispose();
+  quad.dispose();
+  material.dispose();
+  scene.dispose();
 }

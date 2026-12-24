@@ -261,9 +261,8 @@ class AudioSystem {
 	 * @param pitch Pitch multiplier (default 1.0).
 	 * @return Handle to the playing sound, or a null AudioHandle on failure.
 	 */
-	AudioHandle playOneShot3D(const std::string& path, const Vector3& position,
-							  const std::string& bus = AudioBus::kSFX,
-							  float volume = 1.0f, float pitch = 1.0f);
+	AudioHandle playOneShot3D(const std::string& path, const WorldVector3& position,
+			const std::string& bus = AudioBus::kSFX, float volume = 1.0f, float pitch = 1.0f);
 
 	/**
 	 * Plays a 3D spatialized sound with full attenuation, Doppler, cone, and
@@ -275,9 +274,8 @@ class AudioSystem {
 	 * @param options Playback options (bus, volume, pitch, loop, stream, fade).
 	 * @return Handle to the sound instance, or a null AudioHandle on failure.
 	 */
-	AudioHandle play3D(const std::string& path, const Vector3& position,
-					   const Audio3DSettings& spatial = {},
-					   const AudioPlayOptions& options = {});
+	AudioHandle play3D(const std::string& path, const WorldVector3& position,
+			const Audio3DSettings& spatial = {}, const AudioPlayOptions& options = {});
 
 	// -------------------------------------------------- Sound Handle Control
 
@@ -349,7 +347,7 @@ class AudioSystem {
 	bool isLooping(AudioHandle handle) const;
 
 	/** Updates the world-space position of a 3D sound. */
-	void setPosition(AudioHandle handle, const Vector3& position);
+	void setPosition(AudioHandle handle, const WorldVector3& position);
 
 	/** Updates the world-space velocity (units/sec) of a 3D sound for Doppler. */
 	void setVelocity(AudioHandle handle, const Vector3& velocity);
@@ -379,12 +377,11 @@ class AudioSystem {
 	 * @param up World-space up vector (default (0, 1, 0)).
 	 * @param velocity World-space velocity in units/sec for Doppler (default (0, 0, 0)).
 	 */
-	void setListenerTransform(const Vector3& position, const Vector3& forward,
-							  const Vector3& up,
-							  const Vector3& velocity = Vector3(0.0f));
+	void setListenerTransform(const WorldVector3& position, const Vector3& forward,
+			const Vector3& up, const Vector3& velocity = Vector3(0.0f));
 
 	/** Returns the current world-space position of the 3D listener. */
-	Vector3 getListenerPosition() const;
+	WorldVector3 getListenerPosition() const;
 	/** Returns the current world-space forward direction of the 3D listener. */
 	Vector3 getListenerForward() const;
 	/** Returns the current world-space up vector of the 3D listener. */
@@ -429,9 +426,8 @@ class AudioSystem {
 	struct Impl;
 
 	AudioHandle playInternal(const std::string& path, bool spatialized,
-							 const Vector3& position,
-							 const Audio3DSettings& spatial,
-							 const AudioPlayOptions& options, bool oneShot);
+			const WorldVector3& position, const Audio3DSettings& spatial,
+			const AudioPlayOptions& options, bool oneShot);
 	float computeEffectiveBusPitch(const std::string& busName) const;
 	void refreshSoundPitches();
 	void releaseSlot(uint32_t index);

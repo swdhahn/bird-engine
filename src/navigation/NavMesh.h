@@ -50,16 +50,19 @@ class NavMesh {
 	/**
 	 * Bakes a NavMesh from raw world-space triangle soup using Recast.
 	 *
-	 * @param vertices World-space vertex positions.
+	 * @param vertices Vertex positions relative to `origin`.
 	 * @param indices Triangle indices (3 per triangle, referencing `vertices`).
 	 * @param settings Voxelization and agent clearance parameters.
+	 * @param origin World position of the vertices' (0, 0, 0). Pass a point near
+	 *        the geometry when that lies far from the world origin.
 	 * @return Shared reference to the baked NavMesh.
-	 * @throws std::invalid_argument on invalid settings, empty/malformed geometry, or out-of-range indices.
+	 * @throws std::invalid_argument on invalid settings, empty/malformed geometry, or out-of-range
+	 * indices.
 	 * @throws std::runtime_error if Recast fails to produce any walkable polygons.
 	 */
 	BIRD_NO_EXPORT static _ref<NavMesh> build(const std::vector<Vector3>& vertices,
-											  const std::vector<uint32_t>& indices,
-											  const NavMeshBuildSettings& settings = {});
+			const std::vector<uint32_t>& indices, const NavMeshBuildSettings& settings = {},
+			const WorldVector3& origin = WorldVector3(0.0));
 
 	/**
 	 * Bakes a NavMesh by merging the CPU-side vertex and index buffers of one or
@@ -145,8 +148,8 @@ class NavMesh {
 	 *                      used to snap `start` and `end` onto the NavMesh.
 	 * @return A NavPath containing the waypoints (check `isValid()` and `isPartial()`).
 	 */
-	NavPath findPath(const Vector3& start, const Vector3& end,
-					 const Vector3& searchExtents = Vector3(2.0f, 4.0f, 2.0f)) const;
+	NavPath findPath(const WorldVector3& start, const WorldVector3& end,
+			const Vector3& searchExtents = Vector3(2.0f, 4.0f, 2.0f)) const;
 
 	/**
 	 * Projects a world-space position onto the nearest point on the NavMesh surface.
@@ -156,9 +159,8 @@ class NavMesh {
 	 * @return Nearest NavPoint on the NavMesh, or std::nullopt if no polygon lies
 	 *         within `searchExtents` or this NavMesh is invalid.
 	 */
-	std::optional<NavPoint> findNearestPoint(
-		const Vector3& position,
-		const Vector3& searchExtents = Vector3(2.0f, 4.0f, 2.0f)) const;
+	std::optional<NavPoint> findNearestPoint(const WorldVector3& position,
+			const Vector3& searchExtents = Vector3(2.0f, 4.0f, 2.0f)) const;
 
 	// ---- Introspection & Debug Rendering ----
 
@@ -173,6 +175,9 @@ class NavMesh {
 
 	/** @return The build settings used to generate (or loaded alongside) this NavMesh. */
 	const NavMeshBuildSettings& getBuildSettings() const;
+
+	/** @return World position the navmesh data is relative to. */
+	BIRD_NO_EXPORT const WorldVector3& getOrigin() const;
 
 	/** @return Monotonic version identifier used for cached debug wireframe layers. */
 	uint64_t getVersion() const;
@@ -193,6 +198,15 @@ class NavMesh {
 
    private:
 	std::unique_ptr<NavMeshImpl> m_impl;
+
+	/**
+	 * Bakes a tiled navmesh from a triangle soup; roles[i] is 1 for a
+	 * walkable-by-slope triangle and 0 for an obstacle. Tiles bake in
+	 * parallel, each an independent Recast run sized by tileSize.
+	 */
+	BIRD_NO_EXPORT static _ref<NavMesh> buildTiled(const std::vector<Vector3>& vertices,
+			const std::vector<uint32_t>& indices, const std::vector<uint8_t>& roles,
+			const NavMeshBuildSettings& settings, const WorldVector3& origin);
 };
 
 }  // namespace bird

@@ -1,7 +1,9 @@
 #include "SceneSerializer.h"
 
+#include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <vector>
 
 #include "../platform/VFS.h"
 #include "../scene/Camera.h"
@@ -26,9 +28,23 @@ std::string objectTypeToString(OBJ_TYPES type) {
 	}
 }
 
+/** Written only when they differ from a new object's, so old files stay unchanged. */
+void serializeFlags(const WorldObject& entity, Archive& ar) {
+	bool visible = entity.isVisible();
+	bool isStatic = entity.isStatic();
+	if (!visible) ar.field("visible", visible);
+	if (isStatic) ar.field("static", isStatic);
+}
+
+void deserializeFlags(WorldObject& entity, Archive& ar) {
+	bool flag = true;
+	if (ar.field("visible", flag)) entity.setVisible(flag);
+	if (ar.field("static", flag)) entity.setStatic(flag);
+}
+
 void serializeTransform(const WorldObject& entity, Archive& ar) {
 	if (ar.beginObject("transform")) {
-		Vector3 worldPos = entity.getWorldPosition();
+		WorldVector3 worldPos = entity.getWorldPosition();
 		Vector3 localPos = entity.getLocalPosition();
 		Quaternion worldRot = entity.getWorldRotation();
 		Quaternion localRot = entity.getLocalRotation();
@@ -44,7 +60,7 @@ void serializeTransform(const WorldObject& entity, Archive& ar) {
 
 void deserializeTransform(WorldObject& entity, Archive& ar) {
 	if (ar.beginObject("transform")) {
-		Vector3 worldPos = entity.getWorldPosition();
+		WorldVector3 worldPos = entity.getWorldPosition();
 		Vector3 localPos = entity.getLocalPosition();
 		Quaternion worldRot = entity.getWorldRotation();
 		Quaternion localRot = entity.getLocalRotation();
@@ -58,15 +74,37 @@ void deserializeTransform(WorldObject& entity, Archive& ar) {
 	}
 }
 
+/** Reads or writes the saved settings; fields missing from a file keep their values. */
+void archiveEnvironment(WorldEnvironment& env, Archive& ar) {
+	ar.field("clearColor", env.clearColor);
+	ar.field("ambientColor", env.ambientColor);
+	ar.field("ambientIntensity", env.ambientIntensity);
+	ar.field("exposure", env.exposure);
+	ar.field("debugView", env.debugView);
+	ar.field("fogEnabled", env.fogEnabled);
+	ar.field("fogColor", env.fogColor);
+	ar.field("fogSkyBlend", env.fogSkyBlend);
+	ar.field("fogDensity", env.fogDensity);
+	ar.field("fogStart", env.fogStart);
+	ar.field("fogHeightDensity", env.fogHeightDensity);
+	ar.field("fogHeight", env.fogHeight);
+	ar.field("fogHeightFalloff", env.fogHeightFalloff);
+	ar.field("fogSunScattering", env.fogSunScattering);
+	ar.field("fogAnisotropy", env.fogAnisotropy);
+	ar.field("fogMaxOpacity", env.fogMaxOpacity);
+	ar.field("fogSkyAmount", env.fogSkyAmount);
+	ar.fieldEnum("volumetricFogMode", env.volumetricFogMode);
+	ar.fieldEnum("volumetricFogQuality", env.volumetricFogQuality);
+	ar.field("volumetricFogDistance", env.volumetricFogDistance);
+	ar.field("volumetricFogNoise", env.volumetricFogNoise);
+	ar.field("volumetricFogNoiseScale", env.volumetricFogNoiseScale);
+}
+
 void serializeCameraData(const Camera& cam, Archive& ar) {
 	if (ar.beginObject("camera")) {
 		// getWorldEnvironment() is non-const on Camera; read-only access here.
 		WorldEnvironment env = const_cast<Camera&>(cam).getWorldEnvironment();
-		ar.field("clearColor", env.clearColor);
-		ar.field("ambientColor", env.ambientColor);
-		ar.field("ambientIntensity", env.ambientIntensity);
-		ar.field("exposure", env.exposure);
-		ar.field("debugView", env.debugView);
+		archiveEnvironment(env, ar);
 		ar.endObject();
 	}
 }
@@ -74,11 +112,7 @@ void serializeCameraData(const Camera& cam, Archive& ar) {
 void deserializeCameraData(Camera& cam, Archive& ar) {
 	if (ar.beginObject("camera")) {
 		WorldEnvironment env = cam.getWorldEnvironment();
-		ar.field("clearColor", env.clearColor);
-		ar.field("ambientColor", env.ambientColor);
-		ar.field("ambientIntensity", env.ambientIntensity);
-		ar.field("exposure", env.exposure);
-		ar.field("debugView", env.debugView);
+		archiveEnvironment(env, ar);
 		cam.setWorldEnvironment(env);
 		ar.endObject();
 	}
@@ -96,7 +130,7 @@ void serializeComponents(const WorldObject& entity, Archive& ar) {
 		if (dynamic_cast<const PrefabInstanceComponent*>(compPtr.get())) {
 			continue;
 		}
-		if (reg.findForComponent(*compPtr) != nullptr) {
+		if (reg.canSerialize(*compPtr)) {
 			serializable.push_back(compPtr.get());
 		}
 	}
@@ -355,6 +389,7 @@ void serializeEntityNode(const WorldObject& entity, Archive& ar,
 	ar.field("name", name);
 	ar.field("objectType", objType);
 
+	serializeFlags(entity, ar);
 	serializeTransform(entity, ar);
 
 	if (entity.getType() == CAMERA) {
@@ -366,12 +401,18 @@ void serializeEntityNode(const WorldObject& entity, Archive& ar,
 	if (entity.getType() == SCENE) {
 		auto& scene = const_cast<Scene&>(static_cast<const Scene&>(entity));
 		const auto& children = scene.getChildren();
-		size_t childCount = children.size();
+		// Count first. Skipping inside beginArray would desync element indices.
+		std::vector<const WorldObject*> persistent;
+		persistent.reserve(children.size());
+		for (const auto& child : children) {
+			if (!child || child->isEphemeral()) continue;
+			persistent.push_back(child.get());
+		}
+		size_t childCount = persistent.size();
 		if (ar.beginArray("children", childCount)) {
-			for (size_t i = 0; i < children.size(); ++i) {
-				if (!children[i]) continue;
+			for (size_t i = 0; i < persistent.size(); ++i) {
 				if (ar.beginArrayElement(i)) {
-					serializeEntityNode(*children[i], ar, prefabs,
+					serializeEntityNode(*persistent[i], ar, prefabs,
 										allowPrefabCompression);
 					ar.endArrayElement();
 				}
@@ -391,7 +432,8 @@ _own<WorldObject> createObjectByType(const std::string& objType) {
 	return _own_mk<WorldObject>();
 }
 
-_own<WorldObject> deserializeEntityNode(Archive& ar, PrefabManager* prefabs) {
+/** @param isRoot The document's root scene, which initializes its children at once. */
+_own<WorldObject> deserializeEntityNode(Archive& ar, PrefabManager* prefabs, bool isRoot = false) {
 	// Check if this entry is a prefab instance reference.
 	if (ar.hasField("prefab_asset_id")) {
 		AssetID assetId;
@@ -438,6 +480,7 @@ _own<WorldObject> deserializeEntityNode(Archive& ar, PrefabManager* prefabs) {
 		entity->setName(name);
 	}
 
+	deserializeFlags(*entity, ar);
 	deserializeTransform(*entity, ar);
 
 	if (entity->getType() == CAMERA) {
@@ -448,6 +491,7 @@ _own<WorldObject> deserializeEntityNode(Archive& ar, PrefabManager* prefabs) {
 
 	if (entity->getType() == SCENE) {
 		auto* scene = static_cast<Scene*>(entity.get());
+		if (!isRoot) scene->_deferChildren();
 		size_t childCount = 0;
 		if (ar.beginArray("children", childCount)) {
 			for (size_t i = 0; i < childCount; ++i) {
@@ -466,6 +510,18 @@ _own<WorldObject> deserializeEntityNode(Archive& ar, PrefabManager* prefabs) {
 }
 
 }  // namespace
+
+void SceneSerializer::serializeEntity(
+		const WorldObject& entity, Archive& ar, PrefabManager* prefabs) {
+	registerBuiltinComponents();
+	serializeEntityNode(entity, ar, prefabs ? prefabs : PrefabManager::get(),
+			/*allowPrefabCompression=*/true);
+}
+
+_own<WorldObject> SceneSerializer::deserializeEntity(Archive& ar, PrefabManager* prefabs) {
+	registerBuiltinComponents();
+	return deserializeEntityNode(ar, prefabs ? prefabs : PrefabManager::get());
+}
 
 void SceneSerializer::serializeEntityRaw(const WorldObject& entity,
 										 Archive& ar) {
@@ -502,6 +558,7 @@ _own<WorldObject> SceneSerializer::deserializeEntityFromPrefab(
 		entity->setName(name);
 	}
 
+	deserializeFlags(*entity, ar);
 	deserializeTransform(*entity, ar);
 
 	if (entity->getType() == CAMERA) {
@@ -527,6 +584,7 @@ _own<WorldObject> SceneSerializer::deserializeEntityFromPrefab(
 	// Recursively deserialize child entities inside Scene nodes.
 	if (entity->getType() == SCENE) {
 		auto* scene = static_cast<Scene*>(entity.get());
+		scene->_deferChildren();
 		size_t childCount = 0;
 		if (ar.beginArray("children", childCount)) {
 			for (size_t i = 0; i < childCount; ++i) {
@@ -569,7 +627,7 @@ _own<Scene> SceneSerializer::deserializeScene(Archive& ar,
 
 	if (!ar.beginObject("scene")) return nullptr;
 
-	_own<WorldObject> rootObj = deserializeEntityNode(ar, mgr);
+	_own<WorldObject> rootObj = deserializeEntityNode(ar, mgr, /*isRoot=*/true);
 	ar.endObject();
 
 	if (!rootObj || rootObj->getType() != SCENE) return nullptr;
@@ -599,7 +657,13 @@ _own<Scene> SceneSerializer::deserializeSceneFromJson(
 bool SceneSerializer::saveSceneToFile(const Scene* scene,
 									  const std::string& filePath) {
 	if (!scene) return false;
-	const std::string json = serializeSceneToJson(scene, 2);
+	JsonWriteArchive ar;
+	SerializationContext ctx;
+	ctx.prefabManager = PrefabManager::get();
+	ctx.assetDirectory = std::filesystem::path(filePath).parent_path().string();
+	ar.setContext(&ctx);
+	serializeScene(*scene, ar, ctx.prefabManager);
+	const std::string json = ar.toString(2);
 	std::ofstream out(filePath, std::ios::binary | std::ios::trunc);
 	if (!out.is_open()) return false;
 	out.write(json.data(), static_cast<std::streamsize>(json.size()));
@@ -622,7 +686,18 @@ _own<Scene> SceneSerializer::loadSceneFromFile(const std::string& filePath,
 		oss << in.rdbuf();
 		text = oss.str();
 	}
-	return deserializeSceneFromJson(text, errorOut);
+	auto parsed = JsonValue::parse(text, errorOut);
+	if (!parsed) return nullptr;
+	JsonReadArchive ar(*parsed);
+	SerializationContext ctx;
+	ctx.prefabManager = PrefabManager::get();
+	ctx.assetDirectory = std::filesystem::path(filePath).parent_path().string();
+	ar.setContext(&ctx);
+	auto scene = deserializeScene(ar, ctx.prefabManager);
+	if (!scene && errorOut && errorOut->empty()) {
+		*errorOut = "Scene JSON is missing required 'scene' root object";
+	}
+	return scene;
 }
 
 WorldObject* SceneSerializer::findByUUID(Scene& root, const UUID& uuid) {

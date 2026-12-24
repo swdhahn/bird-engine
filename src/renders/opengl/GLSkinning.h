@@ -48,8 +48,15 @@ class GLMeshPrograms {
 	/**
 	 * @throws std::invalid_argument when either program is null.
 	 */
+	/** Whether a material's own surface program may replace the pass's. */
+	enum class SurfaceOverride : uint8_t {
+		Ignore,	 // depth-only passes: the pass program always draws
+		Allow	 // color passes: ShaderMaterial programs replace it
+	};
+
 	GLMeshPrograms(std::shared_ptr<Shader> rigid, std::shared_ptr<Shader> skinned,
-				   GLSkinningBlock& skinning);
+				   GLSkinningBlock& skinning,
+				   SurfaceOverride surfaceOverride = SurfaceOverride::Ignore);
 
 	/** Call at the start of a pass: GL program state may have changed. */
 	void reset() { m_bound = nullptr; }
@@ -61,6 +68,7 @@ class GLMeshPrograms {
 	std::shared_ptr<Shader> m_rigid;
 	std::shared_ptr<Shader> m_skinned;
 	GLSkinningBlock& m_skinning;
+	SurfaceOverride m_surfaceOverride;
 	GLShader* m_bound = nullptr;
 };
 

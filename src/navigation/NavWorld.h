@@ -87,8 +87,8 @@ class NavWorld {
 	 * @param searchExtents Half-extents of the polygon search box.
 	 * @return NavPath (empty/invalid if no NavMesh is set or no path exists).
 	 */
-	NavPath findPath(const Vector3& start, const Vector3& end,
-					 const Vector3& searchExtents = Vector3(2.0f, 4.0f, 2.0f)) const;
+	NavPath findPath(const WorldVector3& start, const WorldVector3& end,
+			const Vector3& searchExtents = Vector3(2.0f, 4.0f, 2.0f)) const;
 
 	/**
 	 * Finds the nearest point on the active NavMesh surface.
@@ -98,9 +98,8 @@ class NavWorld {
 	 * @param searchExtents Half-extents of the polygon search box.
 	 * @return Nearest NavPoint, or std::nullopt if no NavMesh is set or no polygon is in range.
 	 */
-	std::optional<NavPoint> findNearestPoint(
-		const Vector3& position,
-		const Vector3& searchExtents = Vector3(2.0f, 4.0f, 2.0f)) const;
+	std::optional<NavPoint> findNearestPoint(const WorldVector3& position,
+			const Vector3& searchExtents = Vector3(2.0f, 4.0f, 2.0f)) const;
 
 	// ---- Simulation & Debug Visualization ----
 

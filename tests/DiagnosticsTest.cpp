@@ -168,7 +168,7 @@ TEST(DiagnosticsLogger, MultiThreadedLoggingAndPlatformBridge) {
 
 	// 8 threads x 40 messages = 320 messages (< 512 ring capacity).
 	constexpr int kThreads = 8;
-	constexpr int kPerThread = 40;
+	static constexpr int kPerThread = 40;
 	std::vector<std::thread> workers;
 	workers.reserve(kThreads);
 	for (int t = 0; t < kThreads; ++t) {

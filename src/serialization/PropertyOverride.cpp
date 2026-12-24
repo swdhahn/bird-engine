@@ -66,7 +66,7 @@ bool applyEntityPropertyOverride(WorldObject& entity,
 	}
 	if (propertyPath == "worldPosition" &&
 		(value.isVec3() || (value.isArray() && value.asArray().size() == 3))) {
-		entity.setWorldPosition(value.asVec3());
+		entity.setWorldPosition(value.asWorldVec3());
 		return true;
 	}
 	if (propertyPath == "localPosition" &&

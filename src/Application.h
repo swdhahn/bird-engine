@@ -10,6 +10,8 @@
 #include <vector>
 
 #include "navigation/NavServer.h"
+#include "renders/generic/FrameStats.h"
+#include "util/IterationSafeList.h"
 #include "navigation/NavTypes.h"
 #include "navigation/NavWorld.h"
 #include "physics/FixedStepClock.h"
@@ -85,7 +87,7 @@ class Application {
 	 * 4. Dispatches queued events on EVENT_BUS.
 	 * 5. Ticks UIManager layout, animations, and modals.
 	 * 6. Calls process(delta) on all registered ProcessScript instances.
-	 * 7. Recursively updates dirty scene transform matrices via processScene().
+	 * 7. Recomputes the matrix of every object whose transform changed.
 	 * 8. Renders the active scene and overlays UI via the graphics pipeline.
 	 * 9. Ticks input, presents the frame, and polls platform window events.
 	 */
@@ -96,6 +98,8 @@ class Application {
 	 *
 	 * Any WorldObject with a dirty transform (needsMatrixUpdate() == true)
 	 * has its world-space transformation matrix recalculated before rendering.
+	 * tick() does this for every live object already, at O(changed objects);
+	 * call this only to refresh a subtree outside the main loop.
 	 *
 	 * @param scene The root or sub-scene to process.
 	 * @param delta Elapsed time since the previous frame in seconds.
@@ -118,6 +122,11 @@ class Application {
 	Camera* getCamera();
 
 	GraphicsPipeline* getGraphicsPipeline();
+	/**
+	 * Renderer counters of the last completed frame plus its duration:
+	 * draw calls, triangles, culled and hidden meshes, shadow casters.
+	 */
+	FrameStats getFrameStats() const;
 	UIManager* getUIManager();
 	/** Engine-wide audio subsystem (2D/3D playback and mixing buses). */
 	AudioSystem* getAudioSystem();
@@ -190,7 +199,10 @@ class Application {
 	Scene* m_scene;
 	std::function<void(float)> m_editorTickCallback;
 
-	std::vector<ProcessScriptComponent*> m_processableScripts;
+	/** Tolerates scripts adding or removing scripts (their own included) mid-loop. */
+	IterationSafeList<ProcessScriptComponent> m_processableScripts;
+	double m_startTime = 0.0;
+	float m_lastDelta = 0.0f;
 
 	double m_lastFrameTime = 0.0;	// platform::now() at the previous tick
 	double m_fpsWindowStart = 0.0;	// start of the current FPS second

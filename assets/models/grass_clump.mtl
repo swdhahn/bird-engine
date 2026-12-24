@@ -1,0 +1,6 @@
+# Grass clump for the Bird Engine foliage demo
+newmtl Grass
+Kd 0.18 0.42 0.08
+Ns 32
+d 1
+illum 1

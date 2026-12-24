@@ -16,12 +16,60 @@
 #include <glm/mat3x3.hpp>
 #include <iostream>
 
+#include "Constants.h"
+
+namespace glm {
+
+// World positions are double while offsets, directions and velocities are
+// float; mixing the two yields a world position. In glm's namespace so that
+// argument-dependent lookup finds them everywhere.
+template <qualifier Q>
+inline vec<3, double, Q> operator+(const vec<3, double, Q>& a, const vec<3, float, Q>& b) {
+	return vec<3, double, Q>(a.x + b.x, a.y + b.y, a.z + b.z);
+}
+template <qualifier Q>
+inline vec<3, double, Q> operator+(const vec<3, float, Q>& a, const vec<3, double, Q>& b) {
+	return b + a;
+}
+template <qualifier Q>
+inline vec<3, double, Q> operator-(const vec<3, double, Q>& a, const vec<3, float, Q>& b) {
+	return vec<3, double, Q>(a.x - b.x, a.y - b.y, a.z - b.z);
+}
+template <qualifier Q>
+inline vec<3, double, Q> operator-(const vec<3, float, Q>& a, const vec<3, double, Q>& b) {
+	return vec<3, double, Q>(a.x - b.x, a.y - b.y, a.z - b.z);
+}
+template <qualifier Q>
+inline vec<3, double, Q> operator*(const vec<3, double, Q>& a, float s) {
+	return vec<3, double, Q>(a.x * s, a.y * s, a.z * s);
+}
+template <qualifier Q>
+inline vec<3, double, Q> operator/(const vec<3, double, Q>& a, float s) {
+	return vec<3, double, Q>(a.x / s, a.y / s, a.z / s);
+}
+template <qualifier Q>
+inline bool operator==(const vec<3, double, Q>& a, const vec<3, float, Q>& b) {
+	return a.x == b.x && a.y == b.y && a.z == b.z;
+}
+template <qualifier Q>
+inline bool operator==(const vec<3, float, Q>& a, const vec<3, double, Q>& b) {
+	return b == a;
+}
+
+}  // namespace glm
+
 namespace bird {
 class WorldObject;
 class ScreenObject;
 
 typedef glm::vec2 Vector2;
 typedef glm::vec3 Vector3;
+/**
+ * A position in the world, in double precision: worlds have no practical size
+ * limit (0.1 micrometer steps 1,000,000 km from the origin). Differences of
+ * nearby positions are small, so convert those to Vector3 for float math.
+ */
+typedef glm::dvec3 WorldVector3;
 typedef glm::vec4 Vector4;
 typedef glm::quat Quaternion;
 typedef glm::mat2x2 Matrix2;
@@ -68,6 +116,13 @@ inline Quaternion lookAt(const Vector3& direction, const Vector3& upDir) {
 Matrix4 createTransformMatrix(WorldObject* obj);
 
 /**
+ * Model matrix relative to a world position near the object, exact at any
+ * distance from the world origin.
+ * @param origin World position that maps to (0, 0, 0).
+ */
+BIRD_NO_EXPORT Matrix4 createTransformMatrix(WorldObject* obj, const WorldVector3& origin);
+
+/**
  * Writes updated 4x4 model matrix directly into destination matrix pointer.
  */
 void updateTransformMatrix(WorldObject* obj, Matrix4* dst);
@@ -107,6 +162,7 @@ T lerp(const T& from, const T& to, float deltaTime) {
 
 std::ostream& operator<<(std::ostream& out, const Vector2& s);
 std::ostream& operator<<(std::ostream& out, const Vector3& s);
+BIRD_NO_EXPORT std::ostream& operator<<(std::ostream& out, const WorldVector3& s);
 std::ostream& operator<<(std::ostream& out, const Vector4& s);
 std::ostream& operator<<(std::ostream& out, const Quaternion& s);
 std::ostream& operator<<(std::ostream& out, const Matrix2& s);

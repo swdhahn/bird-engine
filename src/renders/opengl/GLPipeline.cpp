@@ -4,6 +4,11 @@
 
 #include "GLPipeline.h"
 
+#include <algorithm>
+#include <cmath>
+
+#include "../generic/FrameStats.h"
+
 #include "GLApi.h"
 
 #include <cstdlib>
@@ -16,6 +21,7 @@
 #include "../../scene/2D/UIManager.h"
 #include "../generic/Font.h"
 #include "../generic/FrameBuffer.h"
+#include "../generic/RenderScale.h"
 #include "GLCapabilities.h"
 #include "GLFrameBuffer.h"
 #include "GLIBLEnvironment.h"
@@ -68,35 +74,45 @@ void GLPipeline::init() {
 	m_shadowPass = std::make_unique<GLShadowPass>(resources, ShadowSettings{},
 												  *m_skinning);
 	m_gBufferPass = std::make_unique<GLGBufferPass>(resources, *m_skinning);
+	m_foliage = std::make_unique<GLFoliageRenderer>(resources);
 	m_lightingPass = std::make_unique<GLLightingPass>(resources);
 	m_skyboxPass = std::make_unique<GLSkyboxPass>(resources);
+	m_fogPass = std::make_unique<GLFogPass>(resources);
 	m_forwardPass = std::make_unique<GLForwardPass>(resources, *m_skinning);
 	m_postProcessPass = std::make_unique<GLPostProcessPass>(resources);
-	createRenderTargets();
+	GLint maxTextureSize = 0;
+	glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxTextureSize);
+	m_maxTextureSize = static_cast<uint32_t>(maxTextureSize);
+	updateRenderTargets();
 }
 
-void GLPipeline::createRenderTargets() {
-	m_targets = std::make_unique<GLRenderTargets>(WINDOW_WIDTH, WINDOW_HEIGHT,
+void GLPipeline::updateRenderTargets() {
+	const render_scale::TargetSize size = render_scale::targetSize(
+		WINDOW_WIDTH, WINDOW_HEIGHT,
+		m_camera->getWorldEnvironment().renderScale, m_maxTextureSize);
+	if (m_targets && size == render_scale::TargetSize{m_targets->width(),
+													  m_targets->height()}) {
+		return;
+	}
+	m_targets.reset();	// frees the old memory before taking the new
+	m_targets = std::make_unique<GLRenderTargets>(size.width, size.height,
 												  m_postProcessShader);
-}
-
-void GLPipeline::resize(uint32_t framebufferWidth, uint32_t framebufferHeight,
-						uint32_t uiWidth, uint32_t uiHeight) {
-	GraphicsPipeline::resize(framebufferWidth, framebufferHeight, uiWidth,
-							 uiHeight);
-	createRenderTargets();
 }
 
 void GLPipeline::renderRootScene(Scene* scene) {
 	// Rendering draws every registered mesh once; the scene tree only
 	// decides registration, so nested scenes are not traversed here.
 	(void)scene;
+	frame_stats::beginFrame();
 	m_state.invalidate();
 	renderWorld();
 	// The UI is drawn after post-processing so that FXAA and tone mapping
 	// leave the interface untouched.
+	frame_stats::setCategory(DrawCategory::Interface);
 	renderUI();
+	frame_stats::setCategory(DrawCategory::Scene);
 	m_state.invalidate();
+	publishFrameStats();
 	captureFrameIfRequested();
 	m_frameIndex++;
 }
@@ -139,7 +155,13 @@ void GLPipeline::captureFrameIfRequested() {
 
 void GLPipeline::renderWorld() {
 	m_skinning->beginFrame();  // palettes were rewritten since last frame
+	updateRenderOrigin();
+	updateRenderTargets();
 	GlobalUBOData global = buildGlobalData();
+	// Shaders divide gl_FragCoord by this, so it is the targets' size.
+	const float width = static_cast<float>(m_targets->width());
+	const float height = static_cast<float>(m_targets->height());
+	global.screenSize = Vector4(width, height, 1.0f / width, 1.0f / height);
 	m_globalUBO->update(&global, 1, 0);
 	m_globalUBO->bindToBindingPoint();
 
@@ -148,16 +170,44 @@ void GLPipeline::renderWorld() {
 	buildRenderQueue(frustum);
 
 	std::vector<LightSnapshot> lights = snapshotLights();
+	m_lastLightCount = static_cast<uint32_t>(lights.size());
 	ShadowCameraInfo cameraInfo;
 	cameraInfo.inverseView = global.inverseView;
 	cameraInfo.position = Vector3(global.viewPos);
 	cameraInfo.fovY = m_camera->getFieldOfView();
 	cameraInfo.aspect = global.screenSize.x / global.screenSize.y;
 	cameraInfo.nearPlane = m_camera->getNearPlane();
-	cameraInfo.shadowDistance = std::min(m_camera->getFarPlane(), 120.0f);
+	const float requestedShadows = m_camera->getWorldEnvironment().shadowDistance;
+	cameraInfo.shadowDistance =
+		std::isfinite(requestedShadows)
+			? std::clamp(requestedShadows, 1.0f, m_camera->getFarPlane())
+			: 120.0f;
 	const ShadowPlan shadowPlan = planShadows(lights, cameraInfo, frustum,
 											  m_shadowPass->settings());
-	m_shadowPass->execute(shadowPlan, m_shadowCasters, m_state);
+	gatherShadowCasters(shadowPlan);
+
+	// Foliage: uploads, impostors, wind, trample map and camera culling.
+	FoliageFrameInfo foliageFrame;
+	foliageFrame.viewProjection = global.perspective * global.view;
+	foliageFrame.cameraPosition = cameraInfo.position;
+	foliageFrame.renderOrigin = m_renderOrigin;
+	foliageFrame.projectionScale = global.perspective[1][1];
+	foliageFrame.frustum = frustum;
+	foliageFrame.deltaSeconds = m_shaderDelta;
+	foliageFrame.targetWidth = m_targets->width();
+	foliageFrame.targetHeight = m_targets->height();
+	const bool drawFoliage = !m_foliageSystems.empty();
+	m_foliage->prepareFrame(m_foliageSystems, foliageFrame, m_camera->getWorldEnvironment(),
+							m_state, m_frustumCuller.mutableStats());
+
+	frame_stats::setCategory(DrawCategory::Shadow);
+	m_shadowPass->execute(shadowPlan, m_shadowCasters, m_state,
+						  drawFoliage ? std::function<void(const ShadowView&)>(
+											[this](const ShadowView& view) {
+												m_foliage->drawShadowView(view, m_state);
+											})
+									  : nullptr);
+	frame_stats::setCategory(DrawCategory::Scene);
 
 	LightsUBOData lightBlock = buildLightsBlock(
 		lights, selectForwardLights(lights, cameraInfo.position, frustum,
@@ -168,20 +218,35 @@ void GLPipeline::renderWorld() {
 
 	const WorldEnvironment& env = m_camera->getWorldEnvironment();
 	GLIBLEnvironment::bindForSampling(env.environmentMap.get());
-	m_gBufferPass->execute(m_renderQueue.bucket(RenderBucket::Deferred),
-						   *m_targets, env.clearColor, m_state);
+	m_gBufferPass->execute(m_renderQueue.bucket(RenderBucket::Deferred), *m_targets,
+						   env.clearColor, m_state,
+						   drawFoliage ? std::function<void()>([this]() { m_foliage->drawGBuffer(m_state); })
+									   : nullptr);
 	m_targets->gBuffer().blitDepthTo(m_targets->hdr());
 	m_lightingPass->execute(lights, frustum, *m_targets, m_state);
 	if (env.renderSkybox && env.environmentMap) {
 		m_skyboxPass->execute(env.environmentMap.get(), *m_targets, m_state);
 	}
-	m_forwardPass->execute(m_renderQueue, m_visibleParticleEmitters,
-						   global.view, *m_targets, m_state);
+	FogFrameInfo fogFrame;
+	fogFrame.viewProjection = foliageFrame.viewProjection;
+	fogFrame.cameraPosition = cameraInfo.position;
+	fogFrame.renderOrigin = m_renderOrigin;
+	fogFrame.frustum = frustum;
+	fogFrame.deltaSeconds = m_shaderDelta;
+	fogFrame.camera = m_camera;
+	m_fogPass->prepare(env, lights, snapshotFogVolumes(), fogFrame, m_state);
+	m_fogPass->execute(*m_targets, m_state);
+	m_forwardPass->execute(m_renderQueue, m_visibleParticleEmitters, global.view, m_renderOrigin,
+			*m_targets, m_state);
 
 	m_targets->hdr().bindForDrawing();
 	renderDebugLines();
 	m_postProcessPass->execute(*m_targets, WINDOW_WIDTH, WINDOW_HEIGHT,
 							   m_state);
+}
+
+void GLPipeline::onFoliageSystemRemoved(FoliageSystem* foliage) {
+	if (m_foliage) m_foliage->release(foliage);
 }
 
 void GLPipeline::renderDebugLines() {
@@ -219,11 +284,13 @@ void GLPipeline::renderUI() {
 
 void GLPipeline::cleanUp() {
 	m_debugRenderer.reset();
+	m_fogPass.reset();
 	m_postProcessPass.reset();
 	m_forwardPass.reset();
 	m_skyboxPass.reset();
 	m_lightingPass.reset();
 	m_gBufferPass.reset();
+	m_foliage.reset();
 	m_shadowPass.reset();
 	m_skinning.reset();	 // after the passes that reference it
 	GLIBLEnvironment::releaseSharedResources();

@@ -87,13 +87,13 @@ TEST(UITextBox, TypingEditsAndNotifies) {
 	EXPECT_EQ(box->getText(), "ab");
 }
 
-TEST(UITextBox, IgnoresNonAsciiAndControlCharacters) {
+TEST(UITextBox, AcceptsNonAsciiAndIgnoresControlCharacters) {
 	UIHarness h;
 	auto* box = h.root()->add<UITextBox>();
 	h.click(box);
-	h.ui.character(0xE9);  // e acute
+	h.ui.character(0xE9);  // e acute, stored as UTF-8
 	h.ui.character('\n');
-	EXPECT_EQ(box->getText(), "");
+	EXPECT_EQ(box->getText(), "\xC3\xA9");
 }
 
 TEST(UITextBox, ClipboardCopyCutPaste) {

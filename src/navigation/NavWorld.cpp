@@ -38,19 +38,19 @@ dtCrowdAgentParams makeCrowdParams(const NavAgentSettings& s) {
 	return ap;
 }
 
-void drawCylinderWireframe(DebugDrawList& out, const Vector3& base, float radius,
-						   float height, const Vector4& color) {
+void drawCylinderWireframe(DebugDrawList& out, const WorldVector3& base, float radius, float height,
+		const Vector4& color) {
 	constexpr int kSegments = 12;
 	constexpr float kTwoPi = 6.28318530718f;
 	for (int i = 0; i < kSegments; ++i) {
 		const float a0 = kTwoPi * static_cast<float>(i) / kSegments;
 		const float a1 = kTwoPi * static_cast<float>(i + 1) / kSegments;
-		const Vector3 b0(base.x + std::cos(a0) * radius, base.y,
-						 base.z + std::sin(a0) * radius);
-		const Vector3 b1(base.x + std::cos(a1) * radius, base.y,
-						 base.z + std::sin(a1) * radius);
-		const Vector3 t0 = b0 + Vector3(0.0f, height, 0.0f);
-		const Vector3 t1 = b1 + Vector3(0.0f, height, 0.0f);
+		const WorldVector3 b0(
+				base.x + std::cos(a0) * radius, base.y, base.z + std::sin(a0) * radius);
+		const WorldVector3 b1(
+				base.x + std::cos(a1) * radius, base.y, base.z + std::sin(a1) * radius);
+		const WorldVector3 t0 = b0 + Vector3(0.0f, height, 0.0f);
+		const WorldVector3 t1 = b1 + Vector3(0.0f, height, 0.0f);
 		out.line(b0, b1, color);
 		out.line(t0, t1, color);
 		if (i % 3 == 0) {
@@ -90,14 +90,14 @@ bool NavWorld::hasNavMesh() const {
 	return m_navMesh != nullptr && m_navMesh->isValid();
 }
 
-NavPath NavWorld::findPath(const Vector3& start, const Vector3& end,
-						   const Vector3& searchExtents) const {
+NavPath NavWorld::findPath(
+		const WorldVector3& start, const WorldVector3& end, const Vector3& searchExtents) const {
 	if (!hasNavMesh()) return NavPath();
 	return m_navMesh->findPath(start, end, searchExtents);
 }
 
 std::optional<NavPoint> NavWorld::findNearestPoint(
-	const Vector3& position, const Vector3& searchExtents) const {
+		const WorldVector3& position, const Vector3& searchExtents) const {
 	if (!hasNavMesh()) return std::nullopt;
 	return m_navMesh->findNearestPoint(position, searchExtents);
 }
@@ -155,9 +155,9 @@ void NavWorld::rebuildCrowd() {
 void NavWorld::registerAgentInCrowd(NavAgent* agent) {
 	if (!m_impl->crowd || agent == nullptr || agent->world_object() == nullptr) return;
 
-	const Vector3 pos = agent->world_object()->getWorldPosition();
+	const WorldVector3 pos = agent->world_object()->getWorldPosition();
 	float p[3];
-	toRecast(pos, p);
+	toRecast(pos, m_navMesh->getOrigin(), p);
 
 	dtCrowdAgentParams ap = makeCrowdParams(agent->getSettings());
 	const int idx = m_impl->crowd->addAgent(p, &ap);
@@ -208,10 +208,10 @@ void NavWorld::step(float deltaTime) {
 			continue;
 		}
 
-		const Vector3 offset = obj->getWorldPosition() - agent->_lastSyncedPosition();
+		const Vector3 offset(obj->getWorldPosition() - agent->_lastSyncedPosition());
 		if (glm::dot(offset, offset) > kTeleportThresholdSq) {
 			const bool hadDest = agent->hasDestination();
-			const Vector3 dest = agent->getDestination();
+			const WorldVector3 dest = agent->getDestination();
 			unregisterAgentFromCrowd(agent);
 			registerAgentInCrowd(agent);
 			if (hadDest) {
@@ -232,16 +232,16 @@ void NavWorld::step(float deltaTime) {
 		const dtCrowdAgent* ag = m_impl->crowd->getAgent(idx);
 		if (!ag || !ag->active) continue;
 
-		const Vector3 newPos = fromRecast(ag->npos);
+		const WorldVector3 newPos = fromRecast(ag->npos, m_navMesh->getOrigin());
 		const Vector3 vel = fromRecast(ag->vel);
 
 		// Check arrival within stoppingDistance.
 		if (agent->hasDestination()) {
-			const Vector3 dest = agent->getDestination();
-			const float dx = dest.x - newPos.x;
-			const float dz = dest.z - newPos.z;
+			const WorldVector3 dest = agent->getDestination();
+			const float dx = static_cast<float>(dest.x - newPos.x);
+			const float dz = static_cast<float>(dest.z - newPos.z);
 			const float horizDist = std::sqrt(dx * dx + dz * dz);
-			const float vertDist = std::abs(dest.y - newPos.y);
+			const float vertDist = static_cast<float>(std::abs(dest.y - newPos.y));
 			if (horizDist <= agent->getStoppingDistance() &&
 				vertDist <= agent->getHeight()) {
 				m_impl->crowd->resetMoveTarget(idx);
@@ -283,29 +283,28 @@ void NavWorld::debugDraw(DebugDrawList& out, const NavDebugSettings& settings) c
 		WorldObject* obj = const_cast<NavAgent*>(agent)->world_object();
 		if (obj == nullptr) continue;
 
-		const Vector3 pos = obj->getWorldPosition();
+		const WorldVector3 pos = obj->getWorldPosition();
 
 		if (settings.drawAgentBounds) {
 			drawCylinderWireframe(out, pos, agent->getRadius(), agent->getHeight(),
 								  settings.agentBoundsColor);
 			const Vector3 vel = agent->getVelocity();
 			if (glm::length(vel) > 0.05f) {
-				const Vector3 mid = pos + Vector3(0.0f, agent->getHeight() * 0.5f, 0.0f);
+				const WorldVector3 mid = pos + Vector3(0.0f, agent->getHeight() * 0.5f, 0.0f);
 				out.line(mid, mid + vel, settings.agentPathColor);
 			}
 		}
 
 		if (settings.drawAgentPaths && agent->hasDestination()) {
 			const NavPath path = agent->getCurrentPath();
-			Vector3 prev = pos + Vector3(0.0f, lift + 0.1f, 0.0f);
+			WorldVector3 prev = pos + Vector3(0.0f, lift + 0.1f, 0.0f);
 			for (size_t i = 0; i < path.getPointCount(); ++i) {
-				const Vector3 next =
-					path.getPoint(i) + Vector3(0.0f, lift + 0.1f, 0.0f);
+				const WorldVector3 next = path.getPoint(i) + Vector3(0.0f, lift + 0.1f, 0.0f);
 				out.line(prev, next, settings.agentPathColor);
 				prev = next;
 			}
 			// Draw a small X marker at the destination.
-			const Vector3 dst = agent->getDestination() + Vector3(0.0f, lift + 0.1f, 0.0f);
+			const WorldVector3 dst = agent->getDestination() + Vector3(0.0f, lift + 0.1f, 0.0f);
 			constexpr float kCross = 0.25f;
 			out.line(dst + Vector3(-kCross, 0.0f, -kCross),
 					 dst + Vector3(kCross, 0.0f, kCross), settings.agentPathColor);

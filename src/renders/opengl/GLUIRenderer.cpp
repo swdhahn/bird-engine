@@ -1,4 +1,5 @@
 #include "GLUIRenderer.h"
+#include "../generic/FrameStats.h"
 
 #include "GLApi.h"
 
@@ -64,6 +65,7 @@ void GLUIRenderer::draw(const UIDrawList& list, const Texture* atlas) {
 		glDrawElements(GL_TRIANGLES, static_cast<GLsizei>(command.indexCount),
 					   GL_UNSIGNED_INT,
 					   reinterpret_cast<void*>(command.firstIndex * sizeof(uint32_t)));
+		frame_stats::recordDraw(command.indexCount / 3);
 	}
 	glBindVertexArray(0);
 }

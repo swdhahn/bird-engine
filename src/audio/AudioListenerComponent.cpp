@@ -76,8 +76,7 @@ void AudioListenerComponent::setCone(float innerAngleRad, float outerAngleRad,
 void AudioListenerComponent::_syncTransform(float delta) {
 	if (!m_system || !m_active || !m_object) return;
 
-	const Vector3 pos =
-		m_object->getWorldPosition() + m_object->getLocalPosition();
+	const WorldVector3 pos = m_object->getWorldPosition() + m_object->getLocalPosition();
 	const Quaternion rot =
 		m_object->getWorldRotation() * m_object->getLocalRotation();
 	const Vector3 forward = glm::normalize(rot * Vector3(0.0f, 0.0f, -1.0f));
@@ -87,7 +86,7 @@ void AudioListenerComponent::_syncTransform(float delta) {
 	if (m_hasVelocityOverride) {
 		velocity = m_velocityOverride;
 	} else if (m_hasPrevPosition && delta > 1e-6f) {
-		velocity = (pos - m_prevPosition) / delta;
+		velocity = Vector3(pos - m_prevPosition) / delta;
 	}
 
 	m_prevPosition = pos;

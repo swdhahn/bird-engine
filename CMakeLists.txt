@@ -119,6 +119,9 @@ set(BIRD_FILES
     src/Application.h
     src/util/ResourceManager.cpp
     src/util/ResourceManager.h
+    src/util/Utf8.cpp
+    src/util/Utf8.h
+    src/util/IterationSafeList.h
     src/util/Resource.cpp
     src/util/Resource.h)
 # Browsers cannot load native shared libraries, so the web build links the
@@ -137,6 +140,10 @@ add_library(
   $<TARGET_OBJECTS:scene>
   $<TARGET_OBJECTS:physics>
   $<TARGET_OBJECTS:navigation>
+  $<TARGET_OBJECTS:terrain>
+  $<TARGET_OBJECTS:foliage>
+  $<TARGET_OBJECTS:jobs>
+  $<TARGET_OBJECTS:world>
   $<TARGET_OBJECTS:animation>
   $<TARGET_OBJECTS:serialization>
   $<TARGET_OBJECTS:events>
@@ -271,6 +278,7 @@ else()
       GIT_SHALLOW TRUE
       SOURCE_SUBDIR do-not-configure)  # headers only
   set(CROSS_PLATFORM_DETERMINISTIC ON CACHE BOOL "" FORCE)
+  set(DOUBLE_PRECISION ON CACHE BOOL "" FORCE)
   set(CPP_RTTI_ENABLED ON CACHE BOOL "" FORCE)
   set(TARGET_UNIT_TESTS OFF CACHE BOOL "" FORCE)
   set(TARGET_HELLO_WORLD OFF CACHE BOOL "" FORCE)
@@ -415,6 +423,10 @@ include_directories(src/scene)
 add_subdirectory(src/physics)
 include_directories(src/physics)
 add_subdirectory(src/navigation)
+add_subdirectory(src/terrain)
+add_subdirectory(src/foliage)
+add_subdirectory(src/jobs)
+add_subdirectory(src/world)
 include_directories(src/navigation)
 add_subdirectory(src/animation)
 add_subdirectory(src/serialization)

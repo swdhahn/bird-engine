@@ -323,6 +323,7 @@ enum class TypeCat {
 	OptionalOpaque,	// std::optional<T>
 	VectorInt,		// std::vector<int>
 	VectorString,  // std::vector<std::string>
+	VectorNumeric,	// std::vector<float> / std::vector<uint32_t> (params only)
 	VectorOpaque,  // std::vector<T*>, std::vector<_own<T>>, or std::vector<T>
 	VectorShared,  // std::vector<_ref<T>>
 	StdFunction,   // std::function<void(Args...)>
@@ -341,6 +342,15 @@ struct TypeInfo {
 	bool innerIsValue = false;		// for std::vector<T> (value structs)
 	std::vector<TypeInfo> fnParams;	// for std::function<void(Args...)>
 };
+
+/**
+ * Whether a parameter of this type is passed as (pointer, int32_t count).
+ */
+static bool takesCountArgument(const TypeInfo& t) {
+	return t.cat == TypeCat::VectorShared || t.cat == TypeCat::VectorString ||
+		   t.cat == TypeCat::VectorNumeric ||
+		   (t.cat == TypeCat::VectorOpaque && t.innerIsValue);
+}
 
 static std::string stripCvPtrRef(std::string s) {
 	s = trim(s);
@@ -472,7 +482,8 @@ static TypeInfo translateType(CXType t) {
 			info.cat = TypeCat::GlmVec2;
 			return info;
 		}
-		if (canonStr == "glm::vec3" || startsWith(canonStr, "glm::vec<3, float")) {
+		if (canonStr == "glm::vec3" || startsWith(canonStr, "glm::vec<3, float") ||
+				canonStr == "glm::dvec3" || startsWith(canonStr, "glm::vec<3, double")) {
 			info.cat = TypeCat::GlmVec3;
 			return info;
 		}
@@ -561,6 +572,16 @@ static TypeInfo translateType(CXType t) {
 				if (elemCanon.kind == CXType_Int) {
 					info.cat = TypeCat::VectorInt;
 					info.cppCanonical = "int";
+					return info;
+				}
+				if (elemCanon.kind == CXType_Float) {
+					info.cat = TypeCat::VectorNumeric;
+					info.cppCanonical = "float";
+					return info;
+				}
+				if (elemCanon.kind == CXType_UInt) {
+					info.cat = TypeCat::VectorNumeric;
+					info.cppCanonical = "uint32_t";
 					return info;
 				}
 				if (elemCanon.kind == CXType_Pointer) {
@@ -822,6 +843,9 @@ static std::string extractDefaultExpr(CXCursor paramCursor) {
 					acc += toStr(clang_getTokenSpelling(tu, tokens[i]));
 				}
 				if (tokens) clang_disposeTokens(tu, tokens, n);
+				// A class-typed `= {}` default (ExprWithCleanups) has an extent
+				// that starts at the '=' token.
+				if (startsWith(acc, "= ")) acc.erase(0, 2);
 				*static_cast<std::string*>(data) = trim(acc);
 				return CXChildVisit_Break;
 			}
@@ -1173,6 +1197,8 @@ static bool isTypeExportable(const TypeInfo& t, Model& model, bool isReturn) {
 			return isReturn && model.classes.count(t.cppCanonical) > 0;
 		case TypeCat::VectorInt:
 			return isReturn;
+		case TypeCat::VectorNumeric:
+			return !isReturn;
 		case TypeCat::VectorString:
 			return true;
 		case TypeCat::VectorOpaque:
@@ -1245,6 +1271,8 @@ static std::string paramTag(const TypeInfo& t) {
 			return lastIdent(t.cppCanonical) + "Ref";
 		case TypeCat::VectorInt:
 			return "IntList";
+		case TypeCat::VectorNumeric:
+			return t.cppCanonical == "float" ? "FloatList" : "UInt32List";
 		case TypeCat::VectorString:
 			return "StrList";
 		case TypeCat::VectorOpaque:
@@ -1529,6 +1557,15 @@ static EmittedType emitType(const TypeInfo& t, const Model& model,
 		case TypeCat::VectorInt:
 			e = {"BInt32List", "BInt32List", "BInt32List", "List<int>", false};
 			return e;
+		case TypeCat::VectorNumeric:
+			if (t.cppCanonical == "float") {
+				e = {"const float*", "ffi.Pointer<ffi.Float>",
+					 "ffi.Pointer<ffi.Float>", "List<double>", false};
+			} else {
+				e = {"const uint32_t*", "ffi.Pointer<ffi.Uint32>",
+					 "ffi.Pointer<ffi.Uint32>", "List<int>", false};
+			}
+			return e;
 		case TypeCat::VectorString:
 			if (isReturn) {
 				e = {"BStrList", "BStrList", "BStrList", "List<String>", false};
@@ -1615,6 +1652,7 @@ static std::string cppArgExpr(const ParamInfo& p) {
 		case TypeCat::VectorShared:
 		case TypeCat::VectorString:
 		case TypeCat::VectorOpaque:
+		case TypeCat::VectorNumeric:
 			return "_vec_" + p.name;
 		case TypeCat::StdFunction:
 			return "_cb_" + p.name;
@@ -1700,6 +1738,12 @@ static void emitVectorParamPrologue(std::ostream& src,
 				<< ".push_back(*static_cast<std::shared_ptr<::"
 				<< p.type.cppCanonical << ">*>(" << p.name << "[_i]));\n";
 			src << "    }\n";
+		} else if (p.type.cat == TypeCat::VectorNumeric) {
+			const std::string& elem = p.type.cppCanonical;
+			src << "    std::vector<" << elem << "> _vec_" << p.name << ";\n";
+			src << "    if (" << p.name << " != nullptr && " << p.name
+				<< "_count > 0) _vec_" << p.name << ".assign(" << p.name << ", "
+				<< p.name << " + " << p.name << "_count);\n";
 		} else if (p.type.cat == TypeCat::VectorString) {
 			src << "    std::vector<std::string> _vec_" << p.name << ";\n";
 			src << "    _vec_" << p.name << ".reserve(" << p.name
@@ -1854,6 +1898,17 @@ static void emitReturnStmt(std::ostream& src, const TypeInfo& retType,
 	}
 }
 
+/**
+ * Closes the try block opened after a wrapper's signature. A caught C++
+ * exception is recorded for Dart and the wrapper returns a zero value.
+ */
+static void emitCatchAndClose(std::ostream& src, const std::string& cRetType) {
+	src << "    } catch (...) {\n";
+	src << "        bird_record_error(std::current_exception());\n";
+	src << (cRetType == "void" ? "        return;\n" : "        return {};\n");
+	src << "    }\n}\n\n";
+}
+
 static std::string buildCParamList(const EmittedType& ret, bool hasSelf,
 								   const TypeInfo& retInfo,
 								   const std::vector<ParamInfo>& params,
@@ -1873,9 +1928,7 @@ static std::string buildCParamList(const EmittedType& ret, bool hasSelf,
 	for (const auto& p : params) {
 		EmittedType pe = emitType(p.type, model, false);
 		add(pe.cType, p.name);
-		if (p.type.cat == TypeCat::VectorShared ||
-			p.type.cat == TypeCat::VectorString ||
-			(p.type.cat == TypeCat::VectorOpaque && p.type.innerIsValue)) {
+		if (takesCountArgument(p.type)) {
 			add("int32_t", p.name + "_count");
 		}
 	}
@@ -1904,7 +1957,7 @@ static void writeFiles(const fs::path& outDir,
 
 	hdr << "// ---- GLM POD mirrors ----\n";
 	hdr << "typedef struct BVec2 { float x, y; } BVec2;\n";
-	hdr << "typedef struct BVec3 { float x, y, z; } BVec3;\n";
+	hdr << "typedef struct BVec3 { double x, y, z; } BVec3;\n";
 	hdr << "typedef struct BVec4 { float x, y, z, w; } BVec4;\n";
 	hdr << "typedef struct BQuat { float x, y, z, w; } BQuat;\n";
 	hdr << "typedef struct BMat3 { float m[9]; } BMat3;\n";
@@ -1917,6 +1970,15 @@ static void writeFiles(const fs::path& outDir,
 	hdr << "BIRD_C_API void bird_string_free(char* s);\n";
 	hdr << "BIRD_C_API void bird_int32_list_free(BInt32List list);\n";
 	hdr << "BIRD_C_API void bird_ptr_list_free(BPtrList list);\n";
+	hdr << "\n// ---- Exception bridge ----\n";
+	hdr << "// The flag is non-zero after a wrapped call caught a C++ exception; the\n";
+	hdr << "// wrapper returned a zero value. Read the error, then bird_error_clear().\n";
+	hdr << "// The flag is reached through its address, not an exported variable,\n";
+	hdr << "// because copy relocation would give each module its own copy.\n";
+	hdr << "BIRD_C_API const int32_t* bird_error_pending_flag(void);\n";
+	hdr << "BIRD_C_API const char* bird_error_type(void);\n";
+	hdr << "BIRD_C_API const char* bird_error_message(void);\n";
+	hdr << "BIRD_C_API void bird_error_clear(void);\n";
 	hdr << "BIRD_C_API void bird_str_list_free(BStrList list);\n\n";
 
 	// ----- Impl prologue -----
@@ -1924,6 +1986,9 @@ static void writeFiles(const fs::path& outDir,
 	src << "#include \"c_wrapper.h\"\n";
 	src << "#include <cstdlib>\n";
 	src << "#include <cstring>\n";
+	src << "#include <exception>\n";
+	src << "#include <typeinfo>\n";
+	src << "#if defined(__GNUG__)\n#include <cxxabi.h>\n#endif\n";
 	src << "#include <functional>\n";
 	src << "#include <memory>\n";
 	src << "#include <string>\n";
@@ -1953,7 +2018,7 @@ static void writeFiles(const fs::path& outDir,
 	src << "struct BirdScopedDartIsolate { explicit BirdScopedDartIsolate(void*) {} };\n";
 	src << "#endif\n\n";
 	src << "static inline glm::vec2 to_glm(BVec2 v) { return {v.x, v.y}; }\n";
-	src << "static inline glm::vec3 to_glm(BVec3 v) { return {v.x, v.y, v.z}; }\n";
+	src << "static inline glm::dvec3 to_glm(BVec3 v) { return {v.x, v.y, v.z}; }\n";
 	src << "static inline glm::vec4 to_glm(BVec4 v) { return {v.x, v.y, v.z, v.w}; }\n";
 	src << "static inline glm::quat to_glm(BQuat q) { return glm::quat(q.w, q.x, q.y, q.z); }\n";
 	src << "static inline glm::mat3 to_glm(const BMat3& m) {\n";
@@ -1964,6 +2029,7 @@ static void writeFiles(const fs::path& outDir,
 	src << "}\n";
 	src << "static inline BVec2 from_glm(const glm::vec2& v) { return {v.x, v.y}; }\n";
 	src << "static inline BVec3 from_glm(const glm::vec3& v) { return {v.x, v.y, v.z}; }\n";
+	src << "static inline BVec3 from_glm(const glm::dvec3& v) { return {v.x, v.y, v.z}; }\n";
 	src << "static inline BVec4 from_glm(const glm::vec4& v) { return {v.x, v.y, v.z, v.w}; }\n";
 	src << "static inline BQuat from_glm(const glm::quat& q) { return {q.x, q.y, q.z, q.w}; }\n";
 	src << "static inline BMat3 from_glm(const glm::mat3& m) {\n";
@@ -1978,7 +2044,50 @@ static void writeFiles(const fs::path& outDir,
 	src << "    return out;\n";
 	src << "}\n\n";
 
+	src << "// ---- Exception bridge state ----\n";
+	src << "// Wrappers run on the calling Dart isolate's thread and Dart reads the\n";
+	src << "// error straight after the call returns, so plain globals suffice.\n";
+	src << "static std::string g_bird_error_type;\n";
+	src << "static std::string g_bird_error_message;\n";
+	src << "static std::string bird_demangle(const char* name) {\n";
+	src << "#if defined(__GNUG__)\n";
+	src << "    int status = 0;\n";
+	src << "    char* d = abi::__cxa_demangle(name, nullptr, nullptr, &status);\n";
+	src << "    if (status == 0 && d != nullptr) { std::string out(d); std::free(d); return out; }\n";
+	src << "#endif\n";
+	src << "    // MSVC names are readable but prefixed (\"class std::invalid_argument\").\n";
+	src << "    std::string out(name);\n";
+	src << "    for (const char* prefix : {\"class \", \"struct \"}) {\n";
+	src << "        if (out.rfind(prefix, 0) == 0) return out.substr(std::strlen(prefix));\n";
+	src << "    }\n";
+	src << "    return out;\n";
+	src << "}\n";
+	src << "static int32_t g_bird_error_pending = 0;\n";
+	src << "static void bird_record_error(std::exception_ptr ex) noexcept {\n";
+	src << "    try {\n";
+	src << "        try { std::rethrow_exception(ex); }\n";
+	src << "        catch (const std::exception& e) {\n";
+	src << "            g_bird_error_type = bird_demangle(typeid(e).name());\n";
+	src << "            g_bird_error_message = e.what();\n";
+	src << "        } catch (...) {\n";
+	src << "            g_bird_error_type = \"unknown\";\n";
+	src << "            g_bird_error_message = \"non-standard C++ exception\";\n";
+	src << "        }\n";
+	src << "    } catch (...) {\n";
+	src << "        g_bird_error_type = \"std::bad_alloc\";\n";
+	src << "        g_bird_error_message.clear();\n";
+	src << "    }\n";
+	src << "    g_bird_error_pending = 1;\n";
+	src << "}\n\n";
 	src << "extern \"C\" {\n\n";
+	src << "BIRD_C_API const int32_t* bird_error_pending_flag(void) { return &g_bird_error_pending; }\n";
+	src << "BIRD_C_API const char* bird_error_type(void) { return g_bird_error_type.c_str(); }\n";
+	src << "BIRD_C_API const char* bird_error_message(void) { return g_bird_error_message.c_str(); }\n";
+	src << "BIRD_C_API void bird_error_clear(void) {\n";
+	src << "    g_bird_error_pending = 0;\n";
+	src << "    g_bird_error_type.clear();\n";
+	src << "    g_bird_error_message.clear();\n";
+	src << "}\n";
 	src << "BIRD_C_API void bird_string_free(char* s) { std::free(s); }\n";
 	src << "BIRD_C_API void bird_int32_list_free(BInt32List list) { std::free(list.data); }\n";
 	src << "BIRD_C_API void bird_ptr_list_free(BPtrList list) { std::free(list.data); }\n";
@@ -2094,7 +2203,7 @@ static void writeFiles(const fs::path& outDir,
 				<< ");\n";
 
 			src << "BIRD_C_API " << ret.cType << " " << fnName << "(" << params
-				<< ") {\n";
+				<< ") {\n    try {\n";
 			emitVectorParamPrologue(src, m.params, model);
 
 			std::ostringstream args;
@@ -2105,7 +2214,8 @@ static void writeFiles(const fs::path& outDir,
 
 			if (m.isConstructor) {
 				src << "    return new ::" << cls.qualifiedName << "("
-					<< args.str() << ");\n}\n\n";
+					<< args.str() << ");\n";
+				emitCatchAndClose(src, ret.cType);
 			} else {
 				std::string call;
 				if (hasSelf) {
@@ -2118,7 +2228,7 @@ static void writeFiles(const fs::path& outDir,
 						   args.str() + ")";
 				}
 				emitReturnStmt(src, m.retType, call);
-				src << "}\n\n";
+				emitCatchAndClose(src, ret.cType);
 			}
 		}
 		hdr << "\n";
@@ -2138,7 +2248,7 @@ static void writeFiles(const fs::path& outDir,
 			hdr << "BIRD_C_API " << ret.cType << " " << cName << "(" << params
 				<< ");\n";
 			src << "BIRD_C_API " << ret.cType << " " << cName << "(" << params
-				<< ") {\n";
+				<< ") {\n    try {\n";
 			emitVectorParamPrologue(src, fn.params, model);
 			std::ostringstream args;
 			for (size_t i = 0; i < fn.params.size(); ++i) {
@@ -2148,7 +2258,7 @@ static void writeFiles(const fs::path& outDir,
 			std::string call =
 				"::" + fn.qualifiedName + "(" + args.str() + ")";
 			emitReturnStmt(src, fn.retType, call);
-			src << "}\n\n";
+			emitCatchAndClose(src, ret.cType);
 		}
 		hdr << "\n";
 	}
@@ -2194,15 +2304,49 @@ static void emitLookup(std::ostream& f, const std::string& sym,
 					   const std::string& nativeRet,
 					   const std::string& dartRet,
 					   const std::vector<std::string>& nativeArgs,
-					   const std::vector<std::string>& dartArgs) {
+					   const std::vector<std::string>& dartArgs,
+					   const std::string& dartName = "") {
 	f << "late final " << dartRet << " Function(";
 	for (size_t i = 0; i < dartArgs.size(); ++i) {
 		if (i) f << ", ";
 		f << dartArgs[i];
 	}
-	f << ") " << sym << " =\n"
+	f << ") " << (dartName.empty() ? sym : dartName) << " =\n"
 	  << "    _dylib.lookupFunction<" << ffiSig(nativeRet, nativeArgs) << ", "
 	  << ffiSig(dartRet, dartArgs) << ">('" << sym << "');\n";
+}
+
+/**
+ * Emits a binding whose C wrapper may report a C++ exception: a private raw
+ * lookup plus a public function that throws BirdNativeException when the
+ * call left the pending-error flag set. The check is one memory load.
+ */
+static void emitCheckedLookup(std::ostream& f, const std::string& sym,
+							  const std::string& nativeRet,
+							  const std::string& dartRet,
+							  const std::vector<std::string>& nativeArgs,
+							  const std::vector<std::string>& dartArgs) {
+	emitLookup(f, sym, nativeRet, dartRet, nativeArgs, dartArgs, "_raw_" + sym);
+	std::string params, args;
+	for (size_t i = 0; i < dartArgs.size(); ++i) {
+		if (i) {
+			params += ", ";
+			args += ", ";
+		}
+		params += dartArgs[i] + " a" + std::to_string(i);
+		args += "a" + std::to_string(i);
+	}
+	const std::string call = "_raw_" + sym + "(" + args + ")";
+	f << dartRet << " " << sym << "(" << params << ") {\n";
+	if (dartRet == "void") {
+		f << "  " << call << ";\n";
+		f << "  if (_errorPending.value != 0) _throwPendingNativeError();\n";
+	} else {
+		f << "  final r = " << call << ";\n";
+		f << "  if (_errorPending.value != 0) _throwPendingNativeError();\n";
+		f << "  return r;\n";
+	}
+	f << "}\n";
 }
 
 static void writeFile(const fs::path& outDir, const std::string& libName,
@@ -2241,10 +2385,11 @@ static void writeFile(const fs::path& outDir, const std::string& libName,
 	f << "final class BVec2 extends ffi.Struct {\n"
 	  << "  @ffi.Float() external double x;\n"
 	  << "  @ffi.Float() external double y;\n}\n\n";
+	// Doubles: the same struct carries directions (float) and world positions.
 	f << "final class BVec3 extends ffi.Struct {\n"
-	  << "  @ffi.Float() external double x;\n"
-	  << "  @ffi.Float() external double y;\n"
-	  << "  @ffi.Float() external double z;\n}\n\n";
+	  << "  @ffi.Double() external double x;\n"
+	  << "  @ffi.Double() external double y;\n"
+	  << "  @ffi.Double() external double z;\n}\n\n";
 	f << "final class BVec4 extends ffi.Struct {\n"
 	  << "  @ffi.Float() external double x;\n"
 	  << "  @ffi.Float() external double y;\n"
@@ -2277,6 +2422,32 @@ static void writeFile(const fs::path& outDir, const std::string& libName,
 			   {"BInt32List"});
 	emitLookup(f, "bird_ptr_list_free", "ffi.Void", "void", {"BPtrList"},
 			   {"BPtrList"});
+	f << "\n// ---- Exception bridge ----\n"
+	  << "late final ffi.Pointer<ffi.Int32> _errorPending =\n"
+	  << "    _dylib.lookupFunction<ffi.Pointer<ffi.Int32> Function(),\n"
+	  << "        ffi.Pointer<ffi.Int32> Function()>('bird_error_pending_flag')();\n";
+	emitLookup(f, "bird_error_type", "ffi.Pointer<pkg_ffi.Utf8>",
+			   "ffi.Pointer<pkg_ffi.Utf8>", {}, {}, "_bird_error_type");
+	emitLookup(f, "bird_error_message", "ffi.Pointer<pkg_ffi.Utf8>",
+			   "ffi.Pointer<pkg_ffi.Utf8>", {}, {}, "_bird_error_message");
+	emitLookup(f, "bird_error_clear", "ffi.Void", "void", {}, {},
+			   "_bird_error_clear");
+	f << "\n/// A C++ exception raised inside an engine call, rethrown in Dart.\n"
+	  << "class BirdNativeException implements Exception {\n"
+	  << "  /// Demangled C++ exception type, e.g. `std::invalid_argument`.\n"
+	  << "  final String type;\n"
+	  << "  /// The exception's `what()` text.\n"
+	  << "  final String message;\n"
+	  << "  const BirdNativeException(this.type, this.message);\n"
+	  << "  @override\n"
+	  << "  String toString() => 'BirdNativeException($type): $message';\n"
+	  << "}\n\n"
+	  << "Never _throwPendingNativeError() {\n"
+	  << "  final type = _bird_error_type().toDartString();\n"
+	  << "  final message = _bird_error_message().toDartString();\n"
+	  << "  _bird_error_clear();\n"
+	  << "  throw BirdNativeException(type, message);\n"
+	  << "}\n\n";
 	emitLookup(f, "bird_str_list_free", "ffi.Void", "void", {"BStrList"},
 			   {"BStrList"});
 	f << "\n";
@@ -2343,10 +2514,7 @@ static void writeFile(const fs::path& outDir, const std::string& libName,
 				}
 				sNat.push_back(setArg.ffiNative);
 				sDart.push_back(setArg.ffiDart);
-				if (field.type.cat == TypeCat::VectorShared ||
-					field.type.cat == TypeCat::VectorString ||
-					(field.type.cat == TypeCat::VectorOpaque &&
-					 field.type.innerIsValue)) {
+				if (takesCountArgument(field.type)) {
 					sNat.push_back("ffi.Int32");
 					sDart.push_back("int");
 				}
@@ -2383,15 +2551,13 @@ static void writeFile(const fs::path& outDir, const std::string& libName,
 				EmittedType pe = emitType(p.type, model, false);
 				natArgs.push_back(pe.ffiNative);
 				dartArgs.push_back(pe.ffiDart);
-				if (p.type.cat == TypeCat::VectorShared ||
-					p.type.cat == TypeCat::VectorString ||
-					(p.type.cat == TypeCat::VectorOpaque &&
-					 p.type.innerIsValue)) {
+				if (takesCountArgument(p.type)) {
 					natArgs.push_back("ffi.Int32");
 					dartArgs.push_back("int");
 				}
 			}
-			emitLookup(f, sym, ret.ffiNative, ret.ffiDart, natArgs, dartArgs);
+			emitCheckedLookup(f, sym, ret.ffiNative, ret.ffiDart, natArgs,
+							  dartArgs);
 		}
 		f << "\n";
 	}
@@ -2414,15 +2580,13 @@ static void writeFile(const fs::path& outDir, const std::string& libName,
 				EmittedType pe = emitType(p.type, model, false);
 				natArgs.push_back(pe.ffiNative);
 				dartArgs.push_back(pe.ffiDart);
-				if (p.type.cat == TypeCat::VectorShared ||
-					p.type.cat == TypeCat::VectorString ||
-					(p.type.cat == TypeCat::VectorOpaque &&
-					 p.type.innerIsValue)) {
+				if (takesCountArgument(p.type)) {
 					natArgs.push_back("ffi.Int32");
 					dartArgs.push_back("int");
 				}
 			}
-			emitLookup(f, sym, ret.ffiNative, ret.ffiDart, natArgs, dartArgs);
+			emitCheckedLookup(f, sym, ret.ffiNative, ret.ffiDart, natArgs,
+							  dartArgs);
 		}
 		f << "\n";
 	}
@@ -2555,7 +2719,7 @@ class Vector2 {
   String toString() => 'Vector2($x, $y)';
 }
 
-/// 3D floating-point vector mirroring `bird::Vector3` (`glm::vec3`).
+/// 3D floating-point vector mirroring `bird::Vector3` and `bird::WorldVector3`.
 class Vector3 {
   double x;
   double y;
@@ -2891,6 +3055,7 @@ static std::optional<std::string> dartDefaultFor(const ParamInfo& p,
 		}
 	}
 	if ((p.type.cat == TypeCat::VectorString ||
+		 p.type.cat == TypeCat::VectorNumeric ||
 		 p.type.cat == TypeCat::VectorOpaque ||
 		 p.type.cat == TypeCat::VectorShared) &&
 		(e == "{ }" || e == "{}")) {
@@ -3084,6 +3249,18 @@ static void emitDartCallArgs(std::ostream& f,
 			case TypeCat::StdString:
 				callArgs.push_back(n + ".toNativeUtf8(allocator: arena)");
 				break;
+			case TypeCat::VectorNumeric: {
+				// One bulk copy into native memory; a typed list copies as memcpy.
+				const bool isFloat = p.type.cppCanonical == "float";
+				f << "      final _" << n << "Ptr = arena<"
+				  << (isFloat ? "ffi.Float" : "ffi.Uint32") << ">(" << n
+				  << ".isEmpty ? 1 : " << n << ".length);\n";
+				f << "      _" << n << "Ptr.asTypedList(" << n
+				  << ".length).setAll(0, " << n << ");\n";
+				callArgs.push_back("_" + n + "Ptr");
+				callArgs.push_back(n + ".length");
+				break;
+			}
 			case TypeCat::VectorString:
 				f << "      final _" << n
 				  << "Ptr = arena<ffi.Pointer<Utf8>>(" << n << ".length);\n";
@@ -3515,7 +3692,7 @@ static void writeBarrelFile(const fs::path& outDir, const Model& model) {
 	std::ofstream f(outDir / "generated.dart");
 	f << "// AUTO-GENERATED by DartApiGenerator. Do not edit by hand.\n";
 	f << "// Barrel export for all generated Bird Engine Dart bindings.\n\n";
-	f << "export 'bindings.dart' show setNativeLibrary, nativeLib;\n";
+	f << "export 'bindings.dart' show setNativeLibrary, nativeLib, BirdNativeException;\n";
 	f << "export 'enums.dart';\n";
 	f << "export 'functions.dart';\n";
 	f << "export 'globals.dart';\n";

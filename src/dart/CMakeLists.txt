@@ -13,11 +13,14 @@ set(BIRD_SCRIPT_HEADERS
     ${CMAKE_SOURCE_DIR}/src/scene/Scene.h
     ${CMAKE_SOURCE_DIR}/src/scene/Camera.h
     ${CMAKE_SOURCE_DIR}/src/scene/components/LightComponent.h
+    ${CMAKE_SOURCE_DIR}/src/scene/components/FogVolumeComponent.h
     ${CMAKE_SOURCE_DIR}/src/scene/components/Component.h
     ${CMAKE_SOURCE_DIR}/src/scene/components/Script.h
     ${CMAKE_SOURCE_DIR}/src/scene/components/ProcessScript.h
     ${CMAKE_SOURCE_DIR}/src/scene/components/MeshComponent.h
     ${CMAKE_SOURCE_DIR}/src/renders/generic/Material.h
+    ${CMAKE_SOURCE_DIR}/src/renders/generic/MeshArrays.h
+    ${CMAKE_SOURCE_DIR}/src/renders/generic/FrameStats.h
     ${CMAKE_SOURCE_DIR}/src/physics/PhysicsLayers.h
     ${CMAKE_SOURCE_DIR}/src/physics/ContactEvent.h
     ${CMAKE_SOURCE_DIR}/src/physics/FixedStepClock.h
@@ -32,6 +35,21 @@ set(BIRD_SCRIPT_HEADERS
     ${CMAKE_SOURCE_DIR}/src/navigation/NavServer.h
     ${CMAKE_SOURCE_DIR}/src/navigation/NavWorld.h
     ${CMAKE_SOURCE_DIR}/src/navigation/NavAgent.h
+    ${CMAKE_SOURCE_DIR}/src/renders/generic/ShaderMaterial.h
+    ${CMAKE_SOURCE_DIR}/src/terrain/TerrainNoise.h
+    ${CMAKE_SOURCE_DIR}/src/terrain/HeightField.h
+    ${CMAKE_SOURCE_DIR}/src/terrain/TerrainSplatMap.h
+    ${CMAKE_SOURCE_DIR}/src/terrain/TerrainMaterial.h
+    ${CMAKE_SOURCE_DIR}/src/terrain/TerrainComponent.h
+    ${CMAKE_SOURCE_DIR}/src/scene/SpatialPartitionSettings.h
+    ${CMAKE_SOURCE_DIR}/src/foliage/FoliageMaterial.h
+    ${CMAKE_SOURCE_DIR}/src/foliage/FoliagePrototype.h
+    ${CMAKE_SOURCE_DIR}/src/foliage/FoliageInteractor.h
+    ${CMAKE_SOURCE_DIR}/src/foliage/FoliageScatter.h
+    ${CMAKE_SOURCE_DIR}/src/foliage/FoliageSystem.h
+    ${CMAKE_SOURCE_DIR}/src/world/StreamingSource.h
+    ${CMAKE_SOURCE_DIR}/src/world/WorldStreamer.h
+    ${CMAKE_SOURCE_DIR}/src/world/StreamedWorld.h
     ${CMAKE_SOURCE_DIR}/src/scene/2D/ScreenObject.h
     ${CMAKE_SOURCE_DIR}/src/scene/2D/UILayout.h
     ${CMAKE_SOURCE_DIR}/src/scene/2D/UIEvents.h
@@ -80,6 +98,8 @@ set(BIRD_SCRIPT_HEADERS
     ${CMAKE_SOURCE_DIR}/src/animation/skeletal/RootMotion.h
     ${CMAKE_SOURCE_DIR}/src/animation/skeletal/SkeletalDebugDraw.h
     ${CMAKE_SOURCE_DIR}/src/animation/skeletal/SkeletalAnimationComponent.h
+    ${CMAKE_SOURCE_DIR}/src/animation/skeletal/SkinnedMeshArrays.h
+    ${CMAKE_SOURCE_DIR}/src/animation/skeletal/BoneAttachmentComponent.h
     ${CMAKE_SOURCE_DIR}/src/serialization/PrefabManager.h
     ${CMAKE_SOURCE_DIR}/src/serialization/SceneSerializer.h
     ${CMAKE_SOURCE_DIR}/src/serialization/SaveGame.h
