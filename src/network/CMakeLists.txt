@@ -16,6 +16,8 @@ add_library(
   crypto/Sodium.h
   crypto/Handshake.h
   crypto/Handshake.cpp
+  connection/NetConnection.h
+  connection/NetConnection.cpp
   wire/BitBuffer.h
   wire/Quantize.h
   NetTypes.h
