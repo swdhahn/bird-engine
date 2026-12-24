@@ -15,6 +15,7 @@ add_library(
   generic/RawBuffer.h
   generic/HostRawBuffer.h
   generic/HostMesh.h
+  generic/HostTexture.h
   generic/FrameStats.h
   generic/FrameStats.cpp
   generic/RawBuffer.cpp

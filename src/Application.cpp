@@ -6,12 +6,16 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <stdexcept>
+#include <utility>
 
+#include "ApplicationConfig.h"
 #include "animation/AnimationSystem.h"
 #include "audio/AudioSystem.h"
 #include "diagnostics/Logger.h"
 #include "diagnostics/Profiler.h"
 #include "events/EventBus.h"
+#include "network/NetworkSystem.h"
 #include "platform/Clock.h"
 #include "platform/Log.h"
 #include "renders/Window.h"
@@ -32,7 +36,14 @@ AnimationSystem* ANIMATION_SYSTEM = nullptr;
 EventBus* EVENT_BUS = nullptr;
 AudioSystem* AUDIO_SYSTEM = nullptr;
 
-Application::Application() {}
+Application::Application() : Application(ApplicationConfig{}) {}
+
+Application::Application(ApplicationConfig config)
+	: m_config(_own_mk<ApplicationConfig>(std::move(config))) {
+	if (m_config->server && m_config->join) {
+		throw std::invalid_argument("Application: cannot host and join at once");
+	}
+}
 
 Application::~Application() {}
 
@@ -56,34 +67,47 @@ void Application::start(Script<Scene>* script) {
 	// The pipeline loads its shaders through the cache during init(); the
 	// cache's own init() needs the context that the pipeline creates.
 	RESOURCE_MANAGER = new ResourceManager();
-	m_graphicsPipeline = new gl::GLPipeline();
-	m_graphicsPipeline->init();
-	RESOURCE_MANAGER->init();
+	if (isHeadless()) {
+		// Meshes and textures then keep to the CPU; see HostMesh.
+		setCurrentGraphicsPipeline(GRAPHICS_PIPELINE_NONE);
+	} else {
+		m_graphicsPipeline = new gl::GLPipeline();
+		m_graphicsPipeline->init();
+		RESOURCE_MANAGER->init();
+	}
 #ifdef BIRD_ENABLE_HOT_RELOAD
-	if (!std::getenv("BIRD_DISABLE_HOT_RELOAD")) {
+	if (!isHeadless() && !std::getenv("BIRD_DISABLE_HOT_RELOAD")) {
 		hotreload::HotReloadConfig hrConfig;
 		hrConfig.watchDirectory = ResourceManager::RESOURCE_PATH + "assets";
 		RESOURCE_MANAGER->enableHotReload(hrConfig);
 	}
 #endif
 	APPLICATION = this;
-	stage("graphics ready");
+	stage(isHeadless() ? "headless" : "graphics ready");
 
-	INPUT = new Input(m_graphicsPipeline->getWindow().get());
+	INPUT = new Input(isHeadless() ? nullptr : m_graphicsPipeline->getWindow().get());
 	ANIMATION_SYSTEM = new AnimationSystem();
 	EVENT_BUS = new EventBus();
 	AUDIO_SYSTEM = new AudioSystem();
-	AUDIO_SYSTEM->init();
-	m_uiManager = new UIManager();
-	m_uiManager->init(RESOURCE_MANAGER->loadFont(UIManager::kDefaultFontPath),
-					  m_graphicsPipeline->getWindow().get());
-	// The compositor may already have resized the window (e.g. tiling).
-	handleResize();
-	stage("UI ready");
+	AudioSystemConfig audioConfig;
+	audioConfig.noDevice = isHeadless();
+	AUDIO_SYSTEM->init(audioConfig);
+	if (!isHeadless()) {
+		m_uiManager = new UIManager();
+		m_uiManager->init(RESOURCE_MANAGER->loadFont(UIManager::kDefaultFontPath),
+						  m_graphicsPipeline->getWindow().get());
+		// The compositor may already have resized the window (e.g. tiling).
+		handleResize();
+		stage("UI ready");
+	}
 
 	// Before the scene: bodies and nav agents are created as soon as objects are added.
 	m_physicsServer = _own_mk<PhysicsServer>();
 	m_navServer = _own_mk<NavServer>();
+
+	// Before the scene, so scripts see their role, and a taken port fails early.
+	m_networkSystem = _own_mk<NetworkSystem>(*EVENT_BUS);
+	openConfiguredSession();
 
 	m_scene = new Scene();
 	m_scene->addComponent(std::unique_ptr<Script<Scene>>(script));
@@ -97,11 +121,49 @@ void Application::start(Script<Scene>* script) {
 }
 
 void Application::run() {
-	while (!m_graphicsPipeline->getWindow()->shouldWindowClose()) {
+	while (!shouldQuit()) {
 		tick();
+		if (isHeadless()) waitForNextStep();
 	}
 
 	deinit();
+}
+
+bool Application::shouldQuit() const {
+	return m_quitRequested ||
+		   (m_graphicsPipeline && m_graphicsPipeline->getWindow()->shouldWindowClose());
+}
+
+void Application::waitForNextStep() const {
+	const double pending =
+			(m_physicsClock.getStep() - m_physicsClock.getAccumulator()) /
+			m_physicsClock.getTimeScale();
+	platform::sleep(m_lastFrameTime + pending - platform::now());
+}
+
+void Application::openConfiguredSession() {
+	NetSession& session = m_networkSystem->session();
+	if (m_config->server) {
+		session.host(*m_config->server);
+		platform::log(platform::LogLevel::Info,
+				"Hosting '" + session.settings().name + "' at " +
+						session.localEndpoint().toString() + ", key " +
+						session.serverFingerprint());
+	} else if (m_config->join) {
+		session.join(*m_config->join);
+		// The session wipes its own copy of the password; keep none here.
+		wipeMemory(m_config->join->password.data(), m_config->join->password.size());
+		m_config->join.reset();
+	}
+}
+
+bool Application::isHeadless() const {
+	return m_config->headless;
+}
+
+NetSession& Application::getNetSession() {
+	if (!m_networkSystem) throw std::logic_error("Application: no session before start()");
+	return m_networkSystem->session();
 }
 
 void Application::tick() {
@@ -117,12 +179,20 @@ void Application::tick() {
 	m_lastFrameTime = frameTime;
 	m_lastDelta = delta;
 
-	if (m_graphicsPipeline->getCamera()->needsMatrixUpdate()) {
-		m_graphicsPipeline->getCamera()->updateTransformationMatrix();
+	if (m_graphicsPipeline) {
+		if (m_graphicsPipeline->getCamera()->needsMatrixUpdate()) {
+			m_graphicsPipeline->getCamera()->updateTransformationMatrix();
+		}
+
+		// Debug lines are rebuilt every frame (physics first, then scripts).
+		m_graphicsPipeline->getDebugDraw().clear();
 	}
 
-	// Debug lines are rebuilt every frame (physics first, then scripts).
-	m_graphicsPipeline->getDebugDraw().clear();
+	// Outside the fixed steps: a paused game must still answer its peers.
+	{
+		PROFILE_SCOPE("NetworkReceive");
+		m_networkSystem->receive(frameTime);
+	}
 
 	// PHYSICS SECTION: zero or more fixed steps (skipped while paused)
 	{
@@ -131,13 +201,14 @@ void Application::tick() {
 			const int physicsSteps = m_physicsClock.advance(delta);
 			const float fixedStep = m_physicsClock.getStep();
 			for (int step = 0; step < physicsSteps; step++) {
+				m_physicsClock.beginStep();
 				m_processableScripts.forEach([fixedStep](ProcessScriptComponent& s) {
 					s.physicsProcess(fixedStep);
 				});
 				m_physicsServer->step(fixedStep);
 			}
 		}
-		if (m_physicsDebugDraw) {
+		if (m_physicsDebugDraw && m_graphicsPipeline) {
 			Camera* camera = m_graphicsPipeline->getCamera();
 			const WorldVector3 eye = camera ? camera->getWorldPosition() : WorldVector3(0.0);
 			for (PhysicsWorld* world : m_physicsServer->getWorlds()) {
@@ -151,7 +222,7 @@ void Application::tick() {
 	if (EVENT_BUS) EVENT_BUS->dispatchQueued();
 
 	// PROCESS SECTION
-	{
+	if (m_uiManager) {
 		PROFILE_SCOPE("UI");
 		m_uiManager->process(delta);
 	}
@@ -165,6 +236,10 @@ void Application::tick() {
 		m_processableScripts.forEach(
 			[delta](ProcessScriptComponent& s) { s.process(delta); });
 	}
+	{
+		PROFILE_SCOPE("NetworkTransmit");
+		m_networkSystem->transmit(frameTime, m_physicsClock.getSimulationSeconds());
+	}
 	// Before matrices update, so cells activated now draw this frame.
 	WorldStreamer::_updateAll();
 	// After scripts (animation and navigation win over script-written transforms
@@ -174,7 +249,7 @@ void Application::tick() {
 		if (!m_simulationPaused) {
 			m_navServer->step(delta);
 		}
-		if (m_navDebugDraw) {
+		if (m_navDebugDraw && m_graphicsPipeline) {
 			for (NavWorld* world : m_navServer->getWorlds()) {
 				world->debugDraw(m_graphicsPipeline->getDebugDraw(),
 								 m_navDebugSettings);
@@ -204,20 +279,20 @@ void Application::tick() {
 	}
 	// PROCESS SECTION END
 
-	{
+	if (m_graphicsPipeline) {
 		PROFILE_SCOPE("Render");
 		m_graphicsPipeline->setFrameTime(frameTime - m_startTime, delta);
 		m_graphicsPipeline->renderRootScene(m_scene);
 	}
 	m_framesThisSecond++;
-	if (m_fpsWindowStart + 1.0 < platform::now()) {
+	if (!isHeadless() && m_fpsWindowStart + 1.0 < platform::now()) {
 		platform::log(platform::LogLevel::Info,
 					  "FPS: " + std::to_string(m_framesThisSecond));
 		m_framesThisSecond = 0;
 		m_fpsWindowStart = platform::now();
 	}
 	INPUT->tick();
-	{
+	if (m_graphicsPipeline) {
 		PROFILE_SCOPE("Present");
 		Window* window = m_graphicsPipeline->getWindow().get();
 		window->present();
@@ -259,6 +334,8 @@ void Application::deinit() {
 	m_scene = nullptr;
 	m_navServer.reset();
 	m_physicsServer.reset();
+	// Tells the peers goodbye; scripts may still have queued messages above.
+	m_networkSystem.reset();
 	// After the scene: destroyed objects cancel their own animations and
 	// audio, and unsubscribe their event listeners.
 	delete EVENT_BUS;
@@ -268,23 +345,31 @@ void Application::deinit() {
 	delete AUDIO_SYSTEM;
 	AUDIO_SYSTEM = nullptr;
 
-	m_uiManager->deinit();
-	delete m_uiManager;
+	if (m_uiManager) {
+		m_uiManager->deinit();
+		delete m_uiManager;
+		m_uiManager = nullptr;
+	}
 	delete INPUT;
+	INPUT = nullptr;
 #ifdef BIRD_ENABLE_HOT_RELOAD
 	if (RESOURCE_MANAGER) {
 		RESOURCE_MANAGER->disableHotReload();
 	}
 #endif
-	m_graphicsPipeline->cleanUp();
-	delete m_graphicsPipeline;
+	if (m_graphicsPipeline) {
+		m_graphicsPipeline->cleanUp();
+		delete m_graphicsPipeline;
+		m_graphicsPipeline = nullptr;
+	}
+	APPLICATION = nullptr;
 	diag::Logger::get().flush();
 }
 void Application::setCamera(bird::Camera* camera) {
-	m_graphicsPipeline->setCamera(camera);
+	if (m_graphicsPipeline) m_graphicsPipeline->setCamera(camera);
 }
 bird::Camera* Application::getCamera() {
-	return m_graphicsPipeline->getCamera();
+	return m_graphicsPipeline ? m_graphicsPipeline->getCamera() : nullptr;
 }
 
 GraphicsPipeline* Application::getGraphicsPipeline() {

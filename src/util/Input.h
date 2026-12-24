@@ -61,7 +61,8 @@ class Input : public WindowEventListener {
    public:
 	/**
 	 * Creates the input subsystem and subscribes to the window's events.
-	 * @param window Event source; must outlive this object.
+	 * @param window Event source; must outlive this object. Null on a headless
+	 *               server, where every key, button, and action stays inactive.
 	 */
 	explicit Input(Window* window);
 	~Input() override;

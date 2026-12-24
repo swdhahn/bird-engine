@@ -59,3 +59,6 @@ crashes/
 
 # Impostor atlases baked at runtime (debug builds cache them beside models)
 *.impostor.*.bird
+
+# Server keys pinned by `Bird --connect`
+known_servers.txt

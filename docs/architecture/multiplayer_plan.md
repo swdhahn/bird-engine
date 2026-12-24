@@ -4,8 +4,9 @@
 
 - [x] Phase 0: sockets, network simulator, bit packing, quantization
 - [x] Phase 1: post-quantum handshake, encrypted channel, reliable connection
-- [ ] Phase 2: `NetSession`, `NetClock`, and pinned server keys are complete; next are the
-  `FixedStepClock` tick counter, `Application` integration, and the headless `--server` mode
+- [x] Phase 2: `NetSession`, `NetClock`, pinned server keys, the `FixedStepClock` tick counter and
+  time scale, `NetworkSystem` in the frame loop, and the headless `--server` mode. `NetInput` moves
+  to Phase 4, where prediction first consumes it.
 - [ ] Phases 3 to 6
 
 ## Context
@@ -293,9 +294,10 @@ Net.{h,cpp}  script-facing facade (added to BIRD_SCRIPT_HEADERS)
 1. `NetSession` (roles, roster broadcast, graceful leave, timeouts on both sides, loopback peer 0);
    `NetClock` (sequence-matched pings, minimum-RTT filter, tick dilation).
 2. `FixedStepClock`: add a monotonically increasing tick counter and a per-tick scale factor.
-3. `Application`: own an optional `NetSession`; inside the fixed-step loop the order becomes
-   receive, apply inputs, `physicsProcess`, physics step, replicate, flush. Notices are emitted as
-   `net.peer_joined`, `net.peer_left`, `net.connected`, `net.failed` on `EVENT_BUS`.
+3. `Application`: own a `NetSession` through `NetworkSystem`. Receiving and flushing happen once per
+   frame, outside the fixed steps, because a paused simulation must still answer its peers. Inside
+   each step: apply inputs, `physicsProcess`, physics step, replicate. Events are emitted as
+   `net.peer_joined`, `net.peer_left`, `net.connected`, `net.disconnected`, `net.failed`.
 4. Dedicated server: `ApplicationConfig{ bool headless }` that skips pipeline, UI, and audio;
    `Bird --server server.json` plus `--connect host:port`, with a small validated flag parser in
    `main.cpp`. `NetInput` sampled once per simulation tick from `Input` actions.

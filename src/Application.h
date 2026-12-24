@@ -6,6 +6,7 @@
 #define BIRD_APPLICATION_H
 
 #include <algorithm>
+#include <atomic>
 #include <functional>
 #include <vector>
 
@@ -29,6 +30,9 @@ namespace bird {
 
 class UIManager;
 class AudioSystem;
+class NetSession;
+class NetworkSystem;
+struct ApplicationConfig;
 
 /**
  * Central engine orchestrator.
@@ -41,6 +45,11 @@ class AudioSystem;
 class Application {
    public:
 	Application();
+	/**
+	 * @param config Headless mode and an initial network session.
+	 * @throws std::invalid_argument when the config both hosts and joins.
+	 */
+	BIRD_NO_EXPORT explicit Application(ApplicationConfig config);
 	~Application();
 
 	/**
@@ -71,9 +80,19 @@ class Application {
 	void deinit();
 
 	/**
-	 * Runs tick() until the window asks to close, then calls deinit().
+	 * Runs tick() until the window asks to close or requestQuit() is called,
+	 * then calls deinit(). A headless application sleeps between fixed steps.
 	 */
 	void run();
+
+	/** Ends run() after the current frame. Safe from any thread and from signal handlers. */
+	void requestQuit() { m_quitRequested = true; }
+
+	/** True without a window, renderer, or UI, as on a dedicated server. */
+	bool isHeadless() const;
+
+	/** The multiplayer session; offline until it hosts or joins. Valid after start(). */
+	BIRD_NO_EXPORT NetSession& getNetSession();
 
 	/**
 	 * Advances the engine by exactly one frame. run() calls this in a loop
@@ -83,10 +102,12 @@ class Application {
 	 * Each frame:
 	 * 1. Computes delta time from the platform clock.
 	 * 2. Updates camera matrices if dirty.
-	 * 3. Steps physics at its fixed rate.
+	 * 3. Receives network messages, even while the simulation is paused, then
+	 *    steps physics at its fixed rate.
 	 * 4. Dispatches queued events on EVENT_BUS.
 	 * 5. Ticks UIManager layout, animations, and modals.
 	 * 6. Calls process(delta) on all registered ProcessScript instances.
+	 *    Queued network messages leave afterwards.
 	 * 7. Recomputes the matrix of every object whose transform changed.
 	 * 8. Renders the active scene and overlays UI via the graphics pipeline.
 	 * 9. Ticks input, presents the frame, and polls platform window events.
@@ -121,6 +142,7 @@ class Application {
 	void setCamera(Camera* camera);
 	Camera* getCamera();
 
+	/** @return The renderer, or nullptr when headless; likewise the camera and UI. */
 	GraphicsPipeline* getGraphicsPipeline();
 	/**
 	 * Renderer counters of the last completed frame plus its duration:
@@ -185,8 +207,17 @@ class Application {
 	/** Propagates a window size change to the renderer, camera and UI. */
 	void handleResize();
 
-	GraphicsPipeline* m_graphicsPipeline;
-	UIManager* m_uiManager;
+	bool shouldQuit() const;
+	/** Sleeps until the next fixed step is due. */
+	void waitForNextStep() const;
+	/** Hosts or joins the session named by the configuration. */
+	void openConfiguredSession();
+
+	_own<ApplicationConfig> m_config;
+	std::atomic<bool> m_quitRequested{false};
+	GraphicsPipeline* m_graphicsPipeline = nullptr;	 // null when headless
+	UIManager* m_uiManager = nullptr;				 // null when headless
+	_own<NetworkSystem> m_networkSystem;
 	_own<PhysicsServer> m_physicsServer;
 	_own<NavServer> m_navServer;
 	FixedStepClock m_physicsClock;
@@ -196,7 +227,7 @@ class Application {
 	PhysicsDebugSettings m_physicsDebugSettings;
 	bool m_navDebugDraw = false;
 	NavDebugSettings m_navDebugSettings;
-	Scene* m_scene;
+	Scene* m_scene = nullptr;
 	std::function<void(float)> m_editorTickCallback;
 
 	/** Tolerates scripts adding or removing scripts (their own included) mid-loop. */

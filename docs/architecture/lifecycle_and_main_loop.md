@@ -61,6 +61,7 @@ flowchart TD
    Calculated as `delta = platform::now() - lastFrameTime` from a monotonic clock. Delta time is passed to UI timers and all `ProcessScript::process(delta)` callbacks to ensure framerate-independent physics and animations.
 2. **Fixed-Step Physics**:
    A `FixedStepClock` (default 1/60 s) turns the frame delta into zero or more whole steps. Long frames are clamped to 0.25 s and at most 8 steps run per frame; older backlog is dropped, so a slow machine slows the simulation instead of spiralling. Each step first calls `ProcessScript::physicsProcess(fixedDelta)` on every registered script, then `PhysicsServer::step()`, which steps every scene's `PhysicsWorld` (see [Physics](physics.md)). Input is ticked once per frame, outside the physics loop.
+   `NetworkSystem` receives network messages before these steps and sends queued ones after the scripts, in every frame, so a paused game keeps its connections.
 3. **Transform Dirty Checking (`processScene`)**:
    Instead of re-computing matrix transformations every time an object moves, `WorldObject` flags `m_needsMatrixUpdate = true`. During `processScene()`, only objects whose position, rotation, or scale changed will recalculate their 4x4 matrix:
    ```cpp
@@ -95,6 +96,19 @@ cmake -B build-headless -DBIRD_PLATFORM=HEADLESS -DBIRD_GL_PROFILE=ES
 cmake --build build-headless --target Bird
 BIRD_CAPTURE=frame.ppm BIRD_CAPTURE_FRAME=60 ./build-headless/Bird test/build/libBird_test
 ```
+
+### Dedicated Servers
+
+`ApplicationConfig::headless` starts any build without a window, renderer, UI, or audio device; unlike `BIRD_PLATFORM=HEADLESS`, no graphics driver is needed. `getGraphicsPipeline()`, `getCamera()`, and `getUIManager()` then return null, so a game that supports servers checks `isHeadless()` first. Meshes still load for physics and navigation. `run()` sleeps between fixed steps, and `requestQuit()`, Ctrl+C, or SIGTERM ends the loop.
+
+```bash
+Bird mygame --server server.json                      # host without graphics
+Bird mygame --connect play.example:7777 --name Ada    # join; keys are pinned in known_servers.txt
+```
+
+Set `identityFile` in `server.json`. Without one, every start creates a new key, and returning players are refused with "server identity changed".
+
+Session events arrive on `EVENT_BUS`: `net.connected`, `net.disconnected`, `net.failed`, `net.peer_joined`, and `net.peer_left`. Game code reaches the session through `Application::getNetSession()`.
 
 ---
 

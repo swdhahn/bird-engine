@@ -84,11 +84,11 @@ std::string Action::getName() {
 }
 
 Input::Input(Window* window) : m_window(window) {
-	m_window->setEventListener(this);
+	if (m_window) m_window->setEventListener(this);
 }
 
 Input::~Input() {
-	m_window->setEventListener(nullptr);
+	if (m_window) m_window->setEventListener(nullptr);
 }
 
 void Input::addAction(Action action) {
@@ -172,6 +172,7 @@ void Input::tick() {
 }
 
 void Input::setMouseMode(int cursorMode) {
+	if (!m_window) return;
 	switch (cursorMode) {
 		case CURSOR_HIDDEN:
 			m_window->setCursorMode(CursorMode::Hidden);
@@ -186,7 +187,7 @@ void Input::setMouseMode(int cursorMode) {
 }
 
 void Input::setMouseCaptured(bool captured) {
-	if (captured == m_captured) return;
+	if (!m_window || captured == m_captured) return;
 	m_captured = captured;
 	m_resetDelta = true;
 	m_window->setCursorMode(captured ? CursorMode::Disabled
@@ -198,7 +199,7 @@ void Input::setMouseCaptured(bool captured) {
 }
 
 void Input::setMouseRawMotion(bool rawMotion) {
-	if (!m_window->setRawMouseMotion(rawMotion)) {
+	if (m_window && !m_window->setRawMouseMotion(rawMotion)) {
 		std::cerr << "Raw Motion is not supported on this device" << std::endl;
 	}
 }

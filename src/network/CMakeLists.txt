@@ -2,6 +2,8 @@
 add_library(
   network OBJECT
   NetErrors.h
+  NetworkSystem.h
+  NetworkSystem.cpp
   socket/NetEndpoint.h
   socket/NetSocket.h
   socket/UdpSocket.h

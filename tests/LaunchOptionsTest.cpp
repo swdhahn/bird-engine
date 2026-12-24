@@ -1,0 +1,56 @@
+#include <gtest/gtest.h>
+
+#include <stdexcept>
+
+#include "LaunchOptions.h"
+
+using bird::LaunchOptions;
+
+TEST(LaunchOptions, KeepsThePositionalForm) {
+	const LaunchOptions options = LaunchOptions::parse({"game", "resources/"});
+	EXPECT_EQ(options.application, "game");
+	EXPECT_EQ(options.resourceDirectory, "resources/");
+	EXPECT_FALSE(options.serverSettingsFile);
+	EXPECT_FALSE(options.join);
+}
+
+TEST(LaunchOptions, ReadsServerAndClientModes) {
+	const LaunchOptions server = LaunchOptions::parse({"--server", "server.json", "game"});
+	EXPECT_EQ(server.application, "game");
+	EXPECT_EQ(server.serverSettingsFile, "server.json");
+
+	const LaunchOptions client = LaunchOptions::parse(
+			{"game", "--connect", "play.example:9000", "--name", "Ada", "--game-id", "arena"});
+	ASSERT_TRUE(client.join);
+	EXPECT_EQ(client.join->host, "play.example");
+	EXPECT_EQ(client.join->port, 9000);
+	EXPECT_EQ(client.join->playerName, "Ada");
+	EXPECT_EQ(client.join->gameId, "arena");
+	EXPECT_FALSE(client.join->knownServersFile.empty());
+}
+
+TEST(LaunchOptions, ReadsEveryAddressForm) {
+	const auto address = [](const std::string& text) {
+		const LaunchOptions options = LaunchOptions::parse({"game", "--connect", text});
+		return options.join->host + "|" + std::to_string(options.join->port);
+	};
+	EXPECT_EQ(address("localhost"), "localhost|7777");
+	EXPECT_EQ(address("127.0.0.1:80"), "127.0.0.1|80");
+	EXPECT_EQ(address("::1"), "::1|7777");
+	EXPECT_EQ(address("[::1]"), "::1|7777");
+	EXPECT_EQ(address("[::1]:80"), "::1|80");
+}
+
+TEST(LaunchOptions, RejectsMistakes) {
+	const std::vector<std::vector<std::string>> mistakes = {{}, {"game", "--sever", "x"},
+			{"game", "--server"}, {"game", "--connect", ""}, {"a", "b", "c"},
+			{"game", "--connect", "host:"}, {"game", "--connect", "host:0"},
+			{"game", "--connect", "host:65536"}, {"game", "--connect", "host:8x"},
+			{"game", "--connect", ":80"}, {"game", "--connect", "[::1"},
+			{"game", "--connect", "[::1]80"}, {"game", "--name", "Ada"},
+			{"game", "--server", "s.json", "--connect", "host"}};
+	for (const auto& arguments : mistakes) {
+		EXPECT_THROW(LaunchOptions::parse(arguments), std::invalid_argument)
+				<< (arguments.empty() ? "no arguments" : arguments.back());
+	}
+}

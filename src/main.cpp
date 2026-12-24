@@ -1,6 +1,13 @@
+#include <atomic>
+#include <csignal>
 #include <iostream>
+#include <stdexcept>
+#include <string>
+#include <vector>
 
 #include "Application.h"
+#include "ApplicationConfig.h"
+#include "LaunchOptions.h"
 #include "diagnostics/CrashHandler.h"
 #include "diagnostics/Logger.h"
 #include "scene/Scene.h"
@@ -96,16 +103,56 @@ static bool hasSuffix(const std::string& str, const std::string& suffix) {
 		   str.compare(str.size() - suffix.size(), suffix.size(), suffix) == 0;
 }
 
-int main(int argc, char** argv) {
-	if (argc < 2) {
-		std::cerr << "Usage: Bird <app_library | script.dart | script.dill> "
-					 "[resource_directory]"
-				  << std::endl;
-		exit(1);
+namespace {
+
+std::atomic<bird::Application*> runningServer{nullptr};
+
+void stopServer(int) {
+	if (bird::Application* server = runningServer.load()) server->requestQuit();
+}
+
+/** Lets Ctrl+C and service managers end a dedicated server cleanly. */
+class ServerSignalScope {
+   public:
+	explicit ServerSignalScope(bird::Application& app) {
+		if (!app.isHeadless()) return;
+		runningServer = &app;
+		std::signal(SIGINT, stopServer);
+		std::signal(SIGTERM, stopServer);
 	}
-	std::string directory_path("");
-	if (argc > 2) directory_path = std::string(argv[2]);
-	std::string inputPath(argv[1]);
+	~ServerSignalScope() {
+		runningServer = nullptr;
+	}
+	ServerSignalScope(const ServerSignalScope&) = delete;
+	ServerSignalScope& operator=(const ServerSignalScope&) = delete;
+};
+
+bird::ApplicationConfig configure(const bird::LaunchOptions& options) {
+	bird::ApplicationConfig config;
+	config.join = options.join;
+	if (options.serverSettingsFile) {
+		config.server = bird::ServerSettings::loadFile(*options.serverSettingsFile);
+		config.server->dedicated = true;
+		config.headless = true;
+	}
+	return config;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+	bird::LaunchOptions options;
+	bird::ApplicationConfig config;
+	try {
+		options = bird::LaunchOptions::parse(std::vector<std::string>(argv + 1, argv + argc));
+		config = configure(options);
+	} catch (const std::exception& e) {
+		std::cerr << "Bird: " << e.what() << std::endl
+				  << bird::LaunchOptions::usage() << std::endl;
+		return EXIT_FAILURE;
+	}
+	const std::string& directory_path = options.resourceDirectory;
+	const std::string& inputPath = options.application;
 
 	bird::diag::LoggerConfig logConfig;
 	logConfig.logFilePath = "logs/bird.log";
@@ -127,7 +174,8 @@ int main(int argc, char** argv) {
 		}
 
 		auto* dartScript = new bird::DartAppScript(&dartRuntime);
-		bird::Application app;
+		bird::Application app(config);
+		const ServerSignalScope signals(app);
 		bird::ResourceManager::RESOURCE_PATH = directory_path;
 
 		try {
@@ -168,7 +216,8 @@ int main(int argc, char** argv) {
 	}
 	bird::Script<bird::Scene>* script = app_entry();
 
-	bird::Application app;
+	bird::Application app(config);
+	const ServerSignalScope signals(app);
 	bird::ResourceManager::RESOURCE_PATH = directory_path;
 
 	try {

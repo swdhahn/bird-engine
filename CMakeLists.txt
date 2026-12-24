@@ -117,6 +117,9 @@ set(BIRD_FILES
     src/util/Input.h
     src/Application.cpp
     src/Application.h
+    src/ApplicationConfig.h
+    src/LaunchOptions.cpp
+    src/LaunchOptions.h
     src/util/ResourceManager.cpp
     src/util/ResourceManager.h
     src/util/Utf8.cpp
