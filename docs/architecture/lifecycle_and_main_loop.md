@@ -106,7 +106,9 @@ Bird mygame --server server.json                      # host without graphics
 Bird mygame --connect play.example:7777 --name Ada    # join; keys are pinned in known_servers.txt
 ```
 
-Set `identityFile` in `server.json`. Without one, every start creates a new key, and returning players are refused with "server identity changed".
+The server keeps its private key beside its settings, so `server.json` creates `server.key`; `identityFile` chooses another place. Back that file up and never share it: whoever holds it can impersonate the server, and without it returning players are refused with "server identity changed". A game that hosts by calling `NetSession::host()` must set `identityFile` itself.
+
+For a server with a password, add `--ask-password`, which prompts without displaying the input, or `--password-file secret.txt`, whose first line is the password. On Linux and macOS that file must be accessible to its owner only. No option accepts the password itself, because other programs can read command lines.
 
 Session events arrive on `EVENT_BUS`: `net.connected`, `net.disconnected`, `net.failed`, `net.peer_joined`, and `net.peer_left`. Game code reaches the session through `Application::getNetSession()`.
 

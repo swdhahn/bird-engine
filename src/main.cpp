@@ -3,11 +3,13 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "Application.h"
 #include "ApplicationConfig.h"
 #include "LaunchOptions.h"
+#include "PasswordInput.h"
 #include "diagnostics/CrashHandler.h"
 #include "diagnostics/Logger.h"
 #include "scene/Scene.h"
@@ -130,6 +132,11 @@ class ServerSignalScope {
 bird::ApplicationConfig configure(const bird::LaunchOptions& options) {
 	bird::ApplicationConfig config;
 	config.join = options.join;
+	if (options.passwordFile) {
+		config.join->password = bird::readPasswordFile(*options.passwordFile);
+	} else if (options.askPassword) {
+		config.join->password = bird::promptPassword("Password for " + config.join->host + ": ");
+	}
 	if (options.serverSettingsFile) {
 		config.server = bird::ServerSettings::loadFile(*options.serverSettingsFile);
 		config.server->dedicated = true;
@@ -174,7 +181,7 @@ int main(int argc, char** argv) {
 		}
 
 		auto* dartScript = new bird::DartAppScript(&dartRuntime);
-		bird::Application app(config);
+		bird::Application app(std::move(config));
 		const ServerSignalScope signals(app);
 		bird::ResourceManager::RESOURCE_PATH = directory_path;
 
@@ -216,7 +223,7 @@ int main(int argc, char** argv) {
 	}
 	bird::Script<bird::Scene>* script = app_entry();
 
-	bird::Application app(config);
+	bird::Application app(std::move(config));
 	const ServerSignalScope signals(app);
 	bird::ResourceManager::RESOURCE_PATH = directory_path;
 

@@ -27,6 +27,15 @@ TEST(LaunchOptions, ReadsServerAndClientModes) {
 	EXPECT_EQ(client.join->playerName, "Ada");
 	EXPECT_EQ(client.join->gameId, "arena");
 	EXPECT_FALSE(client.join->knownServersFile.empty());
+	EXPECT_FALSE(client.askPassword);
+	EXPECT_FALSE(client.passwordFile);
+}
+
+TEST(LaunchOptions, ReadsPasswordSources) {
+	EXPECT_TRUE(LaunchOptions::parse({"--ask-password", "game", "--connect", "host"}).askPassword);
+	EXPECT_EQ(LaunchOptions::parse({"game", "--connect", "host", "--password-file", "p.txt"})
+					  .passwordFile,
+			"p.txt");
 }
 
 TEST(LaunchOptions, ReadsEveryAddressForm) {
@@ -48,7 +57,11 @@ TEST(LaunchOptions, RejectsMistakes) {
 			{"game", "--connect", "host:65536"}, {"game", "--connect", "host:8x"},
 			{"game", "--connect", ":80"}, {"game", "--connect", "[::1"},
 			{"game", "--connect", "[::1]80"}, {"game", "--name", "Ada"},
-			{"game", "--server", "s.json", "--connect", "host"}};
+			{"game", "--server", "s.json", "--connect", "host"}, {"game", "--ask-password"},
+			{"game", "--password-file", "p.txt"},
+			{"game", "--connect", "host", "--password-file"},
+			{"game", "--connect", "host", "--password", "secret"},
+			{"game", "--connect", "host", "--ask-password", "--password-file", "p.txt"}};
 	for (const auto& arguments : mistakes) {
 		EXPECT_THROW(LaunchOptions::parse(arguments), std::invalid_argument)
 				<< (arguments.empty() ? "no arguments" : arguments.back());

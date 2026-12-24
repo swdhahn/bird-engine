@@ -1,5 +1,6 @@
 #include "ServerSettings.h"
 
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <stdexcept>
@@ -116,7 +117,11 @@ ServerSettings ServerSettings::loadFile(const std::string& path) {
 	if (!input) throw std::runtime_error("ServerSettings: cannot read " + path);
 	std::ostringstream buffer;
 	buffer << input.rdbuf();
-	return fromJson(buffer.str());
+	ServerSettings settings = fromJson(buffer.str());
+	if (settings.identityFile.empty()) {
+		settings.identityFile = std::filesystem::path(path).replace_extension(".key").string();
+	}
+	return settings;
 }
 
 void ServerSettings::saveFile(const std::string& path) const {

@@ -15,6 +15,7 @@ add_library(
   crypto/ReplayWindow.h
   crypto/NetCrypto.h
   crypto/NetCrypto.cpp
+  crypto/SecretString.h
   crypto/Sodium.h
   crypto/Handshake.h
   crypto/Handshake.cpp

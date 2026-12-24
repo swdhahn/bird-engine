@@ -64,6 +64,14 @@ void sendUnreliable(NetConnection& connection, const ByteWriter& writer) {
 	connection.sendUnreliable(writer.data().data(), writer.data().size());
 }
 
+bool readSecret(ByteReader& reader, SecretString& out) {
+	std::string text;
+	const bool valid = reader.str16(text);
+	out = text;
+	wipeMemory(text.data(), text.size());
+	return valid;
+}
+
 uint64_t bitsOf(double value) {
 	uint64_t bits = 0;
 	std::memcpy(&bits, &value, sizeof(bits));
@@ -114,17 +122,17 @@ std::future<NetEndpoint> resolveLater(const std::string& host, uint16_t port) {
  * Verifies on a detached worker. Unlike the future of std::async, this one
  * does not block when discarded, so closing a session never waits for Argon2id.
  */
-std::future<bool> verifyLater(std::string hash, std::string password) {
+std::future<bool> verifyLater(std::string hash, SecretString password) {
 	std::promise<bool> promise;
 	std::future<bool> future = promise.get_future();
 	std::thread([hash = std::move(hash), password = std::move(password),
 						promise = std::move(promise)]() mutable {
 		try {
-			const bool correct = verifyPassword(hash, password);
-			wipeMemory(password.data(), password.size());
+			const bool correct = verifyPassword(hash, password.text());
+			password.clear();
 			promise.set_value(correct);
 		} catch (...) {
-			wipeMemory(password.data(), password.size());
+			password.clear();
 			promise.set_exception(std::current_exception());
 		}
 	}).detach();
@@ -330,6 +338,7 @@ void NetSession::dispatchOnHost(Peer& peer, uint8_t kind, NetChannel channel, co
 	}
 	if (kind == static_cast<uint8_t>(Envelope::Disconnect)) {
 		announceDeparture(peer, "left");
+		peer.password.clear();
 		peer.state = PeerState::Closing;
 		peer.deadline = nowSeconds;	 // nothing more to say; remove at the end of this poll
 		return;
@@ -352,8 +361,9 @@ void NetSession::dispatchOnHost(Peer& peer, uint8_t kind, NetChannel channel, co
 
 void NetSession::receiveLogin(Peer& peer, const uint8_t* data, size_t size, double nowSeconds) {
 	ByteReader reader(data, size);
+	SecretString password;
 	std::string gameId;
-	if (size > kMaxLoginBytes || !reader.str16(peer.name) || !reader.str16(peer.password) ||
+	if (size > kMaxLoginBytes || !reader.str16(peer.name) || !readSecret(reader, password) ||
 			!reader.str16(gameId) || !reader.exhausted() || !validName(peer.name)) {
 		beginClosing(peer, "invalid login", nowSeconds);
 		return;
@@ -366,6 +376,7 @@ void NetSession::receiveLogin(Peer& peer, const uint8_t* data, size_t size, doub
 		admit(peer, nowSeconds);
 		return;
 	}
+	peer.password = std::move(password);
 	peer.state = PeerState::AwaitingPassword;
 }
 
@@ -566,15 +577,15 @@ void NetSession::finishHandshake(double nowSeconds) {
 	Peer& server = addPeer(kHostPeerId, m_serverEndpoint, m_clientHandshake->keys(), nowSeconds);
 	m_clientHandshake.reset();
 	ByteWriter login = beginMessage(Envelope::Login);
+	// In one piece: growing would leave a copy of the password on the heap.
+	login.reserve(7 + m_join.playerName.size() + m_join.password.text().size() +
+				  m_join.gameId.size());
 	login.str16(m_join.playerName);
-	login.str16(m_join.password);
+	login.str16(m_join.password.text());
 	login.str16(m_join.gameId);
 	sendReliable(*server.connection, login);
-	wipeJoinPassword();
-}
-
-void NetSession::wipeJoinPassword() {
-	wipeMemory(m_join.password.data(), m_join.password.size());
+	std::vector<uint8_t> bytes = login.take();
+	wipeMemory(bytes.data(), bytes.size());
 	m_join.password.clear();
 }
 
@@ -645,6 +656,7 @@ void NetSession::kick(uint32_t peerId, const std::string& reason) {
 
 void NetSession::beginClosing(Peer& peer, const std::string& reason, double nowSeconds) {
 	announceDeparture(peer, reason);
+	peer.password.clear();
 	peer.state = PeerState::Closing;
 	peer.deadline = nowSeconds + kClosingSeconds;
 	ByteWriter farewell = beginMessage(Envelope::Disconnect);
@@ -719,7 +731,7 @@ void NetSession::endClientSession(const std::string& reason) {
 }
 
 void NetSession::reset() {
-	wipeJoinPassword();	 // a join that fails early never sent it
+	m_join.password.clear();  // a join that fails early never sent it
 	m_peers.clear();
 	m_peerByEndpoint.clear();
 	m_roster.clear();

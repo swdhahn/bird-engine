@@ -59,7 +59,7 @@ class ServerIdentity {
 
 	/**
 	 * Loads the identity stored at `path`, creating the file on first use. New
-	 * files are readable by the owner only on POSIX systems.
+	 * files are accessible to the owner only; on Windows, also to administrators.
 	 * @throws NetCryptoError when the file is malformed or cannot be accessed.
 	 */
 	static ServerIdentity loadOrCreate(const std::string& path);

@@ -152,8 +152,7 @@ void Application::openConfiguredSession() {
 						session.serverFingerprint());
 	} else if (m_config->join) {
 		session.join(*m_config->join);
-		// The session wipes its own copy of the password; keep none here.
-		wipeMemory(m_config->join->password.data(), m_config->join->password.size());
+		// Destroying the settings wipes their copy of the password.
 		m_config->join.reset();
 	}
 }

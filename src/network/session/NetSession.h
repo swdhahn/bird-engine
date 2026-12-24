@@ -13,6 +13,7 @@
 
 #include "../connection/NetConnection.h"
 #include "../crypto/Handshake.h"
+#include "../crypto/SecretString.h"
 #include "../socket/NetSocket.h"
 #include "KnownServers.h"
 #include "NetClock.h"
@@ -31,7 +32,7 @@ struct JoinSettings {
 	std::string host;
 	uint16_t port = 7777;
 	std::string playerName = "Player";
-	std::string password;
+	SecretString password;
 	/** Must equal the server's ServerSettings::gameId. */
 	std::string gameId;
 	/** Fingerprint from an invitation. Empty trusts the key pinned on an earlier visit. */
@@ -205,7 +206,8 @@ class NetSession {
 		std::unique_ptr<NetConnection> connection;
 		PeerState state = PeerState::AwaitingLogin;
 		std::string name;
-		std::string password;
+		/** Held only until its verification begins. */
+		SecretString password;
 		/** Decided fates not yet taken. */
 		std::vector<NetConnection::Outcome> gameOutcomes;
 		std::vector<NetConnection::Outcome> replicationOutcomes;
@@ -250,7 +252,6 @@ class NetSession {
 	void endClientSession(const std::string& reason);
 	void sendFarewells();
 	void reset();
-	void wipeJoinPassword();
 
 	std::unique_ptr<NetSocket> m_ownedSocket;
 	NetSocket* m_injectedSocket = nullptr;

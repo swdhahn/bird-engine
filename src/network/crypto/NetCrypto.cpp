@@ -8,7 +8,13 @@
 #include "../NetErrors.h"
 #include "Sodium.h"
 
-#if !defined(_WIN32)
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+// After windows.h, which it requires.
+#include <sddl.h>
+#else
 #include <fcntl.h>
 #include <unistd.h>
 
@@ -55,11 +61,30 @@ bool fromHex(const std::string& text, uint8_t* out, size_t size) {
  */
 bool createPrivateFile(const std::string& path, const std::string& text) {
 #if defined(_WIN32)
-	if (std::ifstream(path).good()) return false;
-	std::ofstream output(path, std::ios::binary);
-	output << text;
-	output.close();
-	if (!output) throw NetCryptoError("ServerIdentity: cannot write " + path);
+	// Grants access to the owner, administrators, and the system, and
+	// inherits nothing from the folder.
+	PSECURITY_DESCRIPTOR descriptor = nullptr;
+	if (!ConvertStringSecurityDescriptorToSecurityDescriptorA(
+				"D:P(A;;FA;;;OW)(A;;FA;;;BA)(A;;FA;;;SY)", SDDL_REVISION_1, &descriptor, nullptr)) {
+		throw NetCryptoError("ServerIdentity: cannot protect " + path);
+	}
+	SECURITY_ATTRIBUTES attributes{sizeof(attributes), descriptor, FALSE};
+	const HANDLE file = CreateFileA(path.c_str(), GENERIC_WRITE, 0, &attributes, CREATE_NEW,
+			FILE_ATTRIBUTE_NORMAL, nullptr);
+	const DWORD error = GetLastError();
+	LocalFree(descriptor);
+	if (file == INVALID_HANDLE_VALUE) {
+		if (error == ERROR_FILE_EXISTS) return false;
+		throw NetCryptoError("ServerIdentity: cannot create " + path);
+	}
+	DWORD written = 0;
+	const bool stored =
+			WriteFile(file, text.data(), static_cast<DWORD>(text.size()), &written, nullptr) &&
+			written == text.size();
+	if (!CloseHandle(file) || !stored) {
+		DeleteFileA(path.c_str());
+		throw NetCryptoError("ServerIdentity: cannot write " + path);
+	}
 	return true;
 #else
 	const int file = ::open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);

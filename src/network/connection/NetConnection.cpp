@@ -80,17 +80,17 @@ void NetConnection::sendReliable(const uint8_t* data, size_t size) {
 bool NetConnection::receive(
 		const uint8_t* packet, size_t size, double nowSeconds, const MessageHandler& handler) {
 	if (!m_failure.empty()) return false;
-	uint8_t payload[kPayloadBytes];
+	SecretBytes<kPayloadBytes> payload;
 	size_t payloadSize = 0;
 	uint64_t counter = 0;
-	if (!m_channel.open(packet, size, payload, sizeof(payload), payloadSize, counter)) {
+	if (!m_channel.open(packet, size, payload.data(), payload.size(), payloadSize, counter)) {
 		return false;
 	}
 	m_lastReceived = nowSeconds;
 	m_totals.packetsReceived++;
 	m_totals.bytesReceived += size;
 
-	BitReader reader(payload, payloadSize);
+	BitReader reader(payload.data(), payloadSize);
 	uint32_t ack = 0;
 	uint32_t ackBits = 0;
 	uint32_t delayMs = 0;
@@ -261,8 +261,8 @@ void NetConnection::flush(double nowSeconds) {
 }
 
 bool NetConnection::sendPacket(double nowSeconds, bool allowMessages) {
-	uint8_t payload[kPayloadBytes];
-	BitWriter writer(payload, sizeof(payload));
+	SecretBytes<kPayloadBytes> payload;
+	BitWriter writer(payload.data(), payload.size());
 	const double delayMs = (nowSeconds - m_highestReceivedAt) * 1000.0;
 	writer.bits(static_cast<uint32_t>(m_highestReceived & 0xffffu), 16);
 	writer.bits(m_receivedBits, 32);
@@ -307,7 +307,7 @@ bool NetConnection::sendPacket(double nowSeconds, bool allowMessages) {
 	uint8_t datagram[kNetMaxDatagram];
 	uint64_t counter = 0;
 	const size_t size =
-			m_channel.seal(payload, writer.byteCount(), datagram, sizeof(datagram), counter);
+			m_channel.seal(payload.data(), writer.byteCount(), datagram, sizeof(datagram), counter);
 	m_lastSent = counter;
 	if (eliciting) {
 		SentPacket& slot = m_history[counter % kPacketHistory];
@@ -342,11 +342,13 @@ bool NetConnection::acceptChunk(uint16_t wireId, bool last, const uint8_t* data,
 		if (!next.present) return true;
 		if (m_assembly.size() + next.bytes.size() > kMaxReliable) return false;
 		m_assembly.insert(m_assembly.end(), next.bytes.begin(), next.bytes.end());
+		wipeMemory(next.bytes.data(), next.bytes.size());
 		const bool complete = next.last;
 		next.present = false;
 		m_nextIncoming++;
 		if (complete) {
 			handler(NetChannel::Reliable, m_assembly.data(), m_assembly.size());
+			wipeMemory(m_assembly.data(), m_assembly.size());
 			m_assembly.clear();
 		}
 	}

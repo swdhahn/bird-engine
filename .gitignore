@@ -62,3 +62,6 @@ crashes/
 
 # Server keys pinned by `Bird --connect`
 known_servers.txt
+
+# Private keys of servers, created beside their settings files
+*.key

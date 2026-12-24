@@ -43,7 +43,8 @@ void parseAddress(const std::string& text, JoinSettings& join) {
 
 const char* LaunchOptions::usage() {
 	return "Usage: Bird <app_library | script.dart | script.dill> [resource_directory] "
-		   "[--server settings.json | --connect host[:port] [--name player] [--game-id id]]";
+		   "[--server settings.json | --connect host[:port] [--name player] [--game-id id] "
+		   "[--ask-password | --password-file file]]";
 }
 
 LaunchOptions LaunchOptions::parse(const std::vector<std::string>& arguments) {
@@ -59,8 +60,13 @@ LaunchOptions LaunchOptions::parse(const std::vector<std::string>& arguments) {
 			positional.push_back(argument);
 			continue;
 		}
+		if (argument == "--ask-password") {
+			options.askPassword = true;
+			continue;
+		}
 		const bool known = argument == "--server" || argument == "--connect" ||
-						   argument == "--name" || argument == "--game-id";
+						   argument == "--name" || argument == "--game-id" ||
+						   argument == "--password-file";
 		if (!known) throw std::invalid_argument("unknown option " + argument);
 		if (index + 1 == arguments.size() || arguments[index + 1].empty()) {
 			throw std::invalid_argument(argument + " needs a value");
@@ -71,6 +77,8 @@ LaunchOptions LaunchOptions::parse(const std::vector<std::string>& arguments) {
 		} else if (argument == "--connect") {
 			parseAddress(value, join);
 			connect = true;
+		} else if (argument == "--password-file") {
+			options.passwordFile = value;
 		} else {
 			(argument == "--name" ? join.playerName : join.gameId) = value;
 			describesPlayer = true;
@@ -85,6 +93,12 @@ LaunchOptions LaunchOptions::parse(const std::vector<std::string>& arguments) {
 	}
 	if (describesPlayer && !connect) {
 		throw std::invalid_argument("--name and --game-id require --connect");
+	}
+	if ((options.askPassword || options.passwordFile) && !connect) {
+		throw std::invalid_argument("--ask-password and --password-file require --connect");
+	}
+	if (options.askPassword && options.passwordFile) {
+		throw std::invalid_argument("--ask-password and --password-file exclude each other");
 	}
 	options.application = positional[0];
 	if (positional.size() == 2) options.resourceDirectory = positional[1];

@@ -25,7 +25,11 @@ struct ServerSettings {
 	std::string scene;
 	/** Argon2id hash; empty admits everyone. Set through setPassword(). */
 	std::string passwordHash;
-	/** Server key file, created on first use. Empty generates a throwaway key. */
+	/**
+	 * Server key file, created on first use. Empty generates a throwaway key,
+	 * so clients that pinned it refuse the next session. loadFile() never
+	 * leaves this empty.
+	 */
 	std::string identityFile;
 	/** Clients built for another game or version are refused. */
 	std::string gameId;
@@ -44,7 +48,8 @@ struct ServerSettings {
 	std::string toJson() const;
 
 	/**
-	 * Reads a settings file.
+	 * Reads a settings file. Without an `identityFile`, the key is kept beside
+	 * the settings: `server.json` uses `server.key`.
 	 * @throws std::runtime_error when the file cannot be read.
 	 * @throws std::invalid_argument when the document is invalid.
 	 */

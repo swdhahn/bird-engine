@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "../crypto/NetCrypto.h"
+#include "../crypto/SecretString.h"
 #include "../socket/NetSocket.h"
 
 namespace bird {
@@ -134,8 +135,9 @@ class NetConnection {
 	static constexpr size_t kMaxChunksPerPacket = 16;
 	static constexpr size_t kMaxTagsPerPacket = 16;
 
+	// Payloads may carry passwords, so their buffers wipe themselves.
 	struct Chunk {
-		std::vector<uint8_t> bytes;
+		SecretBuffer bytes;
 		bool last = false;
 		bool inFlight = false;
 		bool acknowledged = false;
@@ -153,7 +155,7 @@ class NetConnection {
 		uint8_t tagCount = 0;
 	};
 	struct IncomingChunk {
-		std::vector<uint8_t> bytes;
+		SecretBuffer bytes;
 		bool last = false;
 		bool present = false;
 	};
@@ -196,7 +198,7 @@ class NetConnection {
 	unsigned m_unacknowledged = 0;
 	std::vector<IncomingChunk> m_incoming;
 	uint64_t m_nextIncoming = 0;
-	std::vector<uint8_t> m_assembly;
+	SecretBuffer m_assembly;
 
 	// Estimation
 	bool m_hasRtt = false;
