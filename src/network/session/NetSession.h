@@ -1,0 +1,258 @@
+#ifndef BIRD_NETWORK_SESSION_NETSESSION_H
+#define BIRD_NETWORK_SESSION_NETSESSION_H
+
+#include <cstdint>
+#include <functional>
+#include <future>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#include "../connection/NetConnection.h"
+#include "../crypto/Handshake.h"
+#include "../socket/NetSocket.h"
+#include "KnownServers.h"
+#include "NetClock.h"
+#include "ServerSettings.h"
+
+namespace bird {
+
+enum class NetRole { Offline, Client, Host };
+
+/** Peer id of the host, on every machine. */
+constexpr uint32_t kHostPeerId = 0;
+
+/** Everything a client needs to join. */
+struct JoinSettings {
+	/** Hostname or numeric address. */
+	std::string host;
+	uint16_t port = 7777;
+	std::string playerName = "Player";
+	std::string password;
+	/** Must equal the server's ServerSettings::gameId. */
+	std::string gameId;
+	/** Fingerprint from an invitation. Empty trusts the key pinned on an earlier visit. */
+	std::string fingerprint;
+	/** File of pinned keys. Empty pins for the lifetime of the session object. */
+	std::string knownServersFile;
+	float timeoutSeconds = 10.0f;
+};
+
+/**
+ * One multiplayer session: who is present, and how messages reach them.
+ *
+ * The host is always peer 0 and joined clients receive ids from 1. A host may
+ * send to peer 0, which delivers locally on the next poll(), so game code
+ * treats a local player like any other. Per frame, call poll(), simulate, then
+ * flush(). Main thread only.
+ */
+class NetSession {
+   public:
+	struct Event {
+		enum class Kind {
+			/** Client: the server admitted this player. `text` is the scene path. */
+			Connected,
+			/** Client: the session ended or never began. `text` is the reason. */
+			Disconnected,
+			/** Another player is present. `text` is the name. */
+			PeerJoined,
+			/** Another player left. `text` is the reason. */
+			PeerLeft,
+		};
+		Kind kind = Kind::Disconnected;
+		uint32_t peerId = 0;
+		std::string text;
+	};
+
+	/** Receives game messages. `data` is valid only during the call. */
+	using MessageHandler = std::function<void(
+			uint32_t peerId, NetChannel channel, const uint8_t* data, size_t size)>;
+
+	/** Largest unreliable game message. */
+	static constexpr size_t kMaxUnreliable = NetConnection::kMaxUnreliable - 1;
+	/** Largest reliable game message. */
+	static constexpr size_t kMaxReliable = NetConnection::kMaxReliable - 1;
+
+	/** Opens UDP sockets on demand. */
+	NetSession();
+	/** Uses an existing socket, which must outlive the session. For tests and simulation. */
+	explicit NetSession(NetSocket& socket);
+	~NetSession();
+
+	NetSession(const NetSession&) = delete;
+	NetSession& operator=(const NetSession&) = delete;
+
+	/**
+	 * Starts accepting players.
+	 * @throws std::logic_error when a session is already active.
+	 * @throws std::invalid_argument for invalid settings.
+	 * @throws NetError when the port or the identity file is unavailable.
+	 */
+	void host(const ServerSettings& settings, const std::string& playerName = "Host");
+
+	/**
+	 * Begins joining. Progress and failure arrive as events; DNS runs on a worker.
+	 * @throws std::logic_error when a session is already active.
+	 * @throws std::invalid_argument for invalid settings.
+	 * @throws NetError when no socket is available or the pinned-key file is malformed.
+	 */
+	void join(const JoinSettings& settings);
+
+	/** Receives and dispatches everything waiting. */
+	void poll(double nowSeconds);
+	/** Transmits queued messages. */
+	void flush(double nowSeconds);
+	/** Tells every peer, then ends the session. Emits no event. */
+	void close();
+
+	/**
+	 * Sends a game message. A client may address only the host. Messages to a
+	 * peer that has left are ignored, because departure races every send.
+	 * @param tag See NetConnection::sendUnreliable(); ignored for reliable messages.
+	 * @throws std::invalid_argument when the size is out of range.
+	 */
+	void send(uint32_t peerId, NetChannel channel, const uint8_t* data, size_t size,
+			uint32_t tag = 0);
+
+	/** Host only: removes a player. The reason is shown to that player. */
+	void kick(uint32_t peerId, const std::string& reason);
+
+	void setMessageHandler(MessageHandler handler) {
+		m_handler = std::move(handler);
+	}
+
+	/** Host only: publishes simulation time, which clients then estimate. */
+	void setSimulationSeconds(double seconds) {
+		m_simulationSeconds = seconds;
+	}
+	/** Simulation time on the host, and the synchronized estimate on a client. */
+	double serverSeconds() const {
+		return m_role == NetRole::Client ? m_clock.serverSeconds() : m_simulationSeconds;
+	}
+
+	NetRole role() const {
+		return m_role;
+	}
+	/** True on a host, and on a client once admitted. */
+	bool active() const {
+		return m_role == NetRole::Host || (m_role == NetRole::Client && m_admitted);
+	}
+	uint32_t localPeerId() const {
+		return m_localPeerId;
+	}
+	/** Host settings; on a client, the values the server announced. */
+	const ServerSettings& settings() const {
+		return m_settings;
+	}
+	const NetClock& clock() const {
+		return m_clock;
+	}
+	/** Names of every player present, including the local one, by peer id. */
+	const std::map<uint32_t, std::string>& roster() const {
+		return m_roster;
+	}
+	/** Measurements of one link, or empty when there is none. */
+	std::optional<NetStats> stats(uint32_t peerId) const;
+	/** Unreliable bytes the next flush can carry to a peer. */
+	size_t unreliableBudget(uint32_t peerId, double nowSeconds) const;
+	/** Fates of tagged messages sent to a peer. */
+	std::vector<NetConnection::Outcome> takeOutcomes(uint32_t peerId);
+	std::vector<Event> takeEvents();
+
+	/** Address clients can reach, valid while hosting. */
+	NetEndpoint localEndpoint() const;
+	/** Key of the hosted or joined server, for invitations. */
+	std::string serverFingerprint() const;
+
+   private:
+	enum class PeerState { AwaitingLogin, AwaitingPassword, Joined, Closing };
+
+	struct Peer {
+		uint32_t id = 0;
+		NetEndpoint endpoint;
+		std::unique_ptr<NetConnection> connection;
+		PeerState state = PeerState::AwaitingLogin;
+		std::string name;
+		std::string password;
+		/** Login or closing deadline. */
+		double deadline = 0.0;
+	};
+	struct LocalMessage {
+		NetChannel channel = NetChannel::Unreliable;
+		std::vector<uint8_t> bytes;
+	};
+	struct Verification {
+		uint32_t peerId = 0;
+		std::future<bool> result;
+	};
+
+	void requireOffline() const;
+	void openSocket(const std::string& bindAddress, uint16_t port);
+	void receiveDatagrams(double nowSeconds);
+	Peer& addPeer(
+			uint32_t id, const NetEndpoint& endpoint, const SessionKeys& keys, double nowSeconds);
+	void dispatch(
+			Peer& peer, NetChannel channel, const uint8_t* data, size_t size, double nowSeconds);
+	void dispatchOnHost(Peer& peer, uint8_t kind, NetChannel channel, const uint8_t* data,
+			size_t size, double nowSeconds);
+	void dispatchOnClient(Peer& peer, uint8_t kind, NetChannel channel, const uint8_t* data,
+			size_t size, double nowSeconds);
+	void receiveLogin(Peer& peer, const uint8_t* data, size_t size, double nowSeconds);
+	void advanceVerification(double nowSeconds);
+	void admit(Peer& peer, double nowSeconds);
+	void beginClosing(Peer& peer, const std::string& reason, double nowSeconds);
+	void removeDeparted(double nowSeconds);
+	void announceDeparture(const Peer& peer, const std::string& reason);
+	void deliverLocalMessages();
+	void advanceJoin(double nowSeconds);
+	void finishHandshake(double nowSeconds);
+	void pingClock(double nowSeconds);
+	void endClientSession(const std::string& reason);
+	void sendFarewells();
+	void reset();
+
+	std::unique_ptr<NetSocket> m_ownedSocket;
+	NetSocket* m_injectedSocket = nullptr;
+	NetSocket* m_socket = nullptr;
+	MessageHandler m_handler;
+
+	NetRole m_role = NetRole::Offline;
+	ServerSettings m_settings;
+	uint32_t m_localPeerId = kHostPeerId;
+	std::map<uint32_t, std::string> m_roster;
+	std::map<uint32_t, std::unique_ptr<Peer>> m_peers;	// a client's only entry is the host
+	std::vector<Event> m_events;
+	double m_now = 0.0;
+	double m_simulationSeconds = 0.0;
+	bool m_dispatching = false;
+	std::optional<std::string> m_pendingEnd;  // session end requested during dispatch
+
+	// Host
+	std::unique_ptr<ServerIdentity> m_identity;
+	std::unique_ptr<ServerHandshake> m_serverHandshake;
+	std::unordered_map<NetEndpoint, uint32_t> m_peerByEndpoint;
+	uint32_t m_nextPeerId = 1;
+	std::optional<Verification> m_verification;
+	std::vector<LocalMessage> m_localMessages;
+
+	// Client
+	JoinSettings m_join;
+	bool m_joinStarted = false;
+	bool m_admitted = false;
+	double m_joinDeadline = 0.0;
+	std::future<NetEndpoint> m_resolution;
+	NetEndpoint m_serverEndpoint;
+	std::unique_ptr<ClientHandshake> m_clientHandshake;
+	std::unique_ptr<KnownServers> m_knownServers;
+	std::string m_knownServersFile;
+	ServerPublicKey m_serverKey{};
+	NetClock m_clock;
+	double m_nextClockPing = 0.0;
+};
+
+}  // namespace bird
+
+#endif	// BIRD_NETWORK_SESSION_NETSESSION_H

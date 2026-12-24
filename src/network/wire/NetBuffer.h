@@ -1,5 +1,5 @@
-#ifndef BIRD_NETWORK_NETBUFFER_H
-#define BIRD_NETWORK_NETBUFFER_H
+#ifndef BIRD_NETWORK_WIRE_NETBUFFER_H
+#define BIRD_NETWORK_WIRE_NETBUFFER_H
 
 #include <cstddef>
 #include <cstdint>
@@ -7,6 +7,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace bird {
@@ -20,7 +21,9 @@ namespace bird {
  */
 class ByteWriter {
    public:
-	void u8(uint8_t value) { m_data.push_back(value); }
+	void u8(uint8_t value) {
+		m_data.push_back(value);
+	}
 
 	void u16(uint16_t value) {
 		m_data.push_back(static_cast<uint8_t>(value & 0xffu));
@@ -34,7 +37,14 @@ class ByteWriter {
 		m_data.push_back(static_cast<uint8_t>((value >> 24) & 0xffu));
 	}
 
-	void i16(int16_t value) { u16(static_cast<uint16_t>(value)); }
+	void u64(uint64_t value) {
+		u32(static_cast<uint32_t>(value & 0xffffffffu));
+		u32(static_cast<uint32_t>(value >> 32));
+	}
+
+	void i16(int16_t value) {
+		u16(static_cast<uint16_t>(value));
+	}
 
 	void f32(float value) {
 		uint32_t bits = 0;
@@ -60,11 +70,17 @@ class ByteWriter {
 		bytes(text.data(), text.size());
 	}
 
-	void reserve(size_t bytes) { m_data.reserve(bytes); }
+	void reserve(size_t bytes) {
+		m_data.reserve(bytes);
+	}
 
-	const std::vector<uint8_t>& data() const { return m_data; }
+	const std::vector<uint8_t>& data() const {
+		return m_data;
+	}
 
-	std::vector<uint8_t> take() { return std::move(m_data); }
+	std::vector<uint8_t> take() {
+		return std::move(m_data);
+	}
 
    private:
 	std::vector<uint8_t> m_data;
@@ -80,9 +96,15 @@ class ByteReader {
    public:
 	ByteReader(const uint8_t* data, size_t size) : m_data(data), m_size(size) {}
 
-	bool ok() const { return m_ok; }
-	size_t remaining() const { return m_ok ? m_size - m_cursor : 0; }
-	bool exhausted() const { return m_ok && m_cursor == m_size; }
+	bool ok() const {
+		return m_ok;
+	}
+	size_t remaining() const {
+		return m_ok ? m_size - m_cursor : 0;
+	}
+	bool exhausted() const {
+		return m_ok && m_cursor == m_size;
+	}
 
 	bool u8(uint8_t& out) {
 		if (!require(1)) return false;
@@ -92,8 +114,8 @@ class ByteReader {
 
 	bool u16(uint16_t& out) {
 		if (!require(2)) return false;
-		out = static_cast<uint16_t>(m_data[m_cursor] |
-									(static_cast<uint16_t>(m_data[m_cursor + 1]) << 8));
+		out = static_cast<uint16_t>(
+				m_data[m_cursor] | (static_cast<uint16_t>(m_data[m_cursor + 1]) << 8));
 		m_cursor += 2;
 		return true;
 	}
@@ -105,6 +127,14 @@ class ByteReader {
 			  (static_cast<uint32_t>(m_data[m_cursor + 2]) << 16) |
 			  (static_cast<uint32_t>(m_data[m_cursor + 3]) << 24);
 		m_cursor += 4;
+		return true;
+	}
+
+	bool u64(uint64_t& out) {
+		uint32_t low = 0;
+		uint32_t high = 0;
+		if (!u32(low) || !u32(high)) return false;
+		out = (static_cast<uint64_t>(high) << 32) | low;
 		return true;
 	}
 
@@ -159,4 +189,4 @@ class ByteReader {
 
 }  // namespace bird
 
-#endif	// BIRD_NETWORK_NETBUFFER_H
+#endif	// BIRD_NETWORK_WIRE_NETBUFFER_H

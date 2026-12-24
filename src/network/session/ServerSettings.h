@@ -1,5 +1,5 @@
-#ifndef BIRD_NETWORK_SERVERSETTINGS_H
-#define BIRD_NETWORK_SERVERSETTINGS_H
+#ifndef BIRD_NETWORK_SESSION_SERVERSETTINGS_H
+#define BIRD_NETWORK_SESSION_SERVERSETTINGS_H
 
 #include <cstdint>
 #include <string>
@@ -11,19 +11,31 @@ namespace bird {
  *
  * `server/server.json` stores the same fields. A missing key keeps the
  * default. A key of the wrong JSON type, a port outside 1..65535, or a
- * non-positive tick rate is rejected. Port 0 is legal on a struct used by
+ * non-positive tick rate is rejected. A plain "password" key is accepted on
+ * load and hashed at once; saving writes only the hash. Port 0 is legal on a struct used by
  * tests (ephemeral bind) and illegal inside a loaded settings file.
  */
 struct ServerSettings {
 	std::string name = "Bird Server";
-	std::string bindAddress = "0.0.0.0";
+	/** Numeric address. Empty accepts IPv4 and IPv6 on every interface. */
+	std::string bindAddress;
 	uint16_t port = 7777;
 	uint16_t maxPlayers = 16;
 	float tickRate = 30.0f;
 	std::string scene;
-	std::string password;
+	/** Argon2id hash; empty admits everyone. Set through setPassword(). */
+	std::string passwordHash;
+	/** Server key file, created on first use. Empty generates a throwaway key. */
+	std::string identityFile;
+	/** Clients built for another game or version are refused. */
+	std::string gameId;
+	/** A dedicated server has no local player. */
+	bool dedicated = false;
 	float timeoutSeconds = 10.0f;
 	float interpolationDelay = 0.1f;
+
+	/** Replaces the password. Empty removes the password. Takes tens of milliseconds. */
+	void setPassword(const std::string& password);
 
 	/** Parses a settings document. @throws std::invalid_argument on a bad field. */
 	static ServerSettings fromJson(const std::string& text);
@@ -44,4 +56,4 @@ struct ServerSettings {
 
 }  // namespace bird
 
-#endif	// BIRD_NETWORK_SERVERSETTINGS_H
+#endif	// BIRD_NETWORK_SESSION_SERVERSETTINGS_H

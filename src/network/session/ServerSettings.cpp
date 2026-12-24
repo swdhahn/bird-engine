@@ -4,7 +4,8 @@
 #include <sstream>
 #include <stdexcept>
 
-#include "../serialization/Json.h"
+#include "../../serialization/Json.h"
+#include "../crypto/NetCrypto.h"
 
 namespace bird {
 namespace {
@@ -36,6 +37,10 @@ double requireNumber(const JsonValue& object, const char* key, double fallback) 
 
 }  // namespace
 
+void ServerSettings::setPassword(const std::string& password) {
+	passwordHash = password.empty() ? std::string() : hashPassword(password);
+}
+
 ServerSettings ServerSettings::fromJson(const std::string& text) {
 	std::string error;
 	const std::optional<JsonValue> parsed = JsonValue::parse(text, &error);
@@ -46,7 +51,17 @@ ServerSettings ServerSettings::fromJson(const std::string& text) {
 	settings.name = requireString(*parsed, "name", settings.name);
 	settings.bindAddress = requireString(*parsed, "bindAddress", settings.bindAddress);
 	settings.scene = requireString(*parsed, "scene", settings.scene);
-	settings.password = requireString(*parsed, "password", settings.password);
+	settings.passwordHash = requireString(*parsed, "passwordHash", settings.passwordHash);
+	settings.identityFile = requireString(*parsed, "identityFile", settings.identityFile);
+	settings.gameId = requireString(*parsed, "gameId", settings.gameId);
+	const std::string password = requireString(*parsed, "password", "");
+	if (!password.empty()) settings.setPassword(password);
+	if (const JsonValue* dedicated = field(*parsed, "dedicated")) {
+		if (!dedicated->isBool()) {
+			throw std::invalid_argument("ServerSettings: dedicated must be a boolean");
+		}
+		settings.dedicated = dedicated->asBool();
+	}
 
 	const double port = requireNumber(*parsed, "port", settings.port);
 	if (port < 1.0 || port > 65535.0 || port != static_cast<double>(static_cast<uint16_t>(port))) {
@@ -56,8 +71,9 @@ ServerSettings ServerSettings::fromJson(const std::string& text) {
 
 	const double maxPlayers = requireNumber(*parsed, "maxPlayers", settings.maxPlayers);
 	if (maxPlayers < 1.0 || maxPlayers > 65535.0 ||
-		maxPlayers != static_cast<double>(static_cast<uint16_t>(maxPlayers))) {
-		throw std::invalid_argument("ServerSettings: maxPlayers must be an integer from 1 to 65535");
+			maxPlayers != static_cast<double>(static_cast<uint16_t>(maxPlayers))) {
+		throw std::invalid_argument(
+				"ServerSettings: maxPlayers must be an integer from 1 to 65535");
 	}
 	settings.maxPlayers = static_cast<uint16_t>(maxPlayers);
 
@@ -66,12 +82,12 @@ ServerSettings ServerSettings::fromJson(const std::string& text) {
 		throw std::invalid_argument("ServerSettings: tickRate must be in (0, 240]");
 	}
 	settings.timeoutSeconds =
-		static_cast<float>(requireNumber(*parsed, "timeoutSeconds", settings.timeoutSeconds));
+			static_cast<float>(requireNumber(*parsed, "timeoutSeconds", settings.timeoutSeconds));
 	if (!(settings.timeoutSeconds > 0.0f)) {
 		throw std::invalid_argument("ServerSettings: timeoutSeconds must be positive");
 	}
 	settings.interpolationDelay = static_cast<float>(
-		requireNumber(*parsed, "interpolationDelay", settings.interpolationDelay));
+			requireNumber(*parsed, "interpolationDelay", settings.interpolationDelay));
 	if (!(settings.interpolationDelay >= 0.0f)) {
 		throw std::invalid_argument("ServerSettings: interpolationDelay must be >= 0");
 	}
@@ -86,7 +102,10 @@ std::string ServerSettings::toJson() const {
 	object.set("maxPlayers", static_cast<int32_t>(maxPlayers));
 	object.set("tickRate", static_cast<double>(tickRate));
 	object.set("scene", scene);
-	object.set("password", password);
+	object.set("passwordHash", passwordHash);
+	object.set("identityFile", identityFile);
+	object.set("gameId", gameId);
+	object.set("dedicated", dedicated);
 	object.set("timeoutSeconds", static_cast<double>(timeoutSeconds));
 	object.set("interpolationDelay", static_cast<double>(interpolationDelay));
 	return object.dump(2);

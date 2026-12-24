@@ -4,8 +4,8 @@
 #include <cstring>
 #include <stdexcept>
 
-#include "../NetBuffer.h"
 #include "../NetErrors.h"
+#include "../wire/NetBuffer.h"
 #include "Sodium.h"
 
 namespace bird {
@@ -81,19 +81,6 @@ SessionKeys deriveKeys(const SecretBytes<32>& shared, const Digest& transcript, 
 	crypto_kdf_derive_from_key(clientToServer.data(), 32, 1, kContext, root.data());
 	crypto_kdf_derive_from_key(serverToClient.data(), 32, 2, kContext, root.data());
 	return keys;
-}
-
-void writeU64(ByteWriter& writer, uint64_t value) {
-	writer.u32(static_cast<uint32_t>(value));
-	writer.u32(static_cast<uint32_t>(value >> 32));
-}
-
-bool readU64(ByteReader& reader, uint64_t& out) {
-	uint32_t low = 0;
-	uint32_t high = 0;
-	if (!reader.u32(low) || !reader.u32(high)) return false;
-	out = (static_cast<uint64_t>(high) << 32) | low;
-	return true;
 }
 
 ByteWriter beginPacket(Kind kind) {
@@ -189,7 +176,7 @@ void ClientHandshake::sendKeyRequest(const SendFunction& send) const {
 	for (size_t index = 0; index < kFragmentCount; index++) {
 		ByteWriter writer = beginPacket(Kind::KeyRequest);
 		writer.bytes(m_nonce.data(), m_nonce.size());
-		writeU64(writer, m_cookie.issuedMs);
+		writer.u64(m_cookie.issuedMs);
 		writer.bytes(m_cookie.mac.data(), m_cookie.mac.size());
 		writer.u8(static_cast<uint8_t>(index));
 		writer.bytes(m_publicKey.data() + index * kFragmentBytes, kFragmentBytes);
@@ -214,8 +201,8 @@ void ClientHandshake::handle(const uint8_t* data, size_t size, double nowSeconds
 	}
 	if (kind == static_cast<uint8_t>(Kind::Cookie) && m_state == State::AwaitingCookie) {
 		Cookie cookie;
-		if (!readU64(reader, cookie.issuedMs) ||
-				!reader.bytes(cookie.mac.data(), cookie.mac.size()) || !reader.exhausted()) {
+		if (!reader.u64(cookie.issuedMs) || !reader.bytes(cookie.mac.data(), cookie.mac.size()) ||
+				!reader.exhausted()) {
 			return;
 		}
 		m_cookie = cookie;
@@ -265,7 +252,7 @@ std::array<uint8_t, 32> ServerHandshake::cookieMac(
 	ByteWriter writer;
 	writer.bytes(from.address.data(), from.address.size());
 	writer.u16(from.port);
-	writeU64(writer, issuedMs);
+	writer.u64(issuedMs);
 	writer.bytes(nonce.data(), nonce.size());
 	std::array<uint8_t, 32> mac{};
 	crypto_generichash(mac.data(), mac.size(), writer.data().data(), writer.data().size(),
@@ -344,7 +331,7 @@ std::optional<SessionKeys> ServerHandshake::handle(const NetEndpoint& from, cons
 		const std::array<uint8_t, 32> mac = cookieMac(from, nonce, issuedMs);
 		ByteWriter writer = beginPacket(Kind::Cookie);
 		writer.bytes(nonce.data(), nonce.size());
-		writeU64(writer, issuedMs);
+		writer.u64(issuedMs);
 		writer.bytes(mac.data(), mac.size());
 		sendPacket(send, writer);
 		return std::nullopt;
@@ -352,7 +339,7 @@ std::optional<SessionKeys> ServerHandshake::handle(const NetEndpoint& from, cons
 
 	Cookie cookie;
 	if (kind != static_cast<uint8_t>(Kind::KeyRequest) ||
-			!reader.bytes(nonce.data(), nonce.size()) || !readU64(reader, cookie.issuedMs) ||
+			!reader.bytes(nonce.data(), nonce.size()) || !reader.u64(cookie.issuedMs) ||
 			!reader.bytes(cookie.mac.data(), cookie.mac.size()) ||
 			!cookieValid(from, nonce, cookie, nowSeconds)) {
 		return std::nullopt;

@@ -1,4 +1,4 @@
-# UDP snapshots, TCP framing, and the socket transport.
+# Multiplayer: sockets, encryption, connections, and sessions.
 add_library(
   network OBJECT
   NetErrors.h
@@ -18,21 +18,17 @@ add_library(
   crypto/Handshake.cpp
   connection/NetConnection.h
   connection/NetConnection.cpp
+  session/NetClock.h
+  session/NetClock.cpp
+  session/KnownServers.h
+  session/KnownServers.cpp
+  session/ServerSettings.h
+  session/ServerSettings.cpp
+  session/NetSession.h
+  session/NetSession.cpp
+  wire/NetBuffer.h
   wire/BitBuffer.h
-  wire/Quantize.h
-  NetTypes.h
-  NetBuffer.h
-  NetProtocol.h
-  NetProtocol.cpp
-  NetTransport.h
-  MemoryTransport.h
-  MemoryTransport.cpp
-  SocketTransport.h
-  SocketTransport.cpp
-  ServerSettings.h
-  ServerSettings.cpp
-  NetServer.h
-  NetServer.cpp)
+  wire/Quantize.h)
 
 target_link_libraries(network PRIVATE glm bird_sodium)
 set_target_properties(network PROPERTIES POSITION_INDEPENDENT_CODE TRUE)

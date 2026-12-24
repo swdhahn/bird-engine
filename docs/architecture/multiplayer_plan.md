@@ -1,5 +1,13 @@
 # Bird Engine Multiplayer: Review and Roadmap
 
+## Progress
+
+- [x] Phase 0: sockets, network simulator, bit packing, quantization
+- [x] Phase 1: post-quantum handshake, encrypted channel, reliable connection
+- [ ] Phase 2: `NetSession`, `NetClock`, and pinned server keys are complete; next are the
+  `FixedStepClock` tick counter, `Application` integration, and the headless `--server` mode
+- [ ] Phases 3 to 6
+
 ## Context
 
 The `multiplayer` branch adds `src/network/` (about 2,500 lines plus 455 lines of tests), untracked and
