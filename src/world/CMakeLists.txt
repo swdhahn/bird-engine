@@ -22,6 +22,8 @@ add_library(
   ObjectCellLoader.cpp
   WaterCellLoader.h
   WaterCellLoader.cpp
+  WaterWaves.h
+  WaterWaves.cpp
   StreamedWorld.h
   StreamedWorld.cpp)
 

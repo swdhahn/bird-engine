@@ -23,6 +23,7 @@ float wave(vec2 p, vec2 crests, float height) {
     return height * sin(dot(k, p) - sqrt(9.81 * length(k)) * timeParams.x);
 }
 
+// Mirrored by bird::waveHeight (WaterWaves.cpp): change both.
 float seaWaves(vec2 p) {
     float swell = wave(p, vec2(28.0, 14.0), 0.26) + wave(p, vec2(-20.0, 48.0), 0.18) +
                   wave(p, vec2(62.0, 50.0), 0.13) + wave(p, vec2(-96.0, 70.0), 0.10) +

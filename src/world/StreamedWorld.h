@@ -100,6 +100,11 @@ class StreamedWorld : public WorldStreamer {
 	 */
 	double getWaterLevel(double worldX, double worldZ) const;
 	/**
+	 * getWaterLevel() plus the swell of the sea as it is drawn now (see
+	 * waveHeight() in WaterWaves.h), for swimming and floating things.
+	 */
+	double getWaterSurface(double worldX, double worldZ) const;
+	/**
 	 * The river at a world XZ position, for things that ride on it: x meters
 	 * downstream, y meters from the middle, z the angle in radians from +X
 	 * toward +Z in which it runs (see RiverPlace), w its speed in m/s. The

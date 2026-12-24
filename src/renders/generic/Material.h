@@ -89,6 +89,13 @@ class Material : public Resource {
 	Material& setBlendMode(BlendMode mode);
 	/** Disables back-face culling for this material. */
 	Material& setDoubleSided(bool doubleSided);
+	/**
+	 * Whether the camera's near plane cuts this material off, as usual
+	 * (default true). Turned off, a transparent surface stays whole right up
+	 * to the camera, so that nobody looks through water by coming close.
+	 * Opaque materials, and devices without depth clamp, always clip.
+	 */
+	Material& setNearClipped(bool nearClipped);
 	/** Routes an opaque lit material through the forward pass. */
 	Material& setForceForward(bool forceForward);
 	/** Sets castsShadows; transparent materials never cast. */
@@ -111,6 +118,7 @@ class Material : public Resource {
 	MaterialDomain getDomain() const { return m_domain; }
 	BlendMode getBlendMode() const { return m_blendMode; }
 	bool isDoubleSided() const { return m_doubleSided; }
+	bool isNearClipped() const { return m_nearClipped; }
 	bool isForceForward() const { return m_forceForward; }
 	bool castsShadows() const;
 
@@ -165,6 +173,7 @@ class Material : public Resource {
 	MaterialDomain m_domain = MaterialDomain::Lit;
 	BlendMode m_blendMode = BlendMode::Opaque;
 	bool m_doubleSided = false;
+	bool m_nearClipped = true;
 	bool m_forceForward = false;
 	bool m_castsShadows = true;
 

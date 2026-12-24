@@ -339,6 +339,8 @@ TEST(ShaderMaterial, StoresParametersAndBoundsChecksSlots) {
 	EXPECT_EQ(material.getCustomTexture(2), nullptr);
 	EXPECT_THROW(ShaderMaterial(""), std::invalid_argument);
 	EXPECT_EQ(material.getVertexShaderPath(), "assets/shaders/mesh.vert");
+	EXPECT_TRUE(material.isNearClipped());
+	EXPECT_FALSE(material.setNearClipped(false).isNearClipped());
 	material.setVertexShader("assets/shaders/my_waves.vert");
 	EXPECT_EQ(material.getVertexShaderPath(), "assets/shaders/my_waves.vert");
 	EXPECT_THROW(material.setVertexShader(""), std::invalid_argument);

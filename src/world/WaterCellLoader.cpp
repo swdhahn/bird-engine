@@ -174,6 +174,8 @@ std::shared_ptr<ShaderMaterial> waterMaterial() {
 	material->setVertexShader("assets/shaders/water.vert");
 	// Seen from below as well, by whoever walks on the bottom.
 	material->setBlendMode(BlendMode::Transparent).setDoubleSided(true);
+	// Swimmers' eyes are close to it.
+	material->setNearClipped(false);
 	return material;
 }
 

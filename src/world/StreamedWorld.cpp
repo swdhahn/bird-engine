@@ -8,9 +8,11 @@
 #include <map>
 #include <stdexcept>
 
+#include "../Application.h"
 #include "../foliage/FoliagePackage.h"
 #include "../foliage/FoliageSystem.h"
 #include "../platform/VFS.h"
+#include "../renders/GraphicsPipeline.h"
 #include "../renders/generic/Mesh.h"
 #include "../scene/Scene.h"
 #include "../scene/components/MeshComponent.h"
@@ -25,6 +27,7 @@
 #include "TerrainCellLoader.h"
 #include "TerrainTileSource.h"
 #include "WaterCellLoader.h"
+#include "WaterWaves.h"
 
 namespace bird {
 
@@ -209,6 +212,21 @@ double StreamedWorld::getWaterLevel(double worldX, double worldZ) const {
 		return -std::numeric_limits<double>::infinity();
 	}
 	return m_manifest.grid.origin.y + generator->waterSurfaceAt({worldX, worldZ}).level;
+}
+
+double StreamedWorld::getWaterSurface(double worldX, double worldZ) const {
+	const TerrainGenerator* generator = m_source->generator();
+	if (generator == nullptr || !generator->hasWater()) {
+		return -std::numeric_limits<double>::infinity();
+	}
+	const WaterSurface water = generator->waterSurfaceAt({worldX, worldZ});
+	const double level = m_manifest.grid.origin.y + water.level;
+	if (water.sea <= 0.0f) return level;
+	const GraphicsPipeline* pipeline =
+		APPLICATION != nullptr ? APPLICATION->getGraphicsPipeline() : nullptr;
+	const float depth = static_cast<float>(level - getGroundHeight(worldX, worldZ));
+	return level + waveHeight(water, depth, {worldX, worldZ},
+							  pipeline != nullptr ? pipeline->getShaderTime() : 0.0);
 }
 
 Vector4 StreamedWorld::getRiverPlace(double worldX, double worldZ) const {

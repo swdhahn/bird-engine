@@ -285,7 +285,7 @@ GlobalUBOData GraphicsPipeline::buildGlobalData() const {
 	// Wrapping keeps float precision for sin/cos-driven effects; an hour
 	// is far longer than any authored cycle.
 	global.timeParams =
-		Vector4(static_cast<float>(std::fmod(m_shaderTime, 3600.0)),
+		Vector4(static_cast<float>(getShaderTime()),
 				m_shaderDelta,
 				static_cast<float>(m_shaderFrame % (1u << 24)), 0.0f);
 	global.renderOrigin = Vector4(wrappedRenderOrigin(m_renderOrigin), 0.0f);
@@ -544,6 +544,8 @@ std::vector<LightSnapshot> GraphicsPipeline::snapshotLights() {
 	}
 	return snapshots;
 }
+
+double GraphicsPipeline::getShaderTime() const { return std::fmod(m_shaderTime, 3600.0); }
 
 void GraphicsPipeline::setFrameTime(double seconds, float delta) {
 	m_shaderTime = seconds;

@@ -14,6 +14,7 @@ set(BIRD_SCRIPT_HEADERS
     ${CMAKE_SOURCE_DIR}/src/scene/Camera.h
     ${CMAKE_SOURCE_DIR}/src/scene/components/LightComponent.h
     ${CMAKE_SOURCE_DIR}/src/scene/components/FogVolumeComponent.h
+    ${CMAKE_SOURCE_DIR}/src/scene/components/ParticleEmitter.h
     ${CMAKE_SOURCE_DIR}/src/scene/components/Component.h
     ${CMAKE_SOURCE_DIR}/src/scene/components/Script.h
     ${CMAKE_SOURCE_DIR}/src/scene/components/ProcessScript.h

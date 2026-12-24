@@ -10,6 +10,7 @@
 #include "serialization/Json.h"
 #include "terrain/LandTerrainGenerator.h"
 #include "world/WaterCellLoader.h"
+#include "world/WaterWaves.h"
 
 using namespace bird;
 
@@ -353,6 +354,26 @@ TEST(WaterSheet, MeetsItsNeighborsWithoutGaps) {
 		}
 	}
 	EXPECT_GT(compared, 20);
+}
+
+TEST(WaterWaves, RollOverTheDeepSeaOnly) {
+	WaterSurface water;
+	float highest = 0.0f, shallow = 0.0f;
+	for (int i = 0; i < 400; i++) {
+		const WorldVector2 at(i * 3.0, i * 1.7);
+		const float deep = waveHeight(water, 10.0f, at, 12.0);
+		highest = std::max(highest, std::abs(deep));
+		shallow = std::max(shallow, std::abs(waveHeight(water, 0.01f, at, 12.0)));
+		// Whole again after 2048 m, as the shader needs.
+		EXPECT_NEAR(waveHeight(water, 10.0f, at + WorldVector2(2048.0, -2048.0), 12.0), deep, 1e-4f);
+	}
+	EXPECT_GT(highest, 0.35f);
+	EXPECT_LE(highest, 0.74f);
+	EXPECT_LT(shallow, 0.16f);
+	EXPECT_NE(waveHeight(water, 10.0f, {5.0, 5.0}, 1.0), waveHeight(water, 10.0f, {5.0, 5.0}, 2.0));
+	EXPECT_EQ(waveHeight(water, -1.0f, {5.0, 5.0}, 1.0), 0.0f);
+	water.sea = 0.0f;
+	EXPECT_EQ(waveHeight(water, 10.0f, {5.0, 5.0}, 1.0), 0.0f);
 }
 
 TEST(WaterSheet, IsEmptyOnDryLand) {
