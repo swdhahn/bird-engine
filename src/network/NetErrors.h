@@ -24,6 +24,12 @@ class NetAddressError : public NetError {
 	explicit NetAddressError(const std::string& what) : NetError(what) {}
 };
 
+/** A cryptographic operation or key file failed. */
+class NetCryptoError : public NetError {
+   public:
+	explicit NetCryptoError(const std::string& what) : NetError(what) {}
+};
+
 }  // namespace bird
 
 #endif	// BIRD_NETWORK_NETERRORS_H

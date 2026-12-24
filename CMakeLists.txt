@@ -420,6 +420,7 @@ add_subdirectory(src/animation)
 add_subdirectory(src/serialization)
 include_directories(src/serialization)
 add_subdirectory(src/events)
+include(cmake/Sodium.cmake)
 add_subdirectory(src/network)
 
 add_subdirectory(src/hotreload)
@@ -434,7 +435,8 @@ add_subdirectory(src/editor)
 target_link_libraries(
   Bird_core
   PUBLIC glm
-  PRIVATE ${BIRD_PLATFORM_LIBRARIES}
+  PRIVATE $<BUILD_INTERFACE:bird_sodium>
+          ${BIRD_PLATFORM_LIBRARIES}
           ${BIRD_GL_LIBRARIES}
           ${BIRD_HOST_ONLY_LIBRARIES}
           ${BIRD_DIAGNOSTICS_LIBRARIES}
@@ -514,6 +516,7 @@ install(
   PATTERN "*.h"
   PATTERN "*.hpp"
   PATTERN "AudioInternal.h" EXCLUDE
+  PATTERN "Sodium.h" EXCLUDE
   PATTERN "third_party" EXCLUDE)
 install(
 	DIRECTORY assets/shaders/

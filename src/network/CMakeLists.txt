@@ -10,6 +10,12 @@ add_library(
   socket/MemoryHub.cpp
   socket/NetSimulator.h
   socket/NetSimulator.cpp
+  crypto/ReplayWindow.h
+  crypto/NetCrypto.h
+  crypto/NetCrypto.cpp
+  crypto/Sodium.h
+  crypto/Handshake.h
+  crypto/Handshake.cpp
   wire/BitBuffer.h
   wire/Quantize.h
   NetTypes.h
@@ -26,7 +32,7 @@ add_library(
   NetServer.h
   NetServer.cpp)
 
-target_link_libraries(network PRIVATE glm)
+target_link_libraries(network PRIVATE glm bird_sodium)
 set_target_properties(network PROPERTIES POSITION_INDEPENDENT_CODE TRUE)
 if(WIN32)
   target_link_libraries(network PUBLIC ws2_32)

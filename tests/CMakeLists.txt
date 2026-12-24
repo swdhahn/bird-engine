@@ -10,6 +10,7 @@ add_executable(Bird_unit_tests
   EventBusTest.cpp
   NetworkTest.cpp
   NetworkFoundationTest.cpp
+  NetworkCryptoTest.cpp
   DiagnosticsTest.cpp
   AudioTest.cpp
   AdvancedAnimationTest.cpp
