@@ -74,8 +74,8 @@ void KnownServers::remember(const std::string& address, const ServerPublicKey& k
 	// Another copy of the game may have added servers since this one read the list.
 	Keys keys = load();
 	const auto saved = keys.find(address);
-	if (saved != keys.end() && saved->second != key && find(address) != saved->second) {
-		throw NetCryptoError("KnownServers: another program saved a different key for " + address);
+	if (saved != keys.end() && saved->second != key) {
+		throw NetCryptoError("KnownServers: a different key is known for " + address);
 	}
 	keys[address] = key;
 	// Replacing the file in one step keeps the old list if writing fails.

@@ -22,6 +22,10 @@ void NetworkSystem::receive(double nowSeconds) {
 
 void NetworkSystem::transmit(double nowSeconds, double simulationSeconds) {
 	m_session.setSimulationSeconds(simulationSeconds);
+	if (m_epoch != m_session.epoch()) {
+		m_epoch = m_session.epoch();
+		m_nextTransmit = 0.0;  // the schedule of another session, at another rate
+	}
 	if (nowSeconds < m_nextTransmit) return;
 	const double interval = 1.0 / m_session.settings().tickRate;
 	// Advancing from the schedule keeps the average rate exact; after a stall,

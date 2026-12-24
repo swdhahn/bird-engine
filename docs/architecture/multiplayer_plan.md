@@ -16,7 +16,8 @@
 - [x] Phase 9: identity, bans, and returning players
 - [x] Phase 10: finding and running servers
 - [x] Phase 11: vehicles and predicted physics
-- [ ] Phase 12: readiness for release
+- [x] Phase 12: readiness for release; the trial by people remains, see
+  [Tutorial 10](../tutorials/10_multiplayer_trial.md)
 - [x] Recording and replay of sessions, encrypted and started from the command line only
 
 ## Context
@@ -414,8 +415,9 @@ Departures from this outline:
   a full server spends 0.35 ms per tick there, too little to justify sharing keys between threads.
 - Dart games no longer open the VM's debugging port (127.0.0.1:5858).
 
-Deferred beyond this roadmap: NAT traversal and relay, LAN discovery, server
-browser, host migration, session resumption.
+Phases 7 to 12 followed a later plan; [networking.md](networking.md) describes their result.
+
+Deferred beyond this roadmap: NAT traversal and relay, host migration, voice, matchmaking by skill.
 
 ## Verification
 

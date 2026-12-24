@@ -4,6 +4,8 @@
 
 #include "Scene.h"
 
+#include "RemovalBan.h"
+
 #include <algorithm>
 #include <memory>
 #include <stdexcept>
@@ -72,6 +74,7 @@ _own<WorldObject> Scene::detachChild(WorldObject* worldObject) {
 	if (find() == m_children.rend()) {
 		throw std::invalid_argument("Scene::detachChild: not a child of this scene");
 	}
+	RemovalBan::check();
 	// Deinitialize while still attached, so components can reach the scene.
 	worldObject->deinit();
 	// deinit() may add or remove siblings (terrain chunks do), so look again.

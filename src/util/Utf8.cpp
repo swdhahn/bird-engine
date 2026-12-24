@@ -112,11 +112,17 @@ size_t previous(const std::string& text, size_t index) {
 }
 
 bool isPrintable(const std::string& text, size_t maxBytes) {
-	return !text.empty() && text.size() <= maxBytes && isValid(text) &&
-		   std::none_of(text.begin(), text.end(), [](char character) {
-			   const auto byte = static_cast<unsigned char>(character);
-			   return byte < 0x20 || byte == 0x7f;
-		   });
+	if (text.empty() || text.size() > maxBytes || !isValid(text)) return false;
+	for (size_t index = 0; index < text.size();) {
+		const uint32_t character = decode(text, index);
+		// Terminals obey the controls above 0x7f as well.
+		const bool control = character < 0x20 || (character >= 0x7f && character < 0xa0);
+		const bool separator = character == 0x2028 || character == 0x2029;
+		const bool reordering = (character >= 0x202a && character <= 0x202e) ||
+								(character >= 0x2066 && character <= 0x2069);
+		if (control || separator || reordering) return false;
+	}
+	return true;
 }
 
 size_t truncationPoint(const std::string& text, size_t maxBytes) {

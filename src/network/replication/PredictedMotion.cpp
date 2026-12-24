@@ -4,6 +4,8 @@
 #include <cmath>
 #include <variant>
 
+#include "../../scene/RemovalBan.h"
+
 namespace bird {
 namespace {
 
@@ -77,6 +79,7 @@ bool PredictedMotion::reconcile(uint32_t sequence, const PredictedState& truth,
 
 	const VisualOffset before = body.shown();
 	{
+		const RemovalBan ban;
 		const ReplayScope replaying(input);
 		body.beginReplay(truth, predicted, m_steps.size(), fixedDelta);
 		for (Step& step : m_steps) {

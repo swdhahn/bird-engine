@@ -59,6 +59,9 @@ T* component(WorldObject* object) {
 	return nullptr;
 }
 
+/** Runs within every simulated step, given whether it is a repetition. */
+std::function<void(WorldObject*, bool)> duringStep;
+
 /** Drives a vehicle, or pushes a plain body. */
 class DriverInput : public PlayerInputComponent<DriveInput> {
    protected:
@@ -66,6 +69,7 @@ class DriverInput : public PlayerInputComponent<DriveInput> {
 		return keyboard ? keyboard() : DriveInput{0.0f, 0.0f, 1.0f};
 	}
 	void simulate(const DriveInput& input, float) override {
+		if (duringStep) duringStep(world_object(), isReplaying());
 		if (auto* vehicle = component<VehicleComponent>(world_object())) {
 			vehicle->setControls(input.throttle, input.steering, input.brake);
 		} else if (input.throttle != 0.0f) {
@@ -330,6 +334,24 @@ TEST_F(NetVehicle, ASlowLinkKeepsTheFrameRate) {
 	EXPECT_LT(corrections, 60u);
 }
 
+TEST_F(NetVehicle, NothingVanishesDuringARepetition) {
+	start("sled", kBadLink);
+	int refused = 0;
+	duringStep = [&](WorldObject* object, bool replaying) {
+		if (!replaying) return;
+		EXPECT_THROW(object->getParent()->removeChild(object), std::logic_error);
+		EXPECT_THROW(object->removeComponent(component<RigidBodyComponent>(object)),
+				std::logic_error);
+		refused++;
+	};
+	component<RigidBodyComponent>(truth)->applyImpulse(Vector3(900.0f, 0.0f, 0.0f));
+	run(1.0);
+	duringStep = nullptr;
+	EXPECT_GT(refused, 0);
+	EXPECT_TRUE(machines[1]->system.session().active());
+	EXPECT_NE(copyOn(1), nullptr);
+}
+
 TEST(PredictedState, RejectsWhatNoHostSends) {
 	BodyState body;
 	body.position = WorldVector3(1.0, 2.0, 3.0);
@@ -367,8 +389,19 @@ TEST(PredictedState, RejectsWhatNoHostSends) {
 	bad.drive->wheelSpeeds[1] = std::nanf("");
 	EXPECT_TRUE(rejects(bad));
 	bad = body;
-	bad.linearVelocity.y = INFINITY;
+	bad.linearVelocity.y = std::nanf("");
 	EXPECT_TRUE(rejects(bad));
+	// Finite, yet beyond what the physics simulation can compute with.
+	bad = body;
+	bad.position.x = 1.0e30;
+	EXPECT_TRUE(rejects(bad));
+	bad = body;
+	bad.drive->engineRpm = 1.0e30f;
+	EXPECT_TRUE(rejects(bad));
+	bad = body;
+	bad.linearVelocity.y = 1.0e30f;
+	EXPECT_FALSE(rejects(bad)) << "a host sends the greatest permitted speed";
+	EXPECT_LT(std::get<BodyState>(read).linearVelocity.y, 1.0e6f);
 	bad = body;
 	bad.rotation = Quaternion(0.0f, 0.0f, 0.0f, 0.0f);
 	EXPECT_TRUE(rejects(bad));

@@ -25,7 +25,7 @@ class KnownServers {
 	/**
 	 * Remembers a key and saves the file.
 	 * @throws NetCryptoError when the file cannot be read or written, or when
-	 *         another program has meanwhile saved a different key for the address.
+	 *         a different key is already known for the address.
 	 */
 	void remember(const std::string& address, const ServerPublicKey& key);
 

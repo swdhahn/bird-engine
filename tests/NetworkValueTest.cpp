@@ -128,6 +128,18 @@ TEST(NetValue, RejectsHostileData) {
 	EXPECT_GT(accepted, 100);
 }
 
+TEST(Utf8, PrintableTextCannotCommandATerminal) {
+	for (const char* fine : {"Ada", "J\xc3\xb6rg", "\xe5\xb1\xb1\xe7\x94\xb0", "a\xc2\xa0""b"}) {
+		EXPECT_TRUE(utf8::isPrintable(fine, 32)) << fine;
+	}
+	// Escape, delete, the one-character forms of escape sequences, line
+	// separators, and marks that reverse the order of letters.
+	for (const char* bad : {"\x1b[2J", "\x7f", "\xc2\x9b""2J", "\xc2\x9d", "\xe2\x80\xa8",
+				 "a\xe2\x80\xae""b", "\xe2\x81\xa6"}) {
+		EXPECT_FALSE(utf8::isPrintable(bad, 32));
+	}
+}
+
 TEST(Utf8, RecognizesMalformedText) {
 	EXPECT_TRUE(utf8::isValid(""));
 	EXPECT_TRUE(utf8::isValid("Zo\xC3\xAB \xEF\xBF\xBD \xF0\x9F\x90\xA6"));

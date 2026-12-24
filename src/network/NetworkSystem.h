@@ -97,6 +97,8 @@ class NetworkSystem {
 	ServerAnnouncer m_announcer{m_session};
 	std::unique_ptr<ServerBrowser> m_browser;
 	double m_nextTransmit = 0.0;
+	/** The session to which m_nextTransmit belongs. */
+	uint32_t m_epoch = 0;
 };
 
 }  // namespace bird

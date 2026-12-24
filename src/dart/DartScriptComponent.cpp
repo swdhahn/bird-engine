@@ -9,6 +9,7 @@
 
 #include "../diagnostics/Logger.h"
 #include "../events/EventPayload.h"
+#include "../network/replication/Limits.h"
 #include "../network/replication/NetworkIdentityComponent.h"
 #include "../serialization/BuiltinComponents.h"
 #include "../serialization/ComponentRegistry.h"
@@ -204,6 +205,11 @@ bool DartScriptComponent::_apply(BitReader& reader, float fixedDelta) {
 	const DartNetCallbacks& dart = dartNetCallbacks();
 	NetValues values;
 	if (!readValues(reader, m_inputSchema, values) || dart.simulate == nullptr) return false;
+	for (const NetValue& value : values) {
+		for (const double part : value.parts) {
+			if (!limits::within(part, limits::kInput)) return false;
+		}
+	}
 	std::vector<BirdNetValue> input;
 	for (const NetValue& value : values) input.push_back(toDartValue(value));
 	const DartIsolateScope scope(dart.isolate);

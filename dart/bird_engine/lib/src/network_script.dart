@@ -113,7 +113,8 @@ abstract class NetworkScript<T extends WorldObject> extends BirdScript<T>
   ///
   /// For a prediction to hold, the result may depend only on the input, the
   /// character or body, and the object's rotation. The owner's machine repeats steps
-  /// after a correction; start no sounds or effects while [isReplaying].
+  /// after a correction; start no sounds or effects while [isReplaying], and remove
+  /// no objects, which would fail.
   void simulate(List<Object> input, double fixedDelta) {}
 
   /// True while past steps are repeated to absorb a correction from the host.

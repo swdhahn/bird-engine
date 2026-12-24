@@ -52,15 +52,16 @@ class EntityState {
 	}
 
 	/**
-	 * Reads the object into `words`. Non-finite values and fields of removed
-	 * components keep their previous words.
+	 * Reads the object into `words`. Non-finite values, a transform beyond
+	 * Limits.h, and fields of removed components keep their previous words.
 	 */
 	void capture(std::vector<uint32_t>& words);
 
 	/**
 	 * Sets every field that has a word marked in `changed`. The transform is
-	 * left to the caller, which interpolates it.
-	 * @return False when a word is invalid.
+	 * left to the caller, which interpolates it. Setters may run game code that
+	 * removes the object; this state is then gone when the call returns.
+	 * @return False when a word is invalid, or a component refuses its value by an exception.
 	 */
 	bool applyFields(const std::vector<uint32_t>& words, const std::vector<bool>& changed);
 
@@ -78,6 +79,8 @@ class EntityState {
 	/** Forgets components that no longer exist. */
 	void refreshBindings();
 
+	/** Ends with this object; game code called by applyFields() can bring that about. */
+	std::shared_ptr<const bool> m_alive = std::make_shared<const bool>(true);
 	WorldObject* m_object;
 	std::vector<Binding> m_bindings;
 	std::vector<uint8_t> m_bits;

@@ -9,6 +9,7 @@
 #include "../../physics/VehicleComponent.h"
 #include "../../scene/WorldObject.h"
 #include "../wire/BitBuffer.h"
+#include "Limits.h"
 
 namespace bird {
 namespace {
@@ -44,17 +45,20 @@ bool readDouble(BitReader& reader, double& value) {
 	return std::isfinite(value);
 }
 
-bool readFinite(BitReader& reader, float& value) {
-	return reader.f32(value) && std::isfinite(value);
+bool readWithin(BitReader& reader, float& value, float limit) {
+	return reader.f32(value) && limits::within(value, limit);
 }
 
-void writeVector(BitWriter& writer, const Vector3& value) {
-	for (int axis = 0; axis < 3; axis++) writer.f32(value[axis]);
+void writeVelocity(BitWriter& writer, const Vector3& value) {
+	for (int axis = 0; axis < 3; axis++) {
+		writer.f32(glm::clamp(value[axis], -limits::kSpeed, limits::kSpeed));
+	}
 }
 
-bool readVector(BitReader& reader, Vector3& value) {
-	return readFinite(reader, value.x) && readFinite(reader, value.y) &&
-		   readFinite(reader, value.z);
+bool readVelocity(BitReader& reader, Vector3& value) {
+	return readWithin(reader, value.x, limits::kSpeed) &&
+		   readWithin(reader, value.y, limits::kSpeed) &&
+		   readWithin(reader, value.z, limits::kSpeed);
 }
 
 void writePose(BitWriter& writer, const WorldVector3& position, const Quaternion& rotation) {
@@ -64,7 +68,10 @@ void writePose(BitWriter& writer, const WorldVector3& position, const Quaternion
 
 bool readPose(BitReader& reader, WorldVector3& position, Quaternion& rotation) {
 	for (int axis = 0; axis < 3; axis++) {
-		if (!readDouble(reader, position[axis])) return false;
+		if (!readDouble(reader, position[axis]) ||
+				!limits::within(position[axis], limits::kPosition)) {
+			return false;
+		}
 	}
 	for (int part = 0; part < 4; part++) {
 		if (!reader.f32(rotation[part])) return false;
@@ -86,17 +93,19 @@ void writeDrive(BitWriter& writer, const DriveState& drive) {
 bool readDrive(BitReader& reader, DriveState& drive) {
 	uint32_t gear = 0;
 	uint32_t wheels = 0;
-	if (!readFinite(reader, drive.engineRpm) || !reader.bits(gear, kGearBits) ||
-			!readFinite(reader, drive.clutch) || !readFinite(reader, drive.switchSeconds) ||
-			!readFinite(reader, drive.releaseSeconds) ||
-			!readFinite(reader, drive.pauseSeconds) || !reader.bits(wheels, kWheelBits) ||
+	if (!readWithin(reader, drive.engineRpm, limits::kDrive) || !reader.bits(gear, kGearBits) ||
+			!readWithin(reader, drive.clutch, limits::kDrive) ||
+			!readWithin(reader, drive.switchSeconds, limits::kDrive) ||
+			!readWithin(reader, drive.releaseSeconds, limits::kDrive) ||
+			!readWithin(reader, drive.pauseSeconds, limits::kDrive) ||
+			!reader.bits(wheels, kWheelBits) ||
 			wheels > VehicleComponent::kMaxWheels) {
 		return false;
 	}
 	drive.gear = static_cast<int32_t>(gear) - kGearBias;
 	drive.wheelSpeeds.resize(wheels);
 	for (float& speed : drive.wheelSpeeds) {
-		if (!readFinite(reader, speed)) return false;
+		if (!readWithin(reader, speed, limits::kDrive)) return false;
 	}
 	return true;
 }
@@ -223,13 +232,13 @@ void writeState(BitWriter& writer, const PredictedState& state) {
 	if (const auto* character = std::get_if<CharacterState>(&state)) {
 		writer.bits(static_cast<uint32_t>(Kind::Character), kKindBits);
 		writePose(writer, character->position, character->rotation);
-		writeVector(writer, character->velocity);
-		writeVector(writer, character->knockback);
+		writeVelocity(writer, character->velocity);
+		writeVelocity(writer, character->knockback);
 	} else if (const auto* body = std::get_if<BodyState>(&state)) {
 		writer.bits(static_cast<uint32_t>(Kind::Body), kKindBits);
 		writePose(writer, body->position, body->rotation);
-		writeVector(writer, body->linearVelocity);
-		writeVector(writer, body->angularVelocity);
+		writeVelocity(writer, body->linearVelocity);
+		writeVelocity(writer, body->angularVelocity);
 		writer.boolean(body->drive.has_value());
 		if (body->drive) writeDrive(writer, *body->drive);
 	} else {
@@ -247,8 +256,8 @@ bool readState(BitReader& reader, PredictedState& state) {
 		case Kind::Character: {
 			CharacterState character;
 			const bool valid = readPose(reader, character.position, character.rotation) &&
-							   readVector(reader, character.velocity) &&
-							   readVector(reader, character.knockback);
+							   readVelocity(reader, character.velocity) &&
+							   readVelocity(reader, character.knockback);
 			state = character;
 			return valid;
 		}
@@ -256,8 +265,8 @@ bool readState(BitReader& reader, PredictedState& state) {
 			BodyState body;
 			bool drives = false;
 			if (!readPose(reader, body.position, body.rotation) ||
-					!readVector(reader, body.linearVelocity) ||
-					!readVector(reader, body.angularVelocity) || !reader.boolean(drives)) {
+					!readVelocity(reader, body.linearVelocity) ||
+					!readVelocity(reader, body.angularVelocity) || !reader.boolean(drives)) {
 				return false;
 			}
 			if (drives && !readDrive(reader, body.drive.emplace())) return false;

@@ -12,6 +12,7 @@
 #include "../../animation/skeletal/SkeletalAsset.h"
 #include "../../animation/skeletal/SkeletalClip.h"
 #include "../../scene/WorldObject.h"
+#include "Limits.h"
 #include "NetworkIdentityComponent.h"
 
 namespace bird {
@@ -32,7 +33,7 @@ constexpr double kSettlingJumpSeconds = 0.02;
 
 /** Wraps or clamps a phase that ran on freely into one the clock can have. */
 double foldPhase(double phase, double duration, LoopMode loop) {
-	if (duration <= 0.0) return 0.0;
+	if (duration <= 0.0 || !std::isfinite(phase)) return 0.0;
 	if (loop == LoopMode::Once) return std::clamp(phase, 0.0, duration);
 	const double period = loop == LoopMode::PingPong ? 2.0 * duration : duration;
 	const double rest = std::fmod(phase, period);
@@ -257,8 +258,12 @@ bool NetworkAnimationComponent::receivePlayback(const uint32_t* words) {
 	std::memcpy(&playback.anchorSeconds, &anchor, sizeof(anchor));
 	if (words[2] > static_cast<uint32_t>(LoopMode::PingPong) ||
 			!net::unpackFloat(words[3], playback.speed) ||
-			!net::unpackFloat(words[4], playback.phase) || !std::isfinite(playback.anchorSeconds) ||
-			!net::unpackFloat(words[7], playback.fadeSeconds) || playback.fadeSeconds < 0.0f) {
+			!net::unpackFloat(words[4], playback.phase) ||
+			!net::unpackFloat(words[7], playback.fadeSeconds) || playback.fadeSeconds < 0.0f ||
+			!limits::within(playback.anchorSeconds, limits::kSeconds) ||
+			!limits::within(playback.speed, limits::kAnimation) ||
+			!limits::within(playback.phase, limits::kAnimation) ||
+			!limits::within(playback.fadeSeconds, limits::kAnimation)) {
 		return false;
 	}
 	playback.loop = static_cast<LoopMode>(words[2]);

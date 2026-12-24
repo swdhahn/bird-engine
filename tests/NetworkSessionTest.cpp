@@ -291,6 +291,13 @@ TEST(NetSession, PinsTheServerIdentity) {
 	returning.session.join(join);
 	world.run(0.5);
 	EXPECT_TRUE(returning.saw(Kind::Disconnected, "server identity changed"));
+
+	// Nor does a search that met an impostor replace what the first visit proved.
+	Node& deceived = world.addClient();
+	join.fingerprint = world.host().session.serverFingerprint();
+	deceived.session.join(join);
+	world.run(0.5);
+	EXPECT_TRUE(deceived.saw(Kind::Disconnected, "server identity changed"));
 	std::ofstream(known, std::ios::trunc) << "address nonsense";
 	EXPECT_THROW(KnownServers{known}, NetCryptoError);
 	std::filesystem::remove(known);
@@ -346,12 +353,44 @@ TEST(KnownServers, RefusesAKeyThatContradictsAnotherCopy) {
 	KnownServers second(path);
 	first.remember("host", genuine);
 	EXPECT_THROW(second.remember("host", impostor), NetCryptoError);
+	EXPECT_THROW(first.remember("host", impostor), NetCryptoError);
 	EXPECT_EQ(KnownServers(path).find("host"), genuine);
-	// An invitation may name a new key for a server that this copy knew.
-	first.remember("host", impostor);
-	EXPECT_EQ(KnownServers(path).find("host"), impostor);
 	std::filesystem::remove(path);
 	std::filesystem::remove(path + ".lock");
+}
+
+TEST(NetSession, NoServerSlowsTheNextOne) {
+	World world;
+	world.settings.tickRate = 0.01f;
+	world.host().session.host(world.settings);
+	Node& ada = world.join("Ada");
+	world.run(0.5);
+	ASSERT_TRUE(ada.session.active());
+	EXPECT_FLOAT_EQ(ada.session.settings().tickRate, 0.01f);
+	ada.session.close();
+	ada.session.rejoin();
+	EXPECT_FLOAT_EQ(ada.session.settings().tickRate, ServerSettings{}.tickRate);
+}
+
+TEST(NetSession, AFailingHandlerEndsOnlyItsLink) {
+	World world;
+	world.host().session.host(world.settings);
+	Node& ada = world.join("Ada");
+	Node& bo = world.join("Bo");
+	world.run(0.5);
+	const auto fail = [](uint32_t, NetChannel, const uint8_t*, size_t) {
+		throw std::runtime_error("a defect in the game");
+	};
+	const uint8_t byte = 1;
+	world.host().session.setMessageHandler(fail);
+	ada.session.send(kHostPeerId, NetChannel::Reliable, &byte, 1);
+	world.run(0.5);
+	EXPECT_TRUE(ada.saw(Kind::Disconnected, "failed message"));
+	EXPECT_TRUE(bo.session.active());
+	bo.session.setMessageHandler(fail);
+	world.host().session.send(bo.session.localPeerId(), NetChannel::Reliable, &byte, 1);
+	world.run(0.5);
+	EXPECT_TRUE(bo.saw(Kind::Disconnected, "failed message"));
 }
 
 TEST(NetSession, ClientsTrackServerTime) {

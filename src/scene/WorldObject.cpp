@@ -7,6 +7,7 @@
 #include "../animation/AnimationSystem.h"
 #include "../events/EventBus.h"
 #include "../hotreload/EntityHandleRegistry.h"
+#include "RemovalBan.h"
 #include "Scene.h"
 
 namespace bird {
@@ -299,6 +300,7 @@ void WorldObject::addComponent(_own<Component> component) {
 }
 
 void WorldObject::removeComponent(Component* component) {
+	RemovalBan::check();
 	if (m_isInitiated) {
 		component->deinit();
 		component->_deinit();

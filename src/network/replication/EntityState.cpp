@@ -8,6 +8,7 @@
 #include "../../scene/WorldObject.h"
 #include "../../scene/components/Component.h"
 #include "../../serialization/ComponentRegistry.h"
+#include "Limits.h"
 
 namespace bird {
 namespace {
@@ -17,7 +18,6 @@ constexpr double kPositionSteps = 512.0;
 constexpr unsigned kLowBits = 20;
 /** Centres the low word on the origin: it spans -1024 m to 1024 m there. */
 constexpr int64_t kLowBias = int64_t{1} << (kLowBits - 1);
-constexpr double kPositionLimit = 4.0e12;
 
 void hashText(uint32_t& hash, const std::string& text) {
 	for (const char character : text) {
@@ -76,7 +76,7 @@ void EntityState::refreshBindings() {
 void EntityState::capturePose(std::vector<uint32_t>& words) const {
 	const WorldVector3& position = m_object->getWorldPosition();
 	for (int axis = 0; axis < 3; axis++) {
-		if (!(std::fabs(position[axis]) <= kPositionLimit)) continue;
+		if (!limits::within(position[axis], limits::kPosition)) continue;
 		const int64_t steps = std::llround(position[axis] * kPositionSteps) + kLowBias;
 		const auto raw = static_cast<uint64_t>(steps);
 		words[axis * 2] = static_cast<uint32_t>(raw & ((1u << kLowBits) - 1u));
@@ -87,7 +87,11 @@ void EntityState::capturePose(std::vector<uint32_t>& words) const {
 		words[6] = net::packRotation(rotation);
 	}
 	const Vector3& scale = m_object->getScale();
-	for (int axis = 0; axis < 3; axis++) net::packFloat(scale[axis], words[7 + axis]);
+	for (int axis = 0; axis < 3; axis++) {
+		if (limits::within(scale[axis], limits::kScale)) {
+			net::packFloat(scale[axis], words[7 + axis]);
+		}
+	}
 }
 
 bool EntityState::decodePose(const std::vector<uint32_t>& words, NetPose& out) {
@@ -97,10 +101,14 @@ bool EntityState::decodePose(const std::vector<uint32_t>& words, NetPose& out) {
 		// The high word sheds the top 12 bits of the sign; restore them.
 		const int64_t steps = static_cast<int64_t>(raw << 12) >> 12;
 		out.position[axis] = static_cast<double>(steps - kLowBias) / kPositionSteps;
+		if (!limits::within(out.position[axis], limits::kPosition)) return false;
 	}
 	if (!net::unpackRotation(words[6], out.rotation)) return false;
 	for (int axis = 0; axis < 3; axis++) {
-		if (!net::unpackFloat(words[7 + axis], out.scale[axis])) return false;
+		if (!net::unpackFloat(words[7 + axis], out.scale[axis]) ||
+				!limits::within(out.scale[axis], limits::kScale)) {
+			return false;
+		}
 	}
 	return true;
 }
@@ -122,14 +130,21 @@ void EntityState::capture(std::vector<uint32_t>& words) {
 
 bool EntityState::applyFields(
 		const std::vector<uint32_t>& words, const std::vector<bool>& changed) {
-	refreshBindings();
-	for (const Binding& binding : m_bindings) {
+	const std::weak_ptr<const bool> alive = m_alive;
+	for (size_t index = 0; index < m_bindings.size(); index++) {
+		refreshBindings();
+		const Binding binding = m_bindings[index];
 		const auto first = changed.begin() + static_cast<std::ptrdiff_t>(binding.firstWord);
 		const auto last = first + static_cast<std::ptrdiff_t>(binding.codec->bits.size());
 		if (binding.component == nullptr || std::find(first, last, true) == last) continue;
-		if (!binding.codec->apply(*binding.component, words.data() + binding.firstWord)) {
-			return false;
+		try {
+			if (!binding.codec->apply(*binding.component, words.data() + binding.firstWord)) {
+				return false;
+			}
+		} catch (const std::exception&) {
+			return false;  // the setter of the component refuses the value
 		}
+		if (alive.expired()) return true;  // the setter removed the object, and this state with it
 	}
 	return true;
 }

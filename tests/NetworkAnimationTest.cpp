@@ -302,6 +302,10 @@ TEST_F(NetAnimation, RefusesWhatNoHostCanHaveSent) {
 			{3, nan},		   // speed
 			{4, nan},		   // phase
 			{6, 0x7FF00000u},  // moment
+			{3, 0x7149F2CAu},  // finite, yet absurd: speed, phase, moment, and fade
+			{4, 0x7149F2CAu},
+			{6, 0x7E37E43Cu},
+			{7, 0x7149F2CAu},
 			{7, nan},		   // fade
 			{7, 0xBF800000u},  // negative fade
 	};

@@ -4,6 +4,8 @@
 #include <cmath>
 #include <cstdio>
 #include <limits>
+#include <cstring>
+#include <functional>
 #include <memory>
 #include <random>
 #include <string>
@@ -15,6 +17,7 @@
 #include "network/replication/NetworkIdentityComponent.h"
 #include "network/socket/MemoryHub.h"
 #include "network/socket/NetSimulator.h"
+#include "network/wire/NetBuffer.h"
 #include "physics/CharacterControllerComponent.h"
 #include "physics/PhysicsServer.h"
 #include "physics/RigidBodyComponent.h"
@@ -28,6 +31,9 @@ using namespace bird;
 namespace {
 
 enum class Mood : int32_t { Calm = 0, Angry = -7 };
+
+/** Hears of every arriving mood, as the script of a game does. */
+std::function<void(WorldObject*)> onMood;
 
 class NetProbeComponent : public Component {
    public:
@@ -62,7 +68,10 @@ void registerProbe() {
 				b.field("lean", &P::lean).replicated();
 				b.enumField<Mood>(
 						 "mood", [](const P& c) { return c.mood; },
-						 [](P& c, Mood mood) { c.mood = mood; })
+						 [](P& c, Mood mood) {
+							 c.mood = mood;
+							 if (onMood) onMood(c.world_object());
+						 })
 						.replicated();
 				b.field("secret", &P::secret);
 			});
@@ -463,6 +472,51 @@ TEST_F(NetReplication, PhysicsOfMirroredObjectsFollowsTheHost) {
 	machines.clear();  // the scenes hold physics worlds of the server above
 }
 
+TEST_F(NetReplication, AChangeMayRemoveItsObject) {
+	Machine& server = add();
+	Machine& client = add();
+	WorldObject* actor = server.replication().spawn("actor", WorldVector3(0.0));
+	host();
+	join(client);
+	run(0.5);
+	WorldObject* copy = client.replication().find(1);
+	ASSERT_NE(copy, nullptr);
+	onMood = [&](WorldObject* object) {
+		if (object == copy) client.scene.removeChild(object);
+	};
+	// Fields before and after the one whose arrival removes the object.
+	component<NetProbeComponent>(actor)->health = 0;
+	component<NetProbeComponent>(actor)->mood = Mood::Angry;
+	run(0.5);
+	onMood = nullptr;
+	EXPECT_EQ(client.replication().count(), 0u);
+	EXPECT_TRUE(client.system.session().active()) << client.ending;
+	component<NetProbeComponent>(actor)->health = 50;
+	run(0.5);
+	EXPECT_TRUE(client.system.session().active()) << client.ending;
+}
+
+/** A clock and moments that no session reaches, though each number is finite. */
+TEST_F(NetReplication, AbsurdMomentsEndTheSession) {
+	Machine& server = add();
+	Machine& client = add();
+	host();
+	join(client);
+	run(0.5);
+	ByteWriter update;
+	update.u8(0);
+	update.u32(1);
+	update.u32(0);
+	uint64_t bits = 0;
+	const double seconds = 1.0e300;
+	std::memcpy(&bits, &seconds, sizeof(bits));
+	update.u64(bits);
+	server.system.session().sendReplication(client.system.session().localPeerId(),
+			NetChannel::Reliable, update.data().data(), update.data().size());
+	run(0.2);
+	EXPECT_EQ(client.ending, "invalid replication data");
+}
+
 TEST_F(NetReplication, SurvivesDamagedData) {
 	Machine& server = add();
 	Machine& client = add();
@@ -719,6 +773,12 @@ TEST(SnapshotInterpolator, BlendsHoldsAndJumps) {
 	EXPECT_EQ(pose.position.x, 10.0);
 	motion.sample(4.5, pose);
 	EXPECT_NEAR(pose.position.x, 15.0, 1e-9);
+
+	SnapshotInterpolator absurd;
+	absurd.push(-1.7e308, at(1.0));
+	absurd.push(1.7e308, at(1.0));
+	ASSERT_TRUE(absurd.sample(1.0e308, pose));
+	EXPECT_EQ(pose.position.x, 1.0) << "neither infinite nor undefined";
 
 	motion.push(5.1, at(5000.0));
 	motion.sample(5.05, pose);

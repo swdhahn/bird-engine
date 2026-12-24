@@ -43,6 +43,9 @@ constexpr double kClosingSeconds = 1.0;
 constexpr double kClockPingSeconds = 0.2;
 constexpr size_t kMaxNameBytes = 32;
 constexpr size_t kMaxNoticeBytes = 500;
+/** Beyond this, a server's clock is a lie rather than a long session. */
+constexpr double kLatestServerSeconds = 1.0e9;
+constexpr const char* kFailedMessage = "failed message";
 /** Each answer costs a signature, about 50 microseconds. */
 constexpr double kAnswersPerSecond = 100.0;
 /** Room for an identity proof, since external services issue long tokens. */
@@ -109,6 +112,29 @@ void sendReliable(NetConnection& connection, const ByteWriter& writer) {
 
 void sendUnreliable(NetConnection& connection, const ByteWriter& writer) {
 	connection.sendUnreliable(writer.data().data(), writer.data().size());
+}
+
+/** What a stranger gives as a reason, provided that it is safe to print. */
+bool readReason(ByteReader& reader, std::string& out) {
+	if (!reader.str16(out)) return false;
+	if (!utf8::isPrintable(out, kMaxNoticeBytes)) out = "disconnected";
+	return true;
+}
+
+/**
+ * Lets game code handle data from another machine. An exception must not end
+ * the program, or strangers could provoke one.
+ * @return Why the link must end, or an empty text.
+ */
+template <typename Handler>
+std::string contain(const Handler& handler) {
+	try {
+		return handler();
+	} catch (const std::exception& error) {
+		platform::log(platform::LogLevel::Error,
+				std::string("A message from another machine failed: ") + error.what());
+		return kFailedMessage;
+	}
 }
 
 bool readSecret(ByteReader& reader, SecretString& out) {
@@ -287,6 +313,7 @@ void NetSession::join(const JoinSettings& settings) {
 		m_knownServersFile = settings.knownServersFile;
 	}
 	openSocket("", 0);
+	m_settings = {};  // an earlier server's rate could be too slow even for a login
 	m_join = settings;
 	m_role = NetRole::Client;
 	m_epoch++;
@@ -639,12 +666,18 @@ void NetSession::dispatchOnHost(Peer& peer, uint8_t kind, NetChannel channel, co
 	}
 	if (peer.state != PeerState::Joined) return;
 	if (kind == static_cast<uint8_t>(Envelope::Game)) {
-		if (size > 0 && m_handler) m_handler(peer.id, channel, data, size);
+		if (size == 0 || !m_handler) return;
+		const std::string failure = contain([&] {
+			m_handler(peer.id, channel, data, size);
+			return std::string();
+		});
+		if (!failure.empty()) beginClosing(peer, failure, nowSeconds);
 		return;
 	}
 	if (kind == static_cast<uint8_t>(Envelope::Replication)) {
 		if (!m_replicationHandler) return;
-		const std::string failure = m_replicationHandler(peer.id, data, size);
+		const std::string failure =
+				contain([&] { return m_replicationHandler(peer.id, data, size); });
 		if (!failure.empty()) beginClosing(peer, failure, nowSeconds);
 		return;
 	}
@@ -897,11 +930,16 @@ void NetSession::dispatchOnClient(Peer& peer, uint8_t kind, NetChannel channel, 
 	std::string text;
 	switch (static_cast<Envelope>(kind)) {
 		case Envelope::Game:
-			if (m_admitted && size > 0 && m_handler) m_handler(kHostPeerId, channel, data, size);
+			if (!m_admitted || size == 0 || !m_handler || m_pendingEnd.has_value()) return;
+			text = contain([&] {
+				m_handler(kHostPeerId, channel, data, size);
+				return std::string();
+			});
+			if (!text.empty()) m_pendingEnd = text;
 			return;
 		case Envelope::Replication:
 			if (!m_admitted || !m_replicationHandler || m_pendingEnd.has_value()) return;
-			text = m_replicationHandler(kHostPeerId, data, size);
+			text = contain([&] { return m_replicationHandler(kHostPeerId, data, size); });
 			if (!text.empty()) m_pendingEnd = text;
 			return;
 		case Envelope::Welcome: {
@@ -910,15 +948,21 @@ void NetSession::dispatchOnClient(Peer& peer, uint8_t kind, NetChannel channel, 
 			uint16_t count = 0;
 			bool valid = !m_admitted && reader.u32(id) && id != kHostPeerId &&
 						 reader.f32(settings.tickRate) && reader.f32(settings.interpolationDelay) &&
-						 reader.f32(settings.loadSeconds) && reader.u16(settings.maxPlayers) && reader.str16(settings.name) &&
-						 reader.str16(settings.scene) && reader.u16(count);
+						 reader.f32(settings.loadSeconds) && reader.u16(settings.maxPlayers) &&
+						 reader.str16(settings.name) && reader.str16(settings.scene) &&
+						 reader.u16(count);
 			for (uint16_t index = 0; valid && index < count; index++) {
 				uint32_t other = 0;
-				valid = reader.u32(other) && reader.str16(text);
+				valid = reader.u32(other) && reader.str16(text) &&
+						utf8::isPrintable(text, kMaxNameBytes);
 				if (valid) roster[other] = text;
 			}
-			if (!valid || !reader.exhausted() || !std::isfinite(settings.tickRate) ||
-					!(settings.tickRate > 0.0f) || !std::isfinite(settings.interpolationDelay) ||
+			const auto printable = [](const std::string& name) {
+				return name.empty() || utf8::isPrintable(name, name.size());
+			};
+			if (!valid || !reader.exhausted() || !printable(settings.name) ||
+					!printable(settings.scene) || !(settings.tickRate > 0.0f) ||
+					settings.tickRate > 240.0f || !std::isfinite(settings.interpolationDelay) ||
 					!(settings.interpolationDelay >= 0.0f) ||
 					!(settings.loadSeconds > 0.0f) || !std::isfinite(settings.loadSeconds)) {
 				m_pendingEnd = "invalid welcome";
@@ -936,16 +980,19 @@ void NetSession::dispatchOnClient(Peer& peer, uint8_t kind, NetChannel channel, 
 			return;
 		}
 		case Envelope::PeerJoined:
-			if (!reader.u32(id) || !reader.str16(text) || !reader.exhausted()) return;
+			if (!reader.u32(id) || !reader.str16(text) || !reader.exhausted() ||
+					!utf8::isPrintable(text, kMaxNameBytes)) {
+				return;
+			}
 			m_roster[id] = text;
 			m_events.push_back({Event::Kind::PeerJoined, id, text, ""});
 			return;
 		case Envelope::PeerLeft:
-			if (!reader.u32(id) || !reader.str16(text) || !reader.exhausted()) return;
+			if (!reader.u32(id) || !readReason(reader, text) || !reader.exhausted()) return;
 			if (m_roster.erase(id) > 0) m_events.push_back({Event::Kind::PeerLeft, id, text, ""});
 			return;
 		case Envelope::PeerLost:
-			if (!reader.u32(id) || !reader.str16(text) || !reader.exhausted()) return;
+			if (!reader.u32(id) || !readReason(reader, text) || !reader.exhausted()) return;
 			if (m_roster.count(id) > 0) m_events.push_back({Event::Kind::PeerLost, id, text, ""});
 			return;
 		case Envelope::PeerReturned:
@@ -960,7 +1007,7 @@ void NetSession::dispatchOnClient(Peer& peer, uint8_t kind, NetChannel channel, 
 			m_events.push_back({Event::Kind::Notice, kHostPeerId, text, ""});
 			return;
 		case Envelope::Disconnect:
-			m_pendingEnd = reader.str16(text) && !text.empty() ? text : "disconnected";
+			m_pendingEnd = readReason(reader, text) ? text : "disconnected";
 			return;
 		case Envelope::ClockPong: {
 			uint64_t sentBits = 0;
@@ -968,7 +1015,10 @@ void NetSession::dispatchOnClient(Peer& peer, uint8_t kind, NetChannel channel, 
 			if (!reader.u64(sentBits) || !reader.u64(serverBits) || !reader.exhausted()) return;
 			const double sentAt = fromBits(sentBits);
 			const double server = fromBits(serverBits);
-			if (!std::isfinite(sentAt) || !std::isfinite(server) || sentAt > nowSeconds) return;
+			if (!std::isfinite(sentAt) || sentAt > nowSeconds ||
+					!(std::fabs(server) <= kLatestServerSeconds)) {
+				return;
+			}
 			m_clock.addSample(sentAt, nowSeconds, server);
 			return;
 		}
@@ -1001,7 +1051,15 @@ void NetSession::advanceJoin(double nowSeconds) {
 		}
 		std::optional<ServerPublicKey> expected =
 				m_knownServers->find(m_join.host + ":" + std::to_string(m_join.port));
-		if (!m_join.fingerprint.empty()) expected = parseFingerprint(m_join.fingerprint);
+		if (!m_join.fingerprint.empty()) {
+			const ServerPublicKey wanted = parseFingerprint(m_join.fingerprint);
+			// A search may have met an impostor, so what the file remembers prevails.
+			if (expected && *expected != wanted && !m_join.knownServersFile.empty()) {
+				endClientSession("server identity changed");
+				return;
+			}
+			expected = wanted;
+		}
 		m_clientHandshake = std::make_unique<ClientHandshake>(
 				nowSeconds, m_joinDeadline - nowSeconds, expected);
 	}

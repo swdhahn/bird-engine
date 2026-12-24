@@ -72,6 +72,7 @@ Hands-on walkthroughs introducing engine systems progressively with complete, ru
 - **[Tutorial 7: 3D NavMesh & AI Pathfinding](tutorials/07_ai_navmesh_pathfinding.md)**: Baking 3D NavMeshes from scene geometry with Recast, saving and loading `.bnav` binary files, querying paths with Detour, steering `NavAgent` crowds in C++ and Dart, and 3D debug visualization.
 - **[Tutorial 8: Multiplayer Games in Dart](tutorials/08_multiplayer.md)**: Hosting and joining, shared values with `NetVar`, predicted player movement, remote calls, and what a host must verify.
 - **[Tutorial 9: Running a Dedicated Server](tutorials/09_dedicated_server.md)**: Settings, firewall and router, bans and the server console, and the list service for publishers.
+- **[Tutorial 10: The Trial Before a Release](tutorials/10_multiplayer_trial.md)**: A checklist for two computers, the internet, and the public list, and what to do about a fault.
 
 ### 3. [Architecture Deep Dives](architecture/lifecycle_and_main_loop.md)
 Under-the-hood technical references detailing internal mechanics and design decisions.

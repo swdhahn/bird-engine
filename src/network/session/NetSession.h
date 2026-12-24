@@ -40,7 +40,10 @@ struct JoinSettings {
 	SecretString password;
 	/** Must equal the server's ServerSettings::gameId. */
 	std::string gameId;
-	/** Fingerprint from an invitation. Empty trusts the key pinned on an earlier visit. */
+	/**
+	 * Fingerprint from an invitation or a search. Empty trusts the key pinned on an
+	 * earlier visit. When knownServersFile names another key, joining fails.
+	 */
 	std::string fingerprint;
 	/** File of pinned keys. Empty pins for the lifetime of the session object. */
 	std::string knownServersFile;

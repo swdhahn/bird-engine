@@ -22,12 +22,14 @@ In C++, `Application` provides `getNetSession()`, `getReplication()`, `getRemote
 ## Security
 
 - **Channel:** a post-quantum hybrid key exchange (X-Wing), then XChaCha20-Poly1305 for every packet, with protection against replay.
-- **Server identity:** an Ed25519 key in a private file. Clients pin the key on their first visit, or verify a fingerprint from an invitation.
+- **Server identity:** an Ed25519 key in a private file. Clients pin the key on their first visit, or verify a fingerprint from an invitation. A key that an earlier visit pinned prevails over the fingerprint in a search result; if they differ, joining fails.
 - **Passwords:** sent only inside the encrypted channel and stored as Argon2id hashes. The command line accepts a prompt or a file, never the password itself.
 - **Player identity:** each player proves who they are; see [Identity](#identity-bans-and-returning-players).
 - **Authority:** clients send controls and requests, never results. The host stamps the origin of every call.
-- **Hostile data:** each decoder rejects whatever its encoder cannot produce, and the offender is removed. This includes player names in malformed UTF-8.
-- **Faults:** an exception provoked by a client's input or call removes that client; the server continues.
+- **Hostile data:** each decoder rejects whatever its encoder cannot produce, and the offender is removed. This includes player names in malformed UTF-8, and text that could command a terminal.
+- **Limits:** `Limits.h` bounds every position, speed, scale, and moment from another machine, in both directions. Finite but absurd numbers would otherwise overflow inside the physics library and end the program. A position may reach 4 × 10¹² m, a speed 100 km/s, and a session 30 years. A number that a player enters without a declared range may reach 10⁹; whoever exceeds that is removed.
+- **Faults:** an exception that a message provokes ends the link on which that message arrived, never the program.
+- **Removal within callbacks:** a script may remove its object from `onChanged`, `sampleInput`, or `simulate`. Only while `isReplaying` is true do `removeChild` and `removeComponent` throw, because prediction then holds references to the body.
 
 No outside party has audited this design. The engine cannot judge the rules of a game: a handler must verify whether a permitted request makes sense.
 
@@ -171,3 +173,5 @@ A replay repeats the network and `PlayerInputComponent` (in Dart, `NetworkInput`
 `Net*` suites run against a simulated network with loss, delay, and reordering, always from fixed seeds. `DartNetwork` drives a host and a client whose scripts share one isolate; `_setDartNetwork()` selects the machine.
 
 `NetReplication.ACrowdedServerKeepsItsTick` guards the cost of a server: 32 players among 500 moving objects, with a view distance of 60 m. An optimized build measured 0.35 ms per tick and 12 KB/s per player on the development computer.
+
+`NetHostile` alters messages between an honest server and a client, after decryption, and requires that nobody else suffers. `NetEndurance` lets 32 players join, leave, crash, return, and change levels, then compares every machine with the host. Both are brief by default. Before a release, set `BIRD_LONG_TESTS=1` for runs of many minutes; `BIRD_TEST_SEED` gives the endurance run another course. [Tutorial 10](../tutorials/10_multiplayer_trial.md) lists what only people can test.

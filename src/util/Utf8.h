@@ -23,7 +23,7 @@ bool isValid(const std::string& text);
 
 /**
  * True for well-formed text of 1 to `maxBytes` bytes without control characters,
- * which is therefore safe to print.
+ * line separators, or marks that reorder text, which is therefore safe to print.
  */
 bool isPrintable(const std::string& text, size_t maxBytes);
 

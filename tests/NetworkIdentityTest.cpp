@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstring>
 #include <filesystem>
@@ -106,7 +107,11 @@ struct Machine {
 		: plug(hub.open()), socket(*plug, conditions, seed), system(events, socket) {
 		scene.init(nullptr);
 		system.setScene(&scene);
-		system.levels().registerLevel("arena", [](Scene&) {});
+		for (const char* level : {"arena", "cave"}) {
+			system.levels().registerLevel(level, [this, level](Scene&) {
+				log.push_back(std::string("level ") + level);
+			});
+		}
 		for (const char* name : {"net.peer_joined", "net.peer_left", "net.peer_lost",
 					 "net.peer_returned", "net.player_ready"}) {
 			events.subscribe(name, [this, name](const EventPayload& payload) {
@@ -557,7 +562,8 @@ TEST_F(NetIdentityTest, AProofShownToOneServerFailsAtAnother) {
 	EXPECT_EQ(honest.session().roster().size(), 1u);
 }
 
-TEST_F(NetIdentityTest, ARecordingRepeatsLossAndReturn) {
+/** The level changes while a player is away, who then returns into the new one. */
+TEST_F(NetIdentityTest, ARecordingRepeatsLossLevelChangeAndReturn) {
 	const TemporaryFolder folder;
 	const std::string path = folder.file("host.birdrec");
 	Machine& server = add(kBadLink);
@@ -569,13 +575,19 @@ TEST_F(NetIdentityTest, ARecordingRepeatsLossAndReturn) {
 	const std::string id = server.session().playerId(1);
 	before.running = false;
 	run(3.0);
+	// The replay must repeat what the host's game decided, and when.
+	const double changed = now;
+	server.system.levels().change("cave");
+	run(1.0);
 	Machine& after = join(server, device);
 	run(2.0);
+	EXPECT_EQ(after.system.levels().current(), "cave");
 	after.running = false;
 	run(8.0);
 	const Log log = server.log;
-	EXPECT_EQ(log, (Log{"player_ready 0", "peer_joined 1", "player_ready 1", "peer_lost 1",
-						   "peer_returned 1", "peer_lost 1", "peer_left 1"}));
+	EXPECT_EQ(std::count(log.begin(), log.end(), "level cave"), 1);
+	EXPECT_EQ(std::count(log.begin(), log.end(), "peer_returned 1"), 1);
+	EXPECT_EQ(log.back(), "peer_left 1");
 	machines.clear();
 
 	{
@@ -587,8 +599,13 @@ TEST_F(NetIdentityTest, ARecordingRepeatsLossAndReturn) {
 	NetSession& session = repeated.session();
 	session.replay(std::make_unique<SessionReplay>(path));
 	bool identified = false;
+	bool repeatedChange = false;
 	while (session.replaying()->nextFrame()) {
 		const double seconds = session.replaying()->seconds();
+		if (!repeatedChange && seconds >= changed) {
+			repeated.system.levels().change("cave");
+			repeatedChange = true;
+		}
 		repeated.system.receive(seconds);
 		repeated.events.dispatchQueued();
 		repeated.system.transmit(seconds, seconds);

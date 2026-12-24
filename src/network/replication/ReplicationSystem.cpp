@@ -15,6 +15,7 @@
 #include "../../scene/Scene.h"
 #include "../../serialization/PrefabManager.h"
 #include "../wire/NetBuffer.h"
+#include "Limits.h"
 #include "NetworkIdentityComponent.h"
 #include "PredictedBody.h"
 
@@ -51,20 +52,20 @@ static_assert(NetInput::kMaxBytes * 8 < (1u << kInputSizeBits), "input size fiel
 /** Without input for this many steps, a character stops and a vehicle brakes. */
 constexpr uint32_t kAbandonedSteps = 15;
 
-void writeDouble(BitWriter& writer, double value) {
+void writeSeconds(BitWriter& writer, double value) {
 	uint64_t raw = 0;
 	std::memcpy(&raw, &value, sizeof(raw));
 	writer.bits(static_cast<uint32_t>(raw), 32);
 	writer.bits(static_cast<uint32_t>(raw >> 32), 32);
 }
 
-bool readDouble(BitReader& reader, double& value) {
+bool readSeconds(BitReader& reader, double& value) {
 	uint32_t low = 0;
 	uint32_t high = 0;
 	if (!reader.bits(low, 32) || !reader.bits(high, 32)) return false;
 	const uint64_t raw = (static_cast<uint64_t>(high) << 32) | low;
 	std::memcpy(&value, &raw, sizeof(value));
-	return std::isfinite(value);
+	return limits::within(value, limits::kSeconds);
 }
 
 /** Copies `count` bits between a reader and a writer of ample size. */
@@ -135,7 +136,13 @@ void applyPose(WorldObject& object, const NetPose& pose) {
 	// Unchanged setters are skipped: each one wakes the renderer and physics.
 	if (object.getWorldPosition() != pose.position) object.setWorldPosition(pose.position);
 	if (object.getWorldRotation() != pose.rotation) object.setWorldRotation(pose.rotation);
-	if (object.getScale() != pose.scale) object.setScale(pose.scale);
+	if (object.getScale() == pose.scale) return;
+	// A shape cannot vanish, not even while a blend mirrors the object.
+	const Vector3 size = glm::abs(pose.scale);
+	const bool vanishing = std::min({size.x, size.y, size.z}) < limits::kSolidScale;
+	if (!vanishing || findComponent<RigidBodyComponent>(object) == nullptr) {
+		object.setScale(pose.scale);
+	}
 }
 
 /** What queries can hit of an object, or null. */
@@ -553,7 +560,7 @@ void ReplicationSystem::announce(
 	message.u32(m_tick);
 	uint8_t state[8 + EntityState::kMaxBits / 8];
 	BitWriter writer(state, sizeof(state));
-	writeDouble(writer, m_tickSeconds);
+	writeSeconds(writer, m_tickSeconds);
 	for (size_t word = 0; word < entity.words.size(); word++) {
 		writer.bits(entity.words[word], entity.state.bits()[word]);
 	}
@@ -624,7 +631,7 @@ void ReplicationSystem::sendUpdates(uint32_t peerId, Client& client, double nowS
 		writer.bits(static_cast<uint32_t>(Message::Updates), 8);
 		writer.bits(m_tick, 32);
 		writer.bits(client.structure, 32);
-		writeDouble(writer, m_tickSeconds);
+		writeSeconds(writer, m_tickSeconds);
 		Datagram datagram{m_tick, {}};
 		while (next != candidates.end() &&
 				writeUpdate(writer, next->netId, *next->view->entity, *next->view)) {
@@ -724,7 +731,8 @@ void ReplicationSystem::steerHosted(uint32_t netId, Hosted& entity, float fixedD
 	const uint32_t owner = entity.ownerPeerId;
 	if (owner == kHostPeerId) {
 		const std::optional<NetInput> sampled = sampleLocal(netId, *input);
-		if (sampled) apply(*input, *sampled, fixedDelta);
+		// Reading the controls is game code, which may have removed the object.
+		if (sampled && m_hosted.count(netId) != 0) apply(*input, *sampled, fixedDelta);
 		return;
 	}
 	NetInput taken[InputQueue::kMaxTaken];
@@ -771,7 +779,7 @@ void ReplicationSystem::steerMirrored(uint32_t netId, Mirrored& entity, float fi
 	auto* input = findInput(object);
 	if (input == nullptr) return;
 	const std::optional<NetInput> sampled = sampleLocal(netId, *input);
-	if (!sampled) return;
+	if (!sampled || m_mirrored.count(netId) == 0) return;	// its own controls removed it
 	entity.prediction->begin(*sampled);
 	// Without a body nothing could undo a wrong guess, so the host decides.
 	if (isPredictable(object)) {
@@ -802,7 +810,7 @@ void ReplicationSystem::sendInputs() {
 		writer.bits(static_cast<uint32_t>(Message::Inputs), 8);
 		writer.varU32(netId);
 		writer.bits(pending.back().sequence, 32);
-		writeDouble(writer, m_shownSeconds);
+		writeSeconds(writer, m_shownSeconds);
 		writer.bits(static_cast<uint32_t>(count - 1), kInputCountBits);
 		NetInput previous;
 		for (auto step = pending.end() - static_cast<std::ptrdiff_t>(count); step != pending.end();
@@ -825,7 +833,7 @@ bool ReplicationSystem::receiveInputs(uint32_t peerId, const uint8_t* data, size
 	uint32_t newest = 0;
 	uint32_t count = 0;
 	double viewSeconds = 0.0;
-	if (!reader.varU32(netId) || !reader.bits(newest, 32) || !readDouble(reader, viewSeconds) ||
+	if (!reader.varU32(netId) || !reader.bits(newest, 32) || !readSeconds(reader, viewSeconds) ||
 			!reader.bits(count, kInputCountBits) || newest <= count) {
 		return false;
 	}
@@ -960,7 +968,7 @@ std::string ReplicationSystem::receiveSpawn(const uint8_t* data, size_t size) {
 	if (entity.state.layoutHash() != hash) return "prefab '" + prefab + "' differs from the host's";
 	BitReader reader(data + (size - header.remaining()), header.remaining());
 	double tickSeconds = 0.0;
-	if (!readDouble(reader, tickSeconds)) return malformed;
+	if (!readSeconds(reader, tickSeconds)) return malformed;
 	entity.words.resize(bits.size());
 	for (size_t word = 0; word < bits.size(); word++) {
 		if (!reader.bits(entity.words[word], bits[word])) return malformed;
@@ -1017,7 +1025,7 @@ bool ReplicationSystem::receiveUpdates(const uint8_t* data, size_t size) {
 	uint32_t tick = 0;
 	uint32_t structure = 0;
 	double tickSeconds = 0.0;
-	if (!reader.bits(tick, 32) || !reader.bits(structure, 32) || !readDouble(reader, tickSeconds)) {
+	if (!reader.bits(tick, 32) || !reader.bits(structure, 32) || !readSeconds(reader, tickSeconds)) {
 		return false;
 	}
 	if (structure > m_structure) {
@@ -1064,16 +1072,15 @@ bool ReplicationSystem::applyUpdate(
 	}
 	if (tick <= entity.tick) return true;
 	NetPose pose;
-	if (!EntityState::decodePose(words, pose) || !entity.state.applyFields(words, changed)) {
-		return false;
-	}
-	entity.words = std::move(words);
+	if (!EntityState::decodePose(words, pose)) return false;
+	entity.words = words;
 	entity.tick = tick;
 	if (moving > 0 && moving < kLongMotion) {
 		entity.motion.holdUntil(tickSeconds - moving / double(m_session.settings().tickRate));
 	}
 	entity.motion.push(tickSeconds, pose);
-	return true;
+	// Last, because game code hears of the changes and may remove the object.
+	return entity.state.applyFields(words, changed);
 }
 
 std::optional<double> ReplicationSystem::_shownSeconds(uint32_t netId) const {

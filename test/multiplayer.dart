@@ -1,4 +1,4 @@
-/// A small multiplayer game: coloured cubes that run, jump, and drive cars.
+/// A small multiplayer game: figures that run, jump, and drive cars.
 ///
 /// Host and play:       Bird test/multiplayer.dart ""     (then press Host)
 /// Join:                Bird test/multiplayer.dart "" --connect 127.0.0.1 --name Ada
@@ -10,6 +10,7 @@
 library;
 
 import 'dart:ffi' as ffi;
+import 'dart:math' as math;
 
 import 'package:bird_engine/bird_engine.dart';
 
@@ -91,13 +92,61 @@ abstract class Player extends NetworkScript<WorldObject> {
   }
 }
 
-/// A cube that runs and jumps.
-class Walker extends Player {
+/// Cubes that accompany an object. Each machine draws them for itself.
+mixin Attachments on Player {
+  final List<WorldObject> _attached = [];
+
+  void attach(Vector3 halfExtents, Vector4 colour) {
+    final material = Material.create()!;
+    material.object.setBaseColor(colour);
+    final part = WorldObject()
+      ..addComponent(MeshComponent('assets/models/cube.obj')
+        ..setAllMaterials(material))
+      ..setScale(halfExtents);
+    scene!.addChild(part);
+    _attached.add(part);
+  }
+
+  void place(int index, Vector3 position, Quaternion rotation) =>
+      _attached[index]
+        ..setWorldPosition(position)
+        ..setWorldRotation(rotation);
+
+  @override
+  void deinit() {
+    for (final part in _attached) {
+      scene?.removeChild(part);
+    }
+    _attached.clear();
+  }
+}
+
+/// A figure that runs and jumps. Its speed travels as an animation parameter,
+/// so its limbs swing alike on every machine.
+class Walker extends Player with Attachments {
   static const double _walkSpeed = 6.0;
   static const double _jumpSpeed = 6.0;
+  static const double _strideRate = 2.0;
+  static const double _limbLength = 0.4;
+  static const List<String> _limbs = ['legL', 'legR', 'armR', 'armL'];
 
   late final CharacterControllerComponent _character =
       object.findComponent(CharacterControllerComponent.fromHandle)!;
+  late final SkeletalAnimationComponent _animation;
+  double _stride = 0;
+
+  @override
+  void init() {
+    super.init();
+    // One joint per limb, in units of the torso's half extents.
+    object.addComponent(SkeletalAnimationComponent
+        .fromStrList_UInt32List_FloatList_FloatList(
+            _limbs,
+            [-1, -1, -1, -1],
+            [-0.5, -1, 0, 0.5, -1, 0, 1.3, 0.9, 0, -1.3, 0.9, 0],
+            [for (final _ in _limbs) ...[0, 0, 0, 1]]));
+    _animation = object.findComponent(SkeletalAnimationComponent.fromHandle)!;
+  }
 
   @override
   Vector3 get shownPosition => _character.getInterpolatedPosition();
@@ -107,15 +156,40 @@ class Walker extends Player {
     var move = Vector3(input[0] as double, 0, -(input[1] as double));
     if (move.length > 1) move = move.normalized();
     _character.setMoveVelocity(move * _walkSpeed);
+    _animation.setFloat('speed', move.length * _walkSpeed);
+    if (move.length > 0.1) {
+      object.setWorldRotation(
+          fromAngleAxis(math.atan2(-move.x, -move.z), Vector3(0, 1, 0)));
+    }
     if (input[2] as bool) _character.jump(_jumpSpeed);
+  }
+
+  @override
+  void process(double delta) {
+    if (_attached.isEmpty) {
+      for (final _ in _limbs) {
+        attach(Vector3(0.08, _limbLength / 2, 0.08), Vector4(0.85, 0.8, 0.7, 1));
+      }
+    }
+    final speed = _animation.getFloat('speed');
+    _stride += speed * _strideRate * delta;
+    final swing = math.sin(_stride) * 0.9 * speed / _walkSpeed;
+    for (var i = 0; i < _limbs.length; i++) {
+      // Opposite limbs swing together.
+      _animation.setJointLocalRotation(
+          i, fromAngleAxis(i.isEven ? swing : -swing, Vector3(1, 0, 0)));
+      final rotation = _animation.getJointWorldRotation(i);
+      final middle =
+          rotation.rotate(Vector3(0, -_limbLength / 2, 0));
+      place(i, _animation.getJointWorldPosition(i) + middle, rotation);
+    }
   }
 }
 
-/// A car. Its wheels are separate objects, which each machine draws for itself.
-class Driver extends Player {
+/// A car.
+class Driver extends Player with Attachments {
   late final VehicleComponent _vehicle =
       object.findComponent(VehicleComponent.fromHandle)!;
-  final List<WorldObject> _wheels = [];
 
   @override
   Vector3 get shownPosition => object
@@ -128,33 +202,13 @@ class Driver extends Player {
 
   @override
   void process(double delta) {
-    if (_wheels.isEmpty) _addWheels();
-    for (var i = 0; i < _wheels.length; i++) {
-      _wheels[i]
-        ..setWorldPosition(_vehicle.getWheelWorldPosition(i))
-        ..setWorldRotation(_vehicle.getWheelWorldRotation(i));
-    }
-  }
-
-  void _addWheels() {
-    final rubber = Material.create()!;
-    rubber.object.setBaseColor(Vector4(0.03, 0.03, 0.03, 1.0));
     for (var i = 0; i < _vehicle.getWheelCount(); i++) {
-      final wheel = WorldObject()
-        ..addComponent(MeshComponent('assets/models/cube.obj')
-          ..setAllMaterials(rubber))
-        ..setScale(Vector3(0.1, 0.25, 0.25));
-      scene!.addChild(wheel);
-      _wheels.add(wheel);
+      if (_attached.length == i) {
+        attach(Vector3(0.1, 0.25, 0.25), Vector4(0.03, 0.03, 0.03, 1));
+      }
+      place(i, _vehicle.getWheelWorldPosition(i),
+          _vehicle.getWheelWorldRotation(i));
     }
-  }
-
-  @override
-  void deinit() {
-    for (final wheel in _wheels) {
-      scene?.removeChild(wheel);
-    }
-    _wheels.clear();
   }
 }
 
@@ -164,7 +218,7 @@ final Map<String, Vector4> _levels = {
   'desert': Vector4(0.62, 0.48, 0.27, 1.0),
 };
 
-/// Host: the cube or car of every player, by peer id.
+/// Host: the figure or car of every player, by peer id.
 final Map<int, Player> _players = {};
 
 void _addPlayer(int peerId) {
@@ -176,7 +230,7 @@ Player _spawnPlayer(String prefab, Vector3 position, int peerId) =>
     _players[peerId] =
         scriptOf<Player>(Net.spawn(prefab, position, owner: peerId))!;
 
-/// Host: replaces a cube by a car, or a car by a cube.
+/// Host: replaces a figure by a car, or a car by a figure.
 void _exchange(Player player) {
   final position = player.object.getWorldPosition();
   final peerId = player.identity!.ownerPeerId;
@@ -294,13 +348,16 @@ void _defineWorld() {
   definePrefab(
       'walker',
       WorldObject()
-        ..setScale(Vector3(0.5, 0.5, 0.5))
-        // A character stands on its position; the mesh is centred on it.
-        ..setLocalPosition(Vector3(0, 0.5, 0))
+        ..setScale(Vector3(0.25, 0.3, 0.16))
+        // A character stands on its position; the torso floats above the legs.
+        ..setLocalPosition(Vector3(0, 0.7, 0))
         ..addComponent(MeshComponent('assets/models/cube.obj'))
         ..addComponent(CharacterControllerComponent(CharacterSettings()
           ..height = 1.0
           ..radius = 0.4))
+        ..addComponent(NetworkAnimationComponent()
+          ..shareFloat('speed')
+          ..setOwnerDrives(true))
         ..addComponent(Walker().createComponent()));
   definePrefab(
       'car',
@@ -353,7 +410,7 @@ void appEntry(int sceneAddr) {
   final scene = sceneFromAddress(sceneAddr);
   _defineWorld();
 
-  // The cubes of the previous level are gone, whichever machine this is.
+  // The figures of the previous level are gone, whichever machine this is.
   Events.subscribe('net.level_ready', (_) => _players.clear());
   // Occurs on the host, once for each player in every level.
   Events.subscribe('net.player_ready',
@@ -435,7 +492,7 @@ void _addMenuAndCamera(Scene scene, UIManager ui) {
       }));
   menu.add(UIButton('Join')).setOnClick(() => attempt(
       () => Net.join(address.getText(), playerName: name.getText())));
-  // After a broken connection, the host still holds this player's cube.
+  // After a broken connection, the host still holds this player's figure.
   final servers = UIStack(UIAxis.Vertical)..setGap(4);
   menu.add(UIButton('Find servers')).setOnClick(
       () => _showServers(servers, game, () => name.getText()));

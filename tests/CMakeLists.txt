@@ -22,6 +22,7 @@ add_executable(Bird_unit_tests
   NetworkAnimationTest.cpp
   NetworkDiscoveryTest.cpp
   NetworkIdentityTest.cpp
+  NetworkHostileTest.cpp NetworkEnduranceTest.cpp
   ServerConsoleTest.cpp
   HeadlessApplicationTest.cpp
   LaunchOptionsTest.cpp

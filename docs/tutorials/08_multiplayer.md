@@ -1,6 +1,6 @@
 # Tutorial 8: Multiplayer Games in Dart
 
-This tutorial builds the core of [`test/multiplayer.dart`](../../test/multiplayer.dart), a game in which players host, join, run about, and change colour. Read [Tutorial 6](06_dart_scripting.md) first.
+This tutorial builds the core of [`test/multiplayer.dart`](../../test/multiplayer.dart), a game in which players host, join, run about, drive cars, and change colour. Read [Tutorial 6](06_dart_scripting.md) first.
 
 ---
 
@@ -119,7 +119,7 @@ Describe one step of input, read the local controls, and act on them:
 
 `sampleInput()` runs on the player's own machine. `simulate()` runs there at once, so that controls respond without delay, and again on the host, whose result prevails. For both to agree, let the outcome depend only on the input and the character, never on the clock, on random numbers, or on unshared variables. Movement through `simulate()` also prevents cheating with speed, because a client sends controls and never a position.
 
-Start no sounds while `isReplaying` is true: the machine is then repeating steps after a correction.
+Start no sounds and remove no objects while `isReplaying` is true: the machine is then repeating steps after a correction.
 
 Vehicles work alike. Give the prefab a dynamic `RigidBodyComponent` and a `VehicleComponent`, and call `setControls()` in `simulate()`:
 
@@ -182,7 +182,7 @@ Events.subscribe('net.disconnected', (event) => status.setText('${event['reason'
 ```
 
 - `Net.host` keeps the server's identity in `server.key`. Never share or publish that file.
-- `Net.join` remembers each server's identity in `known_servers.txt` and refuses an impostor on later visits. Several copies of a game may share that file. For certainty on the first visit, include `Net.serverFingerprint` in the invitation and pass that text as `fingerprint`.
+- `Net.join` remembers each server's identity in `known_servers.txt` and refuses an impostor on later visits. Several copies of a game may share that file. For certainty on the first visit, include `Net.serverFingerprint` in the invitation and pass that text as `fingerprint`. A remembered identity prevails over a different `fingerprint`; after the owner of a server has replaced its key deliberately, delete the line of that server from the file.
 - Set `gameId` to a name and version, such as `'chess-2'`, so that mismatched games refuse one another.
 - Dart cannot erase a string from memory. For the strictest handling of a password, use `--ask-password`.
 

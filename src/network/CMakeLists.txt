@@ -46,6 +46,7 @@ add_library(
   replication/InterestGrid.cpp
   replication/InputQueue.h
   replication/InputQueue.cpp
+  replication/Limits.h
   replication/PredictedBody.h
   replication/PredictedBody.cpp
   replication/PredictedMotion.h

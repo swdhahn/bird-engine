@@ -41,6 +41,7 @@ bool SnapshotInterpolator::sample(double seconds, NetPose& out) const {
 	const double distance = glm::length(after.pose.position - before.pose.position);
 	if (distance > kTeleportSpeed * span) return true;
 	const double fraction = (seconds - before.seconds) / span;
+	if (!(fraction >= 0.0 && fraction <= 1.0)) return true;
 	// Written so that equal ends give exactly that value. glm::mix() would change
 	// the last digit in every frame, and rebuild the collision shape each time.
 	const auto part = static_cast<float>(fraction);
