@@ -1,6 +1,7 @@
 #ifndef BIRD_FOLIAGE_FRAME_H
 #define BIRD_FOLIAGE_FRAME_H
 
+#include <memory>
 #include <string>
 #include <vector>
 
