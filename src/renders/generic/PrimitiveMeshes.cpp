@@ -63,6 +63,18 @@ PrimitiveGeometry generateLightCone(uint32_t segments) {
 	return g;
 }
 
+PrimitiveGeometry generateSkyCube() {
+	PrimitiveGeometry g;
+	for (int corner = 0; corner < 8; corner++) {
+		for (int axis = 0; axis < 3; axis++) {
+			g.positions.push_back((corner >> axis) & 1 ? 1.0f : -1.0f);
+		}
+	}
+	g.indices = {0, 1, 3, 0, 3, 2, 4, 6, 7, 4, 7, 5, 0, 2, 6, 0, 6, 4, 1, 5, 7, 1, 7, 3, 0, 4, 5, 0,
+			5, 1, 2, 3, 7, 2, 7, 6};
+	return g;
+}
+
 std::shared_ptr<Mesh> buildPositionMesh(const PrimitiveGeometry& geometry) {
 	auto positions = std::make_unique<float[]>(geometry.positions.size());
 	std::memcpy(positions.get(), geometry.positions.data(),

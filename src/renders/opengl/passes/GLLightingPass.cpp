@@ -2,27 +2,12 @@
 
 #include "../GLApi.h"
 
-#include <cmath>
 
 #include "../../../util/ResourceManager.h"
 #include "../../generic/PrimitiveMeshes.h"
 #include "../GLDrawCommands.h"
 
 namespace bird::gl {
-
-Matrix4 lightVolumeTransform(const LightSnapshot& light) {
-	if (light.type == LightType::Spot) {
-		const Vector3 forward = glm::normalize(light.direction);
-		const Vector3 up = std::abs(forward.y) > 0.99f ? Vector3(0, 0, 1)
-													   : Vector3(0, 1, 0);
-		const Matrix4 pose = glm::inverse(
-			glm::lookAt(light.position, light.position + forward, up));
-		const float radius = light.range * std::tan(light.outerConeAngle);
-		return glm::scale(pose, Vector3(radius, radius, light.range));
-	}
-	return glm::scale(glm::translate(Matrix4(1.0f), light.position),
-					  Vector3(light.range));
-}
 
 GLLightingPass::GLLightingPass(ResourceManager& resources) {
 	m_directionalShader =

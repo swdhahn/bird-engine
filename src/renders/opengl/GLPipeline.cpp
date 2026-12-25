@@ -7,12 +7,12 @@
 #include <algorithm>
 #include <cmath>
 
+#include "../generic/FrameCapture.h"
 #include "../generic/FrameStats.h"
 
 #include "GLApi.h"
 
 #include <cstdlib>
-#include <fstream>
 #include <memory>
 #include <vector>
 
@@ -89,13 +89,7 @@ void GLPipeline::init() {
 }
 
 void GLPipeline::updateRenderTargets() {
-	const WorldEnvironment& env = m_camera->getWorldEnvironment();
-	const render_scale::TargetSize size =
-		env.renderHeight > 0
-			? render_scale::targetSizeForHeight(WINDOW_WIDTH, WINDOW_HEIGHT,
-												env.renderHeight, m_maxTextureSize)
-			: render_scale::targetSize(WINDOW_WIDTH, WINDOW_HEIGHT,
-									   env.renderScale, m_maxTextureSize);
+	const render_scale::TargetSize size = worldTargetSize(m_maxTextureSize);
 	if (m_targets && size == render_scale::TargetSize{m_targets->width(),
 													  m_targets->height()}) {
 		return;
@@ -120,18 +114,10 @@ void GLPipeline::renderRootScene(Scene* scene) {
 	m_state.invalidate();
 	publishFrameStats();
 	captureFrameIfRequested();
-	m_frameIndex++;
 }
 
 void GLPipeline::captureFrameIfRequested() {
-	static const char* path = std::getenv("BIRD_CAPTURE");
-	if (path == nullptr) return;
-	static const uint64_t target = [] {
-		const char* frame = std::getenv("BIRD_CAPTURE_FRAME");
-		return frame ? std::strtoull(frame, nullptr, 10) : 60ull;
-	}();
-	if (m_frameIndex != target) return;
-
+	if (!FrameCapture::isDue()) return;
 	const uint32_t width = WINDOW_WIDTH;
 	const uint32_t height = WINDOW_HEIGHT;
 	// RGBA is the one read format every desktop, ES and WebGL context
@@ -141,64 +127,26 @@ void GLPipeline::captureFrameIfRequested() {
 	glPixelStorei(GL_PACK_ALIGNMENT, 1);
 	glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE,
 				 pixels.data());
-
-	std::ofstream out(path, std::ios::binary);
-	out << "P6\n" << width << " " << height << "\n255\n";
-	// GL rows run bottom to top; PPM rows run top to bottom.
-	std::vector<char> rgbRow(static_cast<size_t>(width) * 3);
-	for (uint32_t row = 0; row < height; row++) {
-		const uint8_t* source =
-			pixels.data() + static_cast<size_t>(height - 1 - row) * width * 4;
-		for (uint32_t x = 0; x < width; x++) {
-			rgbRow[x * 3 + 0] = static_cast<char>(source[x * 4 + 0]);
-			rgbRow[x * 3 + 1] = static_cast<char>(source[x * 4 + 1]);
-			rgbRow[x * 3 + 2] = static_cast<char>(source[x * 4 + 2]);
-		}
-		out.write(rgbRow.data(), static_cast<std::streamsize>(rgbRow.size()));
-	}
-	std::cout << "Captured frame " << target << " to " << path << std::endl;
+	FrameCapture::write(pixels.data(), width, height, FrameCapture::RowOrder::BottomFirst);
 }
 
 void GLPipeline::renderWorld() {
 	m_skinning->beginFrame();  // palettes were rewritten since last frame
-	updateRenderOrigin();
 	updateRenderTargets();
-	GlobalUBOData global = buildGlobalData();
-	// Shaders divide gl_FragCoord by this, so it is the targets' size.
-	const float width = static_cast<float>(m_targets->width());
-	const float height = static_cast<float>(m_targets->height());
-	global.screenSize = Vector4(width, height, 1.0f / width, 1.0f / height);
-	m_globalUBO->update(&global, 1, 0);
+	WorldFrame frame = prepareWorldFrame(
+			m_targets->width(), m_targets->height(), m_shadowPass->settings());
+	const GlobalUBOData& global = frame.globals;
+	const ShadowPlan& shadowPlan = frame.shadows;
+	m_globalUBO->update(&frame.globals, 1, 0);
 	m_globalUBO->bindToBindingPoint();
-
-	const Frustum frustum =
-		Frustum::fromViewProjection(global.perspective * global.view);
-	buildRenderQueue(frustum);
-
-	std::vector<LightSnapshot> lights = snapshotLights();
-	m_lastLightCount = static_cast<uint32_t>(lights.size());
-	ShadowCameraInfo cameraInfo;
-	cameraInfo.inverseView = global.inverseView;
-	cameraInfo.position = Vector3(global.viewPos);
-	cameraInfo.fovY = m_camera->getFieldOfView();
-	cameraInfo.aspect = global.screenSize.x / global.screenSize.y;
-	cameraInfo.nearPlane = m_camera->getNearPlane();
-	const float requestedShadows = m_camera->getWorldEnvironment().shadowDistance;
-	cameraInfo.shadowDistance =
-		std::isfinite(requestedShadows)
-			? std::clamp(requestedShadows, 1.0f, m_camera->getFarPlane())
-			: 120.0f;
-	const ShadowPlan shadowPlan = planShadows(lights, cameraInfo, frustum,
-											  m_shadowPass->settings());
-	gatherShadowCasters(shadowPlan);
 
 	// Foliage: uploads, impostors, wind, trample map and camera culling.
 	FoliageFrameInfo foliageFrame;
-	foliageFrame.viewProjection = global.perspective * global.view;
-	foliageFrame.cameraPosition = cameraInfo.position;
+	foliageFrame.viewProjection = frame.viewProjection;
+	foliageFrame.cameraPosition = frame.cameraPosition;
 	foliageFrame.renderOrigin = m_renderOrigin;
 	foliageFrame.projectionScale = global.perspective[1][1];
-	foliageFrame.frustum = frustum;
+	foliageFrame.frustum = frame.frustum;
 	foliageFrame.deltaSeconds = m_shaderDelta;
 	foliageFrame.targetWidth = m_targets->width();
 	foliageFrame.targetHeight = m_targets->height();
@@ -221,10 +169,7 @@ void GLPipeline::renderWorld() {
 									  : nullptr);
 	frame_stats::setCategory(DrawCategory::Scene);
 
-	LightsUBOData lightBlock = buildLightsBlock(
-		lights, selectForwardLights(lights, cameraInfo.position, frustum,
-									MAX_FORWARD_LIGHTS));
-	m_lightsBlock->update(&lightBlock, 1, 0);
+	m_lightsBlock->update(&frame.forwardLights, 1, 0);
 	m_lightsBlock->bindToBindingPoint();
 	m_shadowPass->bindForSampling();
 
@@ -235,18 +180,12 @@ void GLPipeline::renderWorld() {
 						   drawFoliage ? std::function<void()>([this]() { m_foliage->drawGBuffer(m_state); })
 									   : nullptr);
 	m_targets->gBuffer().blitDepthTo(m_targets->hdr());
-	m_lightingPass->execute(lights, frustum, *m_targets, m_state);
+	m_lightingPass->execute(frame.lights, frame.frustum, *m_targets, m_state);
 	if (env.renderSkybox && env.environmentMap) {
 		m_skyboxPass->execute(env.environmentMap.get(), *m_targets, m_state);
 	}
-	FogFrameInfo fogFrame;
-	fogFrame.viewProjection = foliageFrame.viewProjection;
-	fogFrame.cameraPosition = cameraInfo.position;
-	fogFrame.renderOrigin = m_renderOrigin;
-	fogFrame.frustum = frustum;
-	fogFrame.deltaSeconds = m_shaderDelta;
-	fogFrame.camera = m_camera;
-	m_fogPass->prepare(env, lights, snapshotFogVolumes(), fogFrame, m_state);
+	m_fogPass->prepare(
+			env, frame.lights, snapshotFogVolumes(), fogFrameInfo(frame), m_state);
 	m_fogPass->execute(*m_targets, m_state);
 	m_forwardPass->execute(m_renderQueue, m_visibleParticleEmitters, global.view, m_renderOrigin,
 			*m_targets, m_state);

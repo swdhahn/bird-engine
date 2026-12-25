@@ -19,6 +19,10 @@ add_library(
   generic/GraphicsBackend.h
   generic/HostBackend.cpp
   generic/HostBackend.h
+  generic/FrameCapture.cpp
+  generic/FrameCapture.h
+  generic/ShaderStages.cpp
+  generic/ShaderStages.h
   generic/PixelFormats.cpp
   generic/PixelFormats.h
   generic/HostMesh.h
@@ -37,6 +41,8 @@ add_library(
   generic/FrameBuffer.h
   generic/FrameBuffer.cpp
   generic/Bounds.h
+  generic/EnvironmentImage.h
+  generic/EnvironmentImage.cpp
   generic/EnvironmentMap.h
   generic/EnvironmentMap.cpp
   generic/FrustumCuller.h
@@ -44,6 +50,8 @@ add_library(
   generic/GpuLayouts.h
   generic/RenderQueue.h
   generic/RenderQueue.cpp
+  generic/FogFrame.h
+  generic/FogFrame.cpp
   generic/Fog.h
   generic/Fog.cpp
   generic/LightList.h

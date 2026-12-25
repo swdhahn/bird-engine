@@ -185,6 +185,9 @@ void Application::openConfiguredSession() {
 std::optional<double> Application::beginFrame() {
 	const NetSession& session = m_networkSystem->session();
 	double seconds = platform::now();
+	// Even steps, so that captures of separate runs show the same moment.
+	static const char* const step = std::getenv("BIRD_FRAME_STEP");
+	if (step) seconds = m_lastFrameTime + std::atof(step);
 	if (SessionReplay* replay = session.replaying()) {
 		if (!replay->nextFrame()) return std::nullopt;
 		if (!m_recordedFrames) m_replayOffset = seconds - replay->seconds();

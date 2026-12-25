@@ -37,6 +37,12 @@ LightSnapshot snapshotLight(LightComponent& light, const WorldVector3& origin = 
 GpuLight toGpuLight(const LightSnapshot& light);
 
 /**
+ * Model matrix placing the light's volume mesh: a sphere of radius range,
+ * or a cone of height range whose base spans the outer angle.
+ */
+Matrix4 lightVolumeTransform(const LightSnapshot& light);
+
+/**
  * Chooses the lights a forward-shaded fragment evaluates: every directional
  * light first (input order), then visible local lights nearest the camera
  * first, truncated to maxLights. O(n log n).

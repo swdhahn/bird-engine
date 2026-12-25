@@ -49,12 +49,6 @@ class GLLightingPass {
 	std::shared_ptr<Mesh> m_cone;
 };
 
-/**
- * Model matrix placing the light's volume mesh: a sphere of radius range,
- * or a cone of height range whose base spans the outer angle.
- */
-Matrix4 lightVolumeTransform(const LightSnapshot& light);
-
 }  // namespace bird::gl
 
 #endif	// BIRD_GL_LIGHTING_PASS_H

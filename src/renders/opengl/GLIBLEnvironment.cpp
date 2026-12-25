@@ -6,12 +6,9 @@
 #include <algorithm>
 #include <array>
 #include <stdexcept>
-#include <vector>
 
 #include "../../Application.h"
-#include "../../platform/VFS.h"
 #include "../../util/ResourceManager.h"
-#include "../../util/stb_image.h"
 #include "../generic/Buffer.h"
 #include "GLDrawCommands.h"
 #include "GLShader.h"
@@ -401,44 +398,23 @@ std::shared_ptr<GLIBLEnvironment>
 GLIBLEnvironment::createFromEquirectangularPixels(
 	const float* floatPixels, uint32_t width, uint32_t height,
 	uint32_t channels, const IBLQualitySettings& rawQuality) {
-	if (floatPixels == nullptr || width == 0 || height == 0) {
-		throw std::invalid_argument(
-			"GLIBLEnvironment::createFromEquirectangularPixels: valid pixel "
-			"buffer and non-zero dimensions are required.");
-	}
-	if (channels != 3 && channels != 4) {
-		throw std::invalid_argument(
-			"GLIBLEnvironment::createFromEquirectangularPixels: channels must "
-			"be 3 (RGB) or 4 (RGBA).");
-	}
+	return fromImage(
+			copyEquirectangularPixels(floatPixels, width, height, channels), rawQuality);
+}
 
+std::shared_ptr<GLIBLEnvironment> GLIBLEnvironment::fromImage(
+		const EnvironmentImage& image, const IBLQualitySettings& rawQuality) {
 	const IBLQualitySettings quality = ibl::sanitizeQualitySettings(rawQuality);
 	ResourceManager& resources = requireResourceManager();
 	auto equirectShader =
 		resources.loadShader("assets/shaders/ibl_cubemap.vert",
 							 "assets/shaders/ibl_equirect_to_cube.frag");
 
-	// Expand RGB -> RGBA so GL_RGBA16F + GL_RGBA + GL_FLOAT works uniformly on
-	// both desktop OpenGL 4.1 and OpenGL ES 3.0 / WebGL 2.
-	std::vector<float> rgba;
-	const float* uploadPtr = floatPixels;
-	if (channels == 3) {
-		const size_t pixelCount = static_cast<size_t>(width) * height;
-		rgba.resize(pixelCount * 4);
-		for (size_t i = 0; i < pixelCount; i++) {
-			rgba[i * 4 + 0] = floatPixels[i * 3 + 0];
-			rgba[i * 4 + 1] = floatPixels[i * 3 + 1];
-			rgba[i * 4 + 2] = floatPixels[i * 3 + 2];
-			rgba[i * 4 + 3] = 1.0f;
-		}
-		uploadPtr = rgba.data();
-	}
-
 	uint32_t equirectTex = 0;
 	glGenTextures(1, &equirectTex);
 	glBindTexture(GL_TEXTURE_2D, equirectTex);
-	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, static_cast<GLsizei>(width),
-				 static_cast<GLsizei>(height), 0, GL_RGBA, GL_FLOAT, uploadPtr);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, static_cast<GLsizei>(image.width),
+				 static_cast<GLsizei>(image.height), 0, GL_RGBA, GL_FLOAT, image.pixels.data());
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
@@ -477,39 +453,7 @@ GLIBLEnvironment::createFromEquirectangularPixels(
 
 std::shared_ptr<GLIBLEnvironment> GLIBLEnvironment::createFromEquirectangular(
 	const std::string& hdrImagePath, const IBLQualitySettings& quality) {
-	const std::optional<std::vector<uint8_t>> bytes =
-		platform::VFS::get().readFile(hdrImagePath);
-	if (!bytes || bytes->empty()) {
-		throw std::runtime_error(
-			"GLIBLEnvironment::createFromEquirectangular: failed to read " +
-			hdrImagePath);
-	}
-
-	stbi_set_flip_vertically_on_load(true);
-	int width = 0;
-	int height = 0;
-	int channels = 0;
-	float* pixels = stbi_loadf_from_memory(
-		bytes->data(), static_cast<int>(bytes->size()), &width, &height,
-		&channels, 4);
-	stbi_set_flip_vertically_on_load(false);
-	if (pixels == nullptr || width <= 0 || height <= 0) {
-		throw std::runtime_error(
-			"GLIBLEnvironment::createFromEquirectangular: failed to decode " +
-			hdrImagePath);
-	}
-
-	std::shared_ptr<GLIBLEnvironment> result;
-	try {
-		result = createFromEquirectangularPixels(
-			pixels, static_cast<uint32_t>(width), static_cast<uint32_t>(height),
-			4, quality);
-	} catch (...) {
-		stbi_image_free(pixels);
-		throw;
-	}
-	stbi_image_free(pixels);
-	return result;
+	return fromImage(loadEquirectangularImage(hdrImagePath), quality);
 }
 
 std::shared_ptr<GLIBLEnvironment> GLIBLEnvironment::createFromCubemapFaces(
@@ -517,49 +461,16 @@ std::shared_ptr<GLIBLEnvironment> GLIBLEnvironment::createFromCubemapFaces(
 	const IBLQualitySettings& rawQuality) {
 	IBLQualitySettings quality = ibl::sanitizeQualitySettings(rawQuality);
 
+	const EnvironmentImage image = loadCubemapImage(facePaths);
+	const size_t faceValues = image.pixels.size() / 6;
 	uint32_t envCubemap = 0;
 	glGenTextures(1, &envCubemap);
 	glBindTexture(GL_TEXTURE_CUBE_MAP, envCubemap);
-
-	uint32_t faceSize = 0;
-	stbi_set_flip_vertically_on_load(false);
 	for (uint32_t face = 0; face < 6; face++) {
-		const std::optional<std::vector<uint8_t>> bytes =
-			platform::VFS::get().readFile(facePaths[face]);
-		if (!bytes || bytes->empty()) {
-			glDeleteTextures(1, &envCubemap);
-			throw std::runtime_error(
-				"GLIBLEnvironment::createFromCubemapFaces: failed to read " +
-				facePaths[face]);
-		}
-		int width = 0;
-		int height = 0;
-		int channels = 0;
-		float* pixels = stbi_loadf_from_memory(
-			bytes->data(), static_cast<int>(bytes->size()), &width, &height,
-			&channels, 4);
-		if (pixels == nullptr || width <= 0 || height <= 0 || width != height) {
-			if (pixels) stbi_image_free(pixels);
-			glDeleteTextures(1, &envCubemap);
-			throw std::runtime_error(
-				"GLIBLEnvironment::createFromCubemapFaces: face image must be "
-				"valid and square: " +
-				facePaths[face]);
-		}
-		if (face == 0) {
-			faceSize = static_cast<uint32_t>(width);
-		} else if (static_cast<uint32_t>(width) != faceSize) {
-			stbi_image_free(pixels);
-			glDeleteTextures(1, &envCubemap);
-			throw std::runtime_error(
-				"GLIBLEnvironment::createFromCubemapFaces: all six faces must "
-				"have identical dimensions.");
-		}
 		glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + face, 0, GL_RGBA16F,
-					 width, height, 0, GL_RGBA, GL_FLOAT, pixels);
-		stbi_image_free(pixels);
+				static_cast<GLsizei>(image.width), static_cast<GLsizei>(image.height), 0, GL_RGBA,
+				GL_FLOAT, image.pixels.data() + face * faceValues);
 	}
-
 	glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
 	glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 	glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
@@ -568,7 +479,7 @@ std::shared_ptr<GLIBLEnvironment> GLIBLEnvironment::createFromCubemapFaces(
 	glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 	glBindTexture(GL_TEXTURE_CUBE_MAP, 0);
 
-	quality.environmentSize = faceSize;
+	quality.environmentSize = image.width;
 	return bakeFromEnvironmentCubemap(envCubemap, quality);
 }
 

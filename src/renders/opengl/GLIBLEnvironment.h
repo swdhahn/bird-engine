@@ -6,6 +6,7 @@
 #include <memory>
 #include <string>
 
+#include "../generic/EnvironmentImage.h"
 #include "../generic/EnvironmentMap.h"
 
 namespace bird::gl {
@@ -98,6 +99,10 @@ class GLIBLEnvironment : public EnvironmentMap {
    private:
 	GLIBLEnvironment(uint32_t envTex, uint32_t irrTex, uint32_t prefTex,
 					 const IBLQualitySettings& quality);
+
+	/** Projects an equirectangular image into a cubemap and bakes from it. */
+	static std::shared_ptr<GLIBLEnvironment> fromImage(
+			const EnvironmentImage& image, const IBLQualitySettings& quality);
 
 	static std::shared_ptr<GLIBLEnvironment> bakeFromEnvironmentCubemap(
 		uint32_t envCubemap, const IBLQualitySettings& quality);

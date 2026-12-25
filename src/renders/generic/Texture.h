@@ -180,6 +180,13 @@ class Texture : public Resource {
 							  const uint8_t* pixels);
 
    protected:
+	/**
+	 * Checks a rectangle for updateRegion(), which lists what this throws,
+	 * and copies it into the CPU pixels.
+	 */
+	void storeRegion(uint32_t x, uint32_t y, uint32_t width, uint32_t height,
+					 const uint8_t* pixels);
+
 	uint8_t* m_pData;
 	uint32_t m_width, m_height;
 	TextureFormat m_format;

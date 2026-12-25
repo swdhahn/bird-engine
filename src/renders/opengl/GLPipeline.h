@@ -82,16 +82,12 @@ class GLPipeline : public GraphicsPipeline {
 	 */
 	void updateRenderTargets();
 
-	/**
-	 * Development aid: when BIRD_CAPTURE names a file, writes the finished
-	 * frame number BIRD_CAPTURE_FRAME (default 60) as a binary PPM.
-	 */
+	/** Writes the finished frame when FrameCapture asks for it. */
 	void captureFrameIfRequested();
 
 	std::shared_ptr<Shader> ui_shader;
 	std::shared_ptr<Shader> m_postProcessShader;
 	GLRenderState m_state;
-	uint64_t m_frameIndex = 0;
 	/** GL_MAX_TEXTURE_SIZE of the context. */
 	uint32_t m_maxTextureSize = 0;
 	std::unique_ptr<GLRenderTargets> m_targets;
