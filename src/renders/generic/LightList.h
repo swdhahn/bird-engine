@@ -58,6 +58,12 @@ std::vector<size_t> selectForwardLights(const std::vector<LightSnapshot>& lights
 LightsUBOData buildLightsBlock(const std::vector<LightSnapshot>& lights,
 							   const std::vector<size_t>& selection);
 
+/**
+ * Model matrix placing the light's volume mesh: a sphere of radius range,
+ * or a cone of height range whose base spans the outer angle.
+ */
+Matrix4 lightVolumeTransform(const LightSnapshot& light);
+
 }  // namespace bird
 
 #endif	// BIRD_LIGHT_LIST_H
