@@ -1,6 +1,6 @@
 # Architecture: Rendering Pipeline
 
-Bird Engine renders through an abstract pipeline interface (`bird::GraphicsPipeline`); the OpenGL backend (`bird::gl::GLPipeline`) is the sole complete implementation. The renderer is **deferred by default**, with a **forward pass** for every surface that deferred shading cannot express. All features target OpenGL 4.1, so macOS remains supported: no compute shaders and no storage buffers are required.
+Bird Engine renders through an abstract pipeline interface (`bird::GraphicsPipeline`); two backends implement it completely, OpenGL (`bird::gl::GLPipeline`) and Vulkan (`bird::vk::VKPipeline`), and draw the same images. The renderer is **deferred by default**, with a **forward pass** for every surface that deferred shading cannot express. Every feature works on OpenGL 4.1, without compute shaders or storage buffers. Sections 1 and 2 describe the OpenGL frame; [section 8](#8-vulkan-renderer) tells where Vulkan differs.
 
 ---
 
@@ -125,6 +125,7 @@ Author the shader as Vulkan-style GLSL under `assets/shaders/` and bake it with 
 - **G-buffer views:** set `WorldEnvironment::debugView` to 1 (albedo), 2 (normals), 3 (roughness/metallic), or 4 (linear depth). The demos cycle views with **V** and accept `BIRD_DEBUG_VIEW=n`.
 - **Frame statistics:** `APPLICATION->getFrameStats()` (C++ and Dart) returns the last completed frame's draw calls, triangles, shadow and UI draw calls, visible, culled and hidden meshes, shadow casters, lights, and frame time. Backends count draws through `frame_stats::recordDraw`.
 - **Frame capture:** `BIRD_CAPTURE=/path/frame.ppm BIRD_CAPTURE_FRAME=120` writes the finished frame as a binary PPM. Add `BIRD_FRAME_STEP=0.0166667` to advance time by that many seconds per frame, whatever the frame rate, so that captures of separate runs or backends show the same moment.
+- **GPU times (Vulkan):** the profiler lists each pass as `GPU <pass>`, a frame or two late. The same names label the passes in Xcode, RenderDoc and validation messages.
 - **Shader variant:** `BIRD_GL_SHADER_TARGET=410`, `460` or `es300` forces the GLSL variant a context uses.
 - **Capability fallbacks:** `BIRD_GL_CAPS_DISABLE=depthClamp,srgbWriteControl,linearDepthFiltering,volumetricFog` forces the fallback paths that OpenGL ES devices take, on any context.
 
@@ -156,23 +157,77 @@ To test the ES profile on a Linux desktop, configure with `-DBIRD_GL_PROFILE=ES`
 
 ---
 
-## 8. Backend Status
+## 8. Vulkan Renderer
 
-| Feature | OpenGL (`GLPipeline`) | Vulkan | Metal | DirectX 12 |
-|---|---|---|---|---|
-| **Status** | Complete (desktop GL and OpenGL ES 3.0) | Not compiled (legacy experiment) | Stub | Stub |
-| **Shading** | Deferred + forward, PBR, HDR | None | None | None |
-| **Shadows** | Cascaded, spot, point (atlas) | None | None | None |
-| **Shader source** | Baked `.bird` (GLSL 410/460, GLSL ES 300) | Baked SPIR-V (planned) | Planned | Planned |
+Start a game with `--renderer vulkan`. The backend is built on desktop systems unless CMake is given `-DBIRD_RENDERER_VULKAN=OFF`, needs Vulkan 1.2 with dynamic rendering and synchronization2, and looks for the Vulkan loader when the game starts, so a binary also runs where there is none. On macOS it runs on MoltenVK (see [Building from Source](../getting_started/building_from_source.md)).
+
+What a frame contains is decided in shared code, above all `GraphicsPipeline::prepareWorldFrame()`, `foliage/FoliageFrame.h` and `generic/FogFrame.h`; a backend only records it. A further backend starts from the same places.
+
+### The frame
+
+| Step | Difference from OpenGL |
+|---|---|
+| Foliage culling | A compute shader culls all views in one batch before the first pass |
+| Shadows | One render pass per atlas, whatever the number of views |
+| Fog grid | Two compute dispatches instead of draws into slices |
+| G-buffer | Depth is `D32_SFLOAT` |
+| HDR | Lighting, sky, fog, forward surfaces, particles and debug lines share one render pass. Depth is tested and sampled at once, read-only, so it is never copied. A second pass begins only when something must write depth |
+| Tone mapping | Submitted before the window's image is acquired, so the GPU need not wait for the display |
+| Window | FXAA and the UI in one pass |
+
+Rigid meshes that share mesh and material become one instanced draw, and shadow casters one per mesh (`generic/DrawBatches.h`). They read their transforms per instance (`mesh_instanced.vert`, `shadow_depth_instanced.vert`). Skinned meshes and `ShaderMaterial` surfaces are drawn one by one.
+
+### The parts
+
+| Type | Role |
+|---|---|
+| `VKContext` | What everything shares: device, caches, frames, uploads |
+| `VKDevice` | GPU, allocator (VMA) and queue. Numbers submissions, and destroys objects once the GPU is done with them |
+| `VKFrames` | Two frames in flight: command buffers, frame memory, GPU timer |
+| `VKCommands` | Records draws. Keeps bindings and state, and passes on only what changed |
+| `VKFrameMemory` | Uniform blocks, instance transforms and staging copies that live for one frame |
+| `VKPipelineCache` | Pipelines by program, vertex layout, state and target formats; compiled ones are kept between runs in the user data directory |
+| `VKDescriptors` | Descriptor sets, reused while their contents are the same |
+
+### Coordinates
+
+The CPU side keeps OpenGL's conventions. `BuildTools` ends every SPIR-V vertex stage with a remapping of depth from [-1, 1] to [0, 1], and offscreen images store their rows in OpenGL's order, so shaders need no `#ifdef`. Only the window pass flips its viewport.
+
+### Resource bindings
+
+| Set | Contents |
+|---|---|
+| 0 | Uniform blocks, at the bindings of section 5, with dynamic offsets |
+| 1 | Engine textures: samplers 5 to 14 |
+| 2 | Material textures: samplers 0 to 4 |
+| 3 | Compute shaders only: storage buffers 0 to 4, storage image 5 |
+
+Shaders name only the binding; `BuildTools` assigns the set.
+
+### Validation
+
+Debug builds turn on the validation layer where it is installed and log its messages; `BIRD_VK_VALIDATION=0` or `=1` overrides that in any build. The tests treat a message as a failure.
 
 ---
 
-## 9. Known Limitations and Next Steps
+## 9. Backend Status
+
+| Feature | OpenGL (`GLPipeline`) | Vulkan (`VKPipeline`) | Metal | DirectX 12 |
+|---|---|---|---|---|
+| **Status** | Complete (desktop GL and OpenGL ES 3.0) | Complete on desktop; tested on macOS (MoltenVK) only so far | Stub | Stub |
+| **Shading** | Deferred + forward, PBR, HDR | Same | None | None |
+| **Shadows** | Cascaded, spot, point (atlas) | Same | None | None |
+| **Shader source** | Baked `.bird` (GLSL 410/460, GLSL ES 300) | Baked `.bird` (SPIR-V) | Planned | Planned |
+
+---
+
+## 10. Known Limitations and Next Steps
 
 - Masked (alpha-tested) mesh materials cast fully opaque shadows; the mesh shadow path does not sample textures. Foliage casters are alpha-tested (see [Foliage](foliage.md)).
 - Environment IBL is global per camera (`WorldEnvironment::environmentMap`); localized reflection probes are a future extension.
 - MSAA is unavailable with the deferred path; FXAA remains the anti-aliasing solution, and TAA is the natural successor.
 - Light volumes draw one call per light; instancing becomes worthwhile beyond a few hundred lights.
+- Vulkan records commands on one thread, which takes one to two milliseconds per frame; `FrameBufferBuilder` has no Vulkan implementation, and nothing in the engine uses it.
 - On OpenGL ES devices without `GL_EXT_depth_clamp`, shadow casters behind a light's near plane and light volumes past the far plane are clipped.
 
 See [Spatial Partition](spatial_partition.md) for how meshes are indexed and queried, and [Foliage](foliage.md) for the instanced foliage path, its shader interfaces (UBO 6, sampler 13) and G-buffer translucency.
