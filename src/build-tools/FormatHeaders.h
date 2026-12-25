@@ -75,7 +75,7 @@ struct MeshVBOFormat {
  * vertex stages also map OpenGL's clip depth [-w, w] to Vulkan's [0, w].
  */
 constexpr char SHADER_FILE_MAGIC[4] = {'B', 'S', 'H', 'D'};
-constexpr uint32_t SHADER_FORMAT_VERSION = 4;
+constexpr uint32_t SHADER_FORMAT_VERSION = 5;
 
 enum ShaderStageKind : uint8_t {
 	SHADER_STAGE_VERTEX,
@@ -90,7 +90,7 @@ enum ShaderTarget : uint8_t {
 	SHADER_TARGET_SPIRV,	 // Vulkan SPIR-V words, optimized
 	SHADER_TARGET_GLSL_460,	 // OpenGL 4.6 source, bindings in layout()
 	SHADER_TARGET_GLSL_410,	 // OpenGL 4.1 source, bindings via resources
-	SHADER_TARGET_MSL,		 // reserved
+	SHADER_TARGET_MSL,		 // Metal source, slots as in renders/metal/MLSlots.h
 	SHADER_TARGET_HLSL,		 // reserved
 	// OpenGL ES 3.0 / WebGL 2 source (Android, iOS, browsers). Bindings via
 	// resources, as for 410; stage-to-stage varyings are matched by name.

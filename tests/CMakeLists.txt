@@ -61,6 +61,14 @@ if(NOT BIRD_GL_PROFILE STREQUAL "ES")
   find_package(OpenGL REQUIRED)  # the fog tests read pixels back
   target_link_libraries(Bird_unit_tests PRIVATE OpenGL::GL)
 endif()
+if(BIRD_ENABLE_METAL)
+  # Skipped where no Metal device exists.
+  set(BIRD_METAL_TESTS MLShaderCompileTest.mm)
+  target_sources(Bird_unit_tests PRIVATE ${BIRD_METAL_TESTS})
+  set_source_files_properties(${BIRD_METAL_TESTS} PROPERTIES
+    COMPILE_OPTIONS -fobjc-arc
+    COMPILE_DEFINITIONS BIRD_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+endif()
 target_link_libraries(Bird_unit_tests PRIVATE Bird_core GTest::gtest_main)
 if(BIRD_ENABLE_HOT_RELOAD)
   target_sources(Bird_unit_tests PRIVATE HotReloadTest.cpp)

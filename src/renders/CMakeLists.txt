@@ -60,6 +60,9 @@ add_library(
   generic/MeshArrays.h)
 
 add_subdirectory(opengl)
+if(BIRD_ENABLE_METAL)
+  add_subdirectory(metal)
+endif()
 
 target_link_libraries(opengl-renderer PRIVATE glm ${BIRD_GL_LIBRARIES})
 target_link_libraries(

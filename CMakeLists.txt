@@ -12,6 +12,19 @@ if(EMSCRIPTEN)
   add_link_options(-fwasm-exceptions)
 endif()
 
+# Metal renderer, chosen at run time with --renderer metal; OpenGL stays the
+# default. Needs macOS 13 and an Apple GPU.
+if(APPLE AND NOT IOS)
+  option(BIRD_ENABLE_METAL "Build the Metal renderer" ON)
+else()
+  set(BIRD_ENABLE_METAL OFF)
+endif()
+if(BIRD_ENABLE_METAL)
+  enable_language(OBJCXX)
+  set(CMAKE_OBJCXX_STANDARD 17)
+  add_compile_definitions(BIRD_METAL)
+endif()
+
 # OpenGL API profile. DESKTOP: OpenGL 4.1+ through GLEW. ES: OpenGL ES 3.0+,
 # the profile shared by Android, iOS (deprecated GLES) and WebGL 2; on Linux
 # it runs on Mesa for testing. Optional features are detected at run time.
@@ -152,6 +165,7 @@ add_library(
   $<TARGET_OBJECTS:diagnostics>
   $<TARGET_OBJECTS:renders>
   $<TARGET_OBJECTS:opengl-renderer>
+  $<$<BOOL:${BIRD_ENABLE_METAL}>:$<TARGET_OBJECTS:metal-renderer>>
   $<TARGET_OBJECTS:scene>
   $<TARGET_OBJECTS:physics>
   $<TARGET_OBJECTS:navigation>
@@ -279,6 +293,7 @@ if(BIRD_HOST_BUILD)
   find_package(spirv_cross_core CONFIG REQUIRED)
   find_package(spirv_cross_glsl CONFIG REQUIRED)
   find_package(spirv_cross_cpp CONFIG REQUIRED)
+  find_package(spirv_cross_msl CONFIG REQUIRED)
   find_package(SPIRV-Tools CONFIG REQUIRED)
   find_package(Jolt CONFIG REQUIRED)
   find_package(recastnavigation CONFIG REQUIRED)

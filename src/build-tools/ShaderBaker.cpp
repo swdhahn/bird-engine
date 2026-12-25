@@ -1,6 +1,7 @@
 #include "ShaderBaker.h"
 
 #include <algorithm>
+#include <array>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -8,8 +9,11 @@
 #include <shaderc/shaderc.hpp>
 #include <spirv-tools/libspirv.hpp>
 #include <spirv_cross/spirv_glsl.hpp>
+#include <spirv_cross/spirv_msl.hpp>
 #include <unordered_map>
 #include <vector>
+
+#include "../renders/metal/MLSlots.h"
 
 namespace bird::bake {
 
@@ -528,6 +532,81 @@ std::string emitGlsl(spirv_cross::CompilerGLSL& compiler,
 	return compiler.compile();
 }
 
+/** @return true for the stages Metal pipelines are built from. */
+bool hasMslVariant(format::ShaderStageKind stage) {
+	return stage == format::SHADER_STAGE_VERTEX || stage == format::SHADER_STAGE_FRAGMENT ||
+		   stage == format::SHADER_STAGE_COMPUTE;
+}
+
+uint32_t requireSlot(const std::string& path, uint32_t binding, uint32_t count, const char* what) {
+	if (binding >= count) {
+		fail(path, std::string(what) + " binding " + std::to_string(binding) +
+						   " exceeds the limit of " + std::to_string(count) + " on Metal");
+	}
+	return binding;
+}
+
+/**
+ * Cross-compiles SPIR-V to Metal source with every resource in the slot that
+ * renders/metal/MLSlots.h gives its binding.
+ *
+ * Vertex stages keep OpenGL's conventions: depth is remapped from -1..1 to
+ * Metal's 0..1, and y is flipped so that row 0 of a render target is the
+ * bottom of the picture. Every matrix, viewport and screen-space
+ * reconstruction written for OpenGL then holds unchanged. The flip turns
+ * front faces clockwise.
+ */
+std::string emitMsl(
+		const std::string& path, const Words& spirv, const Reflection& reflection) {
+	namespace slots = metal::slots;
+	spirv_cross::CompilerMSL compiler(spirv);
+	spirv_cross::CompilerMSL::Options options;
+	options.platform = spirv_cross::CompilerMSL::Options::macOS;
+	options.set_msl_version(2, 3);
+	compiler.set_msl_options(options);
+
+	spirv_cross::CompilerGLSL::Options common;
+	common.vertex.fixup_clipspace = true;
+	common.vertex.flip_vert_y = true;
+	compiler.set_common_options(common);
+
+	spirv_cross::MSLResourceBinding slot;
+	slot.stage = compiler.get_execution_model();
+	const auto place = [&](uint32_t set, uint32_t binding, uint32_t buffer) {
+		slot.desc_set = set;
+		slot.binding = binding;
+		slot.msl_buffer = buffer;
+		slot.msl_texture = binding;
+		slot.msl_sampler = binding;
+		compiler.add_msl_resource_binding(slot);
+	};
+	std::array<bool, slots::kStreams> storage{};
+	for (const auto& bound : reflection.bound) {
+		if (bound.kind != format::SHADER_RESOURCE_STORAGE_BUFFER) continue;
+		requireSlot(path, bound.binding, slots::kStreams, "storage buffer");
+		storage[bound.binding] = true;
+		place(0, bound.binding, slots::kFirstStream + bound.binding);
+	}
+	for (const auto& bound : reflection.bound) {
+		if (bound.kind == format::SHADER_RESOURCE_STORAGE_BUFFER) continue;
+		const bool block = bound.kind == format::SHADER_RESOURCE_UNIFORM_BUFFER;
+		requireSlot(path, bound.binding, block ? slots::kUniformBlocks : slots::kTextures,
+				block ? "uniform block" : "sampler");
+		if (bound.binding < storage.size() && storage[bound.binding]) {
+			fail(path, "a storage buffer shares binding " + std::to_string(bound.binding) +
+							   " with another resource, which Metal cannot place");
+		}
+		// A block and a sampler may share a binding: they share the entry.
+		place(0, bound.binding, bound.binding);
+	}
+	place(spirv_cross::kPushConstDescSet, spirv_cross::kPushConstBinding, slots::kPushConstants);
+	try {
+		return compiler.compile();
+	} catch (const spirv_cross::CompilerError& error) {
+		fail(path, std::string("SPIR-V -> MSL failed: ") + error.what());
+	}
+}
+
 std::vector<uint8_t> toBytes(const Words& words) {
 	const auto* begin = reinterpret_cast<const uint8_t*>(words.data());
 	return std::vector<uint8_t>(begin, begin + words.size() * sizeof(uint32_t));
@@ -576,6 +655,11 @@ ShaderBinary bakeShader(const std::string& path, const std::string& source) {
 		}
 		validateGlsl(path, text, info.kind, dialect);
 		binary.variants[dialect.target] = toBytes(text);
+	}
+
+	if (hasMslVariant(info.stage)) {
+		binary.variants[format::SHADER_TARGET_MSL] =
+				toBytes(emitMsl(path, spirv, reflection));
 	}
 
 	// Names are read back after compile(), so they match the emitted text.
