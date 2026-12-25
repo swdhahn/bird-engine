@@ -100,13 +100,15 @@ VKInstance::VKInstance() {
 		info.flags |= VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;
 	}
 	const bool validation = wantsValidation() && hasLayer(kValidationLayer);
-	if (validation) m_debugUtils = enable(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+	// Labels show in frame captures of any run; messages need the layer.
+	m_debugUtils = enable(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+	const bool messages = validation && m_debugUtils;
 
 	VkApplicationInfo application{VK_STRUCTURE_TYPE_APPLICATION_INFO};
 	application.pEngineName = "Bird Engine";
 	application.apiVersion = VK_API_VERSION_1_2;
 	const VkDebugUtilsMessengerCreateInfoEXT messenger = messengerInfo();
-	if (m_debugUtils) info.pNext = &messenger;	// also covers creation and destruction
+	if (messages) info.pNext = &messenger;	// also covers creation and destruction
 	info.pApplicationInfo = &application;
 	info.enabledExtensionCount = static_cast<uint32_t>(extensions.size());
 	info.ppEnabledExtensionNames = extensions.data();
@@ -122,7 +124,7 @@ VKInstance::VKInstance() {
 	}
 	check(result, "vkCreateInstance");
 	volkLoadInstance(m_instance);
-	if (m_debugUtils) {
+	if (messages) {
 		vkCreateDebugUtilsMessengerEXT(m_instance, &messenger, nullptr, &m_messenger);
 	}
 }

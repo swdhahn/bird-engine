@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "VKCommands.h"
+#include "VKGpuTimer.h"
 #include "VKMemory.h"
 
 namespace bird::vk {
@@ -31,6 +32,8 @@ class VKFrames {
 	VkCommandBuffer uploadCommands();
 	/** Memory that lasts until the GPU has finished the frame. */
 	VKFrameMemory& memory();
+	/** Measures parts of the frame; see VKGpuScope. */
+	VKGpuTimer& timer();
 	/** Semaphore for acquiring this frame's swapchain image. */
 	VkSemaphore imageReady();
 	/** A further command buffer of this frame, begun; submit it with the rest. */
@@ -64,6 +67,7 @@ class VKFrames {
 		size_t usedBuffers = 0;
 		VkSemaphore imageReady = VK_NULL_HANDLE;
 		std::unique_ptr<VKFrameMemory> memory;
+		std::unique_ptr<VKGpuTimer> timer;
 		uint64_t lastSubmission = 0;
 	};
 	/** Begins a frame unless one is going on. */
@@ -79,6 +83,26 @@ class VKFrames {
 	uint64_t m_number = 1;
 	VkCommandBuffer m_uploads = VK_NULL_HANDLE;
 	VKCommands m_commands;
+};
+
+/**
+ * Names and measures what commands() records while it exists. Must begin and
+ * end outside of rendering, without a flush() in between.
+ */
+class VKGpuScope {
+   public:
+	/** @param name Shows as "GPU <name>" in diag::Profiler. */
+	VKGpuScope(VKFrames& frames, const char* name) : m_frames(frames) {
+		m_frames.timer().begin(m_frames.commands().handle(), name);
+	}
+	~VKGpuScope() {
+		m_frames.timer().end(m_frames.commands().handle());
+	}
+	VKGpuScope(const VKGpuScope&) = delete;
+	VKGpuScope& operator=(const VKGpuScope&) = delete;
+
+   private:
+	VKFrames& m_frames;
 };
 
 }  // namespace bird::vk

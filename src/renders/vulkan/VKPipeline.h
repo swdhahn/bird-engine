@@ -53,6 +53,8 @@ class VKPipeline : public GraphicsPipeline {
 	void updateRenderTargets();
 	/** Draws steps 1 to 4 for the active camera. */
 	void renderWorld();
+	/** Draws step 3. */
+	void renderHdr(VKCommands& commands, const WorldFrame& frame);
 	void renderDebugLines(VKCommands& commands);
 	/** Draws the finished world and the UI into the window's next image. */
 	void renderWindow();

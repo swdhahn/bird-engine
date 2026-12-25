@@ -17,6 +17,7 @@ VKFrames::VKFrames(VKContext& context)
 		check(vkCreateSemaphore(m_device->handle(), &semaphore, nullptr, &slot.imageReady),
 				"vkCreateSemaphore");
 		slot.memory = std::make_unique<VKFrameMemory>(m_device);
+		slot.timer = std::make_unique<VKGpuTimer>(m_device);
 	}
 }
 
@@ -39,6 +40,7 @@ VKFrames::Slot& VKFrames::slot() {
 		m_device->waitFor(next.lastSubmission);
 	}
 	m_device->collect();
+	next.timer->collect();
 	next.memory->reset();
 	next.usedBuffers = 0;
 	check(vkResetCommandPool(m_device->handle(), next.pool, 0), "vkResetCommandPool");
@@ -81,6 +83,10 @@ VkCommandBuffer VKFrames::uploadCommands() {
 
 VKFrameMemory& VKFrames::memory() {
 	return *slot().memory;
+}
+
+VKGpuTimer& VKFrames::timer() {
+	return *slot().timer;
 }
 
 VkSemaphore VKFrames::imageReady() {

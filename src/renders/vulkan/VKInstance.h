@@ -21,7 +21,7 @@ class VKInstance {
 	VkInstance handle() const {
 		return m_instance;
 	}
-	/** True when debug labels reach a validation layer or capture tool. */
+	/** True when debug labels can be recorded, for validation and capture tools. */
 	bool hasDebugUtils() const {
 		return m_debugUtils;
 	}

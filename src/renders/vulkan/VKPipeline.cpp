@@ -78,30 +78,50 @@ void VKPipeline::renderWorld() {
 	const WorldFrame frame = prepareWorldFrame(
 			m_targets->width(), m_targets->height(), m_shadowPass->settings());
 	const WorldEnvironment& environment = m_camera->getWorldEnvironment();
-	VKFrameMemory& memory = m_context->frames().memory();
-	VKCommands& commands = m_context->frames().commands();
+	VKFrames& frames = m_context->frames();
+	VKFrameMemory& memory = frames.memory();
+	VKCommands& commands = frames.commands();
 	commands.bindBlock(
 			UBO_BINDING_GLOBAL, memory.uniform(&frame.globals, sizeof(frame.globals)));
 
-	m_foliage->prepareFrame(commands, m_foliageSystems, foliageFrameInfo(frame), environment,
-			frame.shadows, m_frustumCuller.mutableStats());
-
-	frame_stats::setCategory(DrawCategory::Shadow);
-	m_shadowPass->execute(commands, frame.shadows, m_shadowCasters,
-			[&](size_t view) { m_foliage->drawShadowView(commands, view); });
-	frame_stats::setCategory(DrawCategory::Scene);
-
+	{
+		const VKGpuScope scope(frames, "Foliage");
+		m_foliage->prepareFrame(commands, m_foliageSystems, foliageFrameInfo(frame), environment,
+				frame.shadows, m_frustumCuller.mutableStats());
+	}
+	{
+		const VKGpuScope scope(frames, "Shadows");
+		frame_stats::setCategory(DrawCategory::Shadow);
+		m_shadowPass->execute(commands, frame.shadows, m_shadowCasters,
+				[&](size_t view) { m_foliage->drawShadowView(commands, view); });
+		frame_stats::setCategory(DrawCategory::Scene);
+	}
 	commands.bindBlock(UBO_BINDING_LIGHTS,
 			memory.uniform(&frame.forwardLights, sizeof(frame.forwardLights)));
 	VKIBLEnvironment::bindForSampling(commands, environment.environmentMap.get());
-	m_fogPass->prepare(
-			commands, environment, frame.lights, snapshotFogVolumes(), fogFrameInfo(frame));
-	m_gBufferPass->execute(commands, m_renderQueue.bucket(RenderBucket::Deferred), *m_targets,
-			environment.clearColor, [&] { m_foliage->drawGBuffer(commands); });
-	commands.transition({{&m_targets->albedoOcclusion(), VKUse::Sampled},
-			{&m_targets->normalRoughnessMetallic(), VKUse::Sampled}});
-	m_targets->bindGBuffer(commands);
+	{
+		const VKGpuScope scope(frames, "Fog grid");
+		m_fogPass->prepare(
+				commands, environment, frame.lights, snapshotFogVolumes(), fogFrameInfo(frame));
+	}
+	{
+		const VKGpuScope scope(frames, "G-buffer");
+		m_gBufferPass->execute(commands, m_renderQueue.bucket(RenderBucket::Deferred), *m_targets,
+				environment.clearColor, [&] { m_foliage->drawGBuffer(commands); });
+		commands.transition({{&m_targets->albedoOcclusion(), VKUse::Sampled},
+				{&m_targets->normalRoughnessMetallic(), VKUse::Sampled}});
+		m_targets->bindGBuffer(commands);
+	}
+	{
+		const VKGpuScope scope(frames, "HDR");
+		renderHdr(commands, frame);
+	}
+	const VKGpuScope scope(frames, "Tone mapping");
+	m_postProcessPass->tonemap(commands, *m_targets);
+}
 
+void VKPipeline::renderHdr(VKCommands& commands, const WorldFrame& frame) {
+	const WorldEnvironment& environment = m_camera->getWorldEnvironment();
 	commands.beginRendering(m_targets->hdrPass(false));
 	m_lightingPass->execute(commands, frame.lights, frame.frustum);
 	if (environment.renderSkybox && environment.environmentMap) {
@@ -116,7 +136,6 @@ void VKPipeline::renderWorld() {
 			commands, m_renderQueue, m_visibleParticleEmitters, frame.globals.view, m_renderOrigin);
 	renderDebugLines(commands);
 	commands.endRendering();
-	m_postProcessPass->tonemap(commands, *m_targets);
 }
 
 void VKPipeline::onFoliageSystemRemoved(FoliageSystem* foliage) {
@@ -141,11 +160,14 @@ void VKPipeline::renderWindow() {
 	target.image = m_windowImage;
 	target.discard = true;
 	pass.colors = {target};
-	commands.beginRendering(pass);
-	commands.setFlippedViewport(m_windowImage->extent());
-	m_postProcessPass->resolve(commands, *m_targets);
-	renderUI(commands);
-	commands.endRendering();
+	{
+		const VKGpuScope scope(frames, "Window");
+		commands.beginRendering(pass);
+		commands.setFlippedViewport(m_windowImage->extent());
+		m_postProcessPass->resolve(commands, *m_targets);
+		renderUI(commands);
+		commands.endRendering();
+	}
 	captureFrameIfRequested();
 	frames.commands().transition(*m_windowImage, VKUse::Present);
 }

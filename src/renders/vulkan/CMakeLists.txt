@@ -25,6 +25,8 @@ add_library(
   VKFoliageRenderer.h
   VKFrames.cpp
   VKFrames.h
+  VKGpuTimer.cpp
+  VKGpuTimer.h
   VKIBLEnvironment.cpp
   VKIBLEnvironment.h
   VKImage.cpp
