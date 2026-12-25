@@ -175,19 +175,12 @@ void VKPipeline::renderWindow() {
 void VKPipeline::captureFrameIfRequested() {
 	if (!FrameCapture::isDue() || !m_swapChain->canCopy()) return;
 	const VkExtent2D extent = m_windowImage->extent();
-	const VKStorage pixels(m_context->device(),
-			static_cast<VkDeviceSize>(extent.width) * extent.height * 4, 0, VKMemoryKind::Readback);
-	VKCommands& commands = m_context->frames().commands();
-	commands.transition(*m_windowImage, VKUse::CopySource);
-	VkBufferImageCopy region{};
-	region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-	region.imageExtent = {extent.width, extent.height, 1};
-	vkCmdCopyImageToBuffer(commands.handle(), m_windowImage->handle(),
-			VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, pixels.handle(), 1, &region);
+	const std::unique_ptr<VKStorage> pixels =
+			m_context->frames().commands().readBack(*m_windowImage, 4);
 	// The draws must wait for the image, as the presenting submission does.
 	m_context->device()->waitFor(m_context->frames().flush({m_context->frames().imageReady()}));
-	pixels.invalidate();
-	FrameCapture::write(static_cast<const uint8_t*>(pixels.mapped()), extent.width, extent.height,
+	pixels->invalidate();
+	FrameCapture::write(static_cast<const uint8_t*>(pixels->mapped()), extent.width, extent.height,
 			FrameCapture::RowOrder::TopFirst,
 			m_windowImage->format() == VK_FORMAT_B8G8R8A8_UNORM);
 	m_imageAwaited = true;

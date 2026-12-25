@@ -278,22 +278,8 @@ void VKFoliageRenderer::startBake(
 	}
 	commands.endRendering();
 
-	commands.transition({{&albedo, VKUse::CopySource}, {&normal, VKUse::CopySource}});
-	const auto readBack = [&](VKImage& image) {
-		auto pixels = std::make_unique<VKStorage>(m_context.device(),
-				VkDeviceSize{size} * size * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-				VKMemoryKind::Readback);
-		VkBufferImageCopy region{};
-		region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-		region.imageExtent = {size, size, 1};
-		vkCmdCopyImageToBuffer(commands.handle(), image.handle(),
-				VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, pixels->handle(), 1, &region);
-		return pixels;
-	};
-	bake.albedo = readBack(albedo);
-	bake.normal = readBack(normal);
-	commands.bufferBarrier(VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
-			VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
+	bake.albedo = commands.readBack(albedo, 4);
+	bake.normal = commands.readBack(normal, 4);
 	m_bake = std::move(bake);
 }
 

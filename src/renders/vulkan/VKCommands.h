@@ -3,6 +3,7 @@
 
 #include <array>
 #include <initializer_list>
+#include <memory>
 #include <utility>
 #include <vector>
 
@@ -13,6 +14,7 @@
 namespace bird::vk {
 
 class VKContext;
+class VKStorage;
 
 /** One image drawn to. */
 struct VKTarget {
@@ -102,6 +104,12 @@ class VKCommands {
 			uint32_t firstInstance = 0);
 	void drawIndexedIndirect(
 			VkBuffer buffer, VkDeviceSize offset, uint32_t drawCount, uint32_t stride);
+	/**
+	 * Copies the first level of a color image to memory the CPU can read once
+	 * the commands have run; call invalidate() on it first.
+	 * @param pixelSize Bytes per pixel of the image's format.
+	 */
+	std::unique_ptr<VKStorage> readBack(VKImage& image, uint32_t pixelSize);
 	/** Makes what earlier commands wrote to buffers visible to later ones. */
 	void bufferBarrier(VkPipelineStageFlags2 writers, VkAccessFlags2 writes,
 			VkPipelineStageFlags2 readers, VkAccessFlags2 reads);

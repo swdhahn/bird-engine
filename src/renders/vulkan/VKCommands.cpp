@@ -277,6 +277,22 @@ void VKCommands::drawIndexedIndirect(
 	vkCmdDrawIndexedIndirect(m_commands, buffer, offset, drawCount, stride);
 }
 
+std::unique_ptr<VKStorage> VKCommands::readBack(VKImage& image, uint32_t pixelSize) {
+	const VkExtent2D extent = image.extent();
+	auto pixels = std::make_unique<VKStorage>(m_context.device(),
+			VkDeviceSize{extent.width} * extent.height * pixelSize,
+			VK_BUFFER_USAGE_TRANSFER_DST_BIT, VKMemoryKind::Readback);
+	transition(image, VKUse::CopySource);
+	VkBufferImageCopy region{};
+	region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+	region.imageExtent = {extent.width, extent.height, 1};
+	vkCmdCopyImageToBuffer(m_commands, image.handle(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+			pixels->handle(), 1, &region);
+	bufferBarrier(VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+			VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
+	return pixels;
+}
+
 void VKCommands::bufferBarrier(VkPipelineStageFlags2 writers, VkAccessFlags2 writes,
 		VkPipelineStageFlags2 readers, VkAccessFlags2 reads) {
 	VkMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};

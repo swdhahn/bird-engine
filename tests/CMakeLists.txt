@@ -48,18 +48,27 @@ add_executable(Bird_unit_tests
   InfiniteWorldTest.cpp
   LandTerrainTest.cpp
   RenderScaleTest.cpp DrawBatchesTest.cpp
-  FogTest.cpp
+  FogTest.cpp FoliageFrameTest.cpp
 )
 target_include_directories(Bird_unit_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
 if(NOT BIRD_GL_PROFILE STREQUAL "ES")
   # These open a window: skipped where no suitable OpenGL context exists.
-  target_sources(Bird_unit_tests PRIVATE
-    FoliageGpuCullingTest.cpp InfiniteWorldOnScreenTest.cpp FogOnScreenTest.cpp)
-  set_source_files_properties(
-    FoliageGpuCullingTest.cpp InfiniteWorldOnScreenTest.cpp FogOnScreenTest.cpp PROPERTIES
-    COMPILE_DEFINITIONS BIRD_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+  set(BIRD_RENDERER_TESTS
+    FoliageCullingCheck.cpp FoliageGpuCullingTest.cpp InfiniteWorldOnScreenTest.cpp
+    FogTestRenderer.cpp GLFogTestRenderer.cpp FogOnScreenTest.cpp)
   find_package(OpenGL REQUIRED)  # the fog tests read pixels back
   target_link_libraries(Bird_unit_tests PRIVATE OpenGL::GL)
+  if(BIRD_RENDERER_VULKAN)
+    # Skipped where no Vulkan 1.2 device exists, except VKCoreTest.
+    list(APPEND BIRD_RENDERER_TESTS VKCoreTest.cpp VKFogTestRenderer.cpp VKRendererTest.cpp)
+    target_compile_definitions(Bird_unit_tests PRIVATE BIRD_TEST_VULKAN)
+    # Headers only: the functions volk loaded are those of Bird_core.
+    target_include_directories(Bird_unit_tests SYSTEM PRIVATE
+      $<TARGET_PROPERTY:VOLK::volk,INTERFACE_INCLUDE_DIRECTORIES>)
+  endif()
+  target_sources(Bird_unit_tests PRIVATE ${BIRD_RENDERER_TESTS})
+  set_source_files_properties(${BIRD_RENDERER_TESTS} PROPERTIES
+    COMPILE_DEFINITIONS BIRD_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 endif()
 target_link_libraries(Bird_unit_tests PRIVATE Bird_core GTest::gtest_main)
 if(BIRD_ENABLE_HOT_RELOAD)
