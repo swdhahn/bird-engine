@@ -1,47 +1,33 @@
-//
-// Created by Seth Hahn on 11/8/22.
-//
+#ifndef BIRD_VK_TEXTURE_H
+#define BIRD_VK_TEXTURE_H
 
-#ifndef BIRD_VKTEXTURE_H
-#define BIRD_VKTEXTURE_H
+#include <memory>
 
-#include <string>
-#include <volk.h>
-
-#include "VKConstants.h"
 #include "../generic/Texture.h"
+#include "VKImage.h"
 
 namespace bird::vk {
 
-    enum TextureTypes {
+/** A 2D texture of the public API. */
+class VKTexture : public Texture {
+   public:
+	explicit VKTexture(TextureDescription description);
 
-    };
+	void swapFrom(Texture& other) override;
+	void updateRegion(uint32_t x, uint32_t y, uint32_t width, uint32_t height,
+			const uint8_t* pixels) override;
 
-    /**
-     * Fluent builder for Vulkan textures.
-     */
-    class TextureBuilder {
-    public:
-        TextureBuilder& data(const std::string& path);
-        TextureBuilder& textureType(TextureTypes types);
+	VKImage& image() const {
+		return *m_image;
+	}
 
-    private:
-        uint32_t m_width, m_height;
-    };
+   private:
+	std::unique_ptr<VKImage> m_image;
+};
 
-    /**
-     * Vulkan 2D texture implementation wrapping VkImage, VkImageView, and VkSampler.
-     */
-    class VKTexture : public Texture {
-    public:
-        VKTexture();
+/** How shaders sample a texture that the Vulkan backend created. */
+VKSampledImage sampledImage(const Texture& texture);
 
-        static TextureBuilder builder();
-    private:
-        VkImageView m_imageView;
-        VkSampler m_sampler;
-    };
+}  // namespace bird::vk
 
-} // namespace bird::vk
-
-#endif //BIRD_VKTEXTURE_H
+#endif	// BIRD_VK_TEXTURE_H

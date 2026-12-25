@@ -1,6 +1,6 @@
 # Architecture: Rendering Pipeline
 
-Bird Engine renders through an abstract pipeline interface (`bird::GraphicsPipeline`); the OpenGL backend (`bird::gl::GLPipeline`) is the sole complete implementation. The renderer is **deferred by default**, with a **forward pass** for every surface that deferred shading cannot express. All features target OpenGL 4.1, so macOS remains supported: no compute shaders and no storage buffers are required.
+Bird Engine renders through an abstract pipeline interface (`bird::GraphicsPipeline`); three backends implement it completely and draw the same images: OpenGL (`bird::gl::GLPipeline`), which runs everywhere, Vulkan (`bird::vk::VKPipeline`) on desktop systems and Metal (`bird::metal::MLPipeline`) on Apple Silicon Macs. The renderer is **deferred by default**, with a **forward pass** for every surface that deferred shading cannot express. Every feature works on OpenGL 4.1, without compute shaders or storage buffers. Sections 1 and 2 describe the OpenGL frame; [section 8](#8-vulkan-renderer) tells where Vulkan differs, and [section 9](#9-metal-renderer) where Metal does.
 
 ---
 
@@ -122,9 +122,12 @@ Author the shader as Vulkan-style GLSL under `assets/shaders/` and bake it with 
 
 ## 6. Debugging
 
+- **Active renderer:** `APPLICATION->getRendererName()` (C++ and Dart) returns "OpenGL", "Vulkan", "Metal" or, without graphics, "headless". The sample game shows it in its overlay.
 - **G-buffer views:** set `WorldEnvironment::debugView` to 1 (albedo), 2 (normals), 3 (roughness/metallic), or 4 (linear depth). The demos cycle views with **V** and accept `BIRD_DEBUG_VIEW=n`.
 - **Frame statistics:** `APPLICATION->getFrameStats()` (C++ and Dart) returns the last completed frame's draw calls, triangles, shadow and UI draw calls, visible, culled and hidden meshes, shadow casters, lights, and frame time. Backends count draws through `frame_stats::recordDraw`.
-- **Frame capture:** `BIRD_CAPTURE=/path/frame.ppm BIRD_CAPTURE_FRAME=120` writes the finished frame as a binary PPM.
+- **Frame capture:** `BIRD_CAPTURE=/path/frame.ppm BIRD_CAPTURE_FRAME=120` writes the finished frame as a binary PPM. Add `BIRD_FRAME_STEP=0.0166667` to advance time by that many seconds per frame, whatever the frame rate, so that captures of separate runs or backends show the same moment.
+- **GPU times (Vulkan):** the profiler lists each pass as `GPU <pass>`, a frame or two late. The same names label the passes in Xcode, RenderDoc and validation messages.
+- **Metal:** `MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1` turns on Apple's validation. `BIRD_ML_GPU_TIMES=1` prints the average GPU time of every render pass, vertex and fragment work apart, every 240 frames.
 - **Shader variant:** `BIRD_GL_SHADER_TARGET=410`, `460` or `es300` forces the GLSL variant a context uses.
 - **Capability fallbacks:** `BIRD_GL_CAPS_DISABLE=depthClamp,srgbWriteControl,linearDepthFiltering,volumetricFog` forces the fallback paths that OpenGL ES devices take, on any context.
 
@@ -156,23 +159,94 @@ To test the ES profile on a Linux desktop, configure with `-DBIRD_GL_PROFILE=ES`
 
 ---
 
-## 8. Backend Status
+## 8. Vulkan Renderer
 
-| Feature | OpenGL (`GLPipeline`) | Vulkan | Metal | DirectX 12 |
-|---|---|---|---|---|
-| **Status** | Complete (desktop GL and OpenGL ES 3.0) | Not compiled (legacy experiment) | Stub | Stub |
-| **Shading** | Deferred + forward, PBR, HDR | None | None | None |
-| **Shadows** | Cascaded, spot, point (atlas) | None | None | None |
-| **Shader source** | Baked `.bird` (GLSL 410/460, GLSL ES 300) | Baked SPIR-V (planned) | Planned | Planned |
+Start a game with `--renderer vulkan`. The backend is built on desktop systems unless CMake is given `-DBIRD_RENDERER_VULKAN=OFF`, needs Vulkan 1.2 with dynamic rendering and synchronization2, and looks for the Vulkan loader when the game starts, so a binary also runs where there is none. On macOS it runs on MoltenVK (see [Building from Source](../getting_started/building_from_source.md)).
+
+What a frame contains is decided in shared code, above all `GraphicsPipeline::prepareWorldFrame()`, `foliage/FoliageFrame.h` and `generic/FogFrame.h`; a backend only records it. A further backend starts from the same places.
+
+### The frame
+
+| Step | Difference from OpenGL |
+|---|---|
+| Foliage culling | A compute shader culls all views in one batch before the first pass |
+| Shadows | One render pass per atlas, whatever the number of views |
+| Fog grid | Two compute dispatches instead of draws into slices |
+| G-buffer | Depth is `D32_SFLOAT` |
+| HDR | Lighting, sky, fog, forward surfaces, particles and debug lines share one render pass. Depth is tested and sampled at once, read-only, so it is never copied. A second pass begins only when something must write depth |
+| Tone mapping | Submitted before the window's image is acquired, so the GPU need not wait for the display |
+| Window | FXAA and the UI in one pass |
+
+Rigid meshes that share mesh and material become one instanced draw, and shadow casters one per mesh (`generic/DrawBatches.h`). They read their transforms per instance (`mesh_instanced.vert`, `shadow_depth_instanced.vert`). Skinned meshes and `ShaderMaterial` surfaces are drawn one by one.
+
+### The parts
+
+| Type | Role |
+|---|---|
+| `VKContext` | What everything shares: device, caches, frames, uploads |
+| `VKDevice` | GPU, allocator (VMA) and queue. Numbers submissions, and destroys objects once the GPU is done with them |
+| `VKFrames` | Two frames in flight: command buffers, frame memory, GPU timer |
+| `VKCommands` | Records draws. Keeps bindings and state, and passes on only what changed |
+| `VKFrameMemory` | Uniform blocks, instance transforms and staging copies that live for one frame |
+| `VKPipelineCache` | Pipelines by program, vertex layout, state and target formats; compiled ones are kept between runs in the user data directory |
+| `VKDescriptors` | Descriptor sets, reused while their contents are the same |
+
+### Coordinates
+
+The CPU side keeps OpenGL's conventions. `BuildTools` ends every SPIR-V vertex stage with a remapping of depth from [-1, 1] to [0, 1], and offscreen images store their rows in OpenGL's order, so shaders need no `#ifdef`. Only the window pass flips its viewport.
+
+### Resource bindings
+
+| Set | Contents |
+|---|---|
+| 0 | Uniform blocks, at the bindings of section 5, with dynamic offsets |
+| 1 | Engine textures: samplers 5 to 14 |
+| 2 | Material textures: samplers 0 to 4 |
+| 3 | Compute shaders only: storage buffers 0 to 4, storage image 5 |
+
+Shaders name only the binding; `BuildTools` assigns the set.
+
+### Validation
+
+Debug builds turn on the validation layer where it is installed and log its messages; `BIRD_VK_VALIDATION=0` or `=1` overrides that in any build. The tests treat a message as a failure.
 
 ---
 
-## 9. Known Limitations and Next Steps
+## 9. Metal Renderer
+
+`--renderer metal` selects it on Macs with Apple Silicon and macOS 13 or newer; OpenGL remains the default. The CMake option `BIRD_ENABLE_METAL` (on by default on macOS) builds it. It lives in `src/renders/metal/` and mirrors the classes of the OpenGL backend under the prefix `ML`. Its headers need Objective-C++, except `MLBackend.h`.
+
+**Shaders.** There are no Metal-only shaders. `BuildTools` bakes a Metal variant of every GLSL stage, with OpenGL's conventions kept: clip space is converted in the vertex stage, and row 0 of a render target is its bottom row. CPU code, shadow atlases and shaders therefore need no special case. Front faces become clockwise, and the pass that draws into the window flips the image. Bindings follow one fixed map, shared by the baker and the renderer in `MLSlots.h`.
+
+**Frames.** `MLContext` records a frame into one command buffer and lets the CPU run up to three frames ahead. Draws run later than they are recorded, so data the GPU may still read is never overwritten: each change of a uniform block goes to a new slice of `MLFrameArena`. `MLRenderEncoder` wraps a render pass and leaves out redundant state changes.
+
+**What differs from OpenGL:**
+
+- Lighting, skybox, fog, transparent surfaces, particles and debug lines share one render pass, so the GPU keeps the HDR image in tile memory between them. FXAA and UI share another.
+- Views of at least 4000 foliage instances are culled per instance by `foliage_cull.comp`, and drawn indirectly. All views of a frame share one compute pass.
+- Materials that are not masked draw with a fragment stage that cannot discard, so the GPU skips pixels that nearer surfaces hide. A custom surface shader may discard on its own and is exempt.
+- Depth-only draws of opaque meshes have no fragment stage.
+
+---
+
+## 10. Backend Status
+
+| Feature | OpenGL (`GLPipeline`) | Vulkan (`VKPipeline`) | Metal (`MLPipeline`) | DirectX 12 |
+|---|---|---|---|---|
+| **Status** | Complete (desktop GL and OpenGL ES 3.0) | Complete on desktop; tested on macOS (MoltenVK) only so far | Complete (Apple Silicon, opt-in) | Stub |
+| **Shading** | Deferred + forward, PBR, HDR | Same | Same | None |
+| **Shadows** | Cascaded, spot, point (atlas) | Same | Same | None |
+| **Shader source** | Baked `.bird` (GLSL 410/460, GLSL ES 300) | Baked `.bird` (SPIR-V) | Baked `.bird` (MSL 2.3) | Planned |
+
+---
+
+## 10. Known Limitations and Next Steps
 
 - Masked (alpha-tested) mesh materials cast fully opaque shadows; the mesh shadow path does not sample textures. Foliage casters are alpha-tested (see [Foliage](foliage.md)).
 - Environment IBL is global per camera (`WorldEnvironment::environmentMap`); localized reflection probes are a future extension.
 - MSAA is unavailable with the deferred path; FXAA remains the anti-aliasing solution, and TAA is the natural successor.
 - Light volumes draw one call per light; instancing becomes worthwhile beyond a few hundred lights.
+- Vulkan records commands on one thread, which takes one to two milliseconds per frame; `FrameBufferBuilder` has no Vulkan implementation, and nothing in the engine uses it.
 - On OpenGL ES devices without `GL_EXT_depth_clamp`, shadow casters behind a light's near plane and light volumes past the far plane are clipped.
 
 See [Spatial Partition](spatial_partition.md) for how meshes are indexed and queried, and [Foliage](foliage.md) for the instanced foliage path, its shader interfaces (UBO 6, sampler 13) and G-buffer translucency.

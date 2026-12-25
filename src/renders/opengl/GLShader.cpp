@@ -4,7 +4,7 @@
 
 #include "GLShader.h"
 
-#include "../../platform/VFS.h"
+#include "../generic/ShaderStages.h"
 #include "GLApi.h"
 #include "GLCapabilities.h"
 
@@ -73,40 +73,6 @@ class ScopedProgram {
 	bool m_switched;
 };
 
-/**
- * Loads a baked stage through the platform VFS, so shaders inside an APK or
- * an app bundle load like files on a desktop.
- * @throws ShaderBinaryError when the file is missing or invalid.
- */
-ShaderBinary readBakedStage(const std::string& path) {
-	std::optional<std::vector<uint8_t>> bytes =
-		platform::VFS::get().readFile(path);
-	if (!bytes) {
-		throw ShaderBinaryError("Missing shader binary " + path +
-								" (run BuildTools)");
-	}
-	try {
-		return parseShaderBinary(*bytes);
-	} catch (const ShaderBinaryError& error) {
-		throw ShaderBinaryError(path + ": " + error.what());
-	}
-}
-
-format::ShaderStageKind expectedStage(ShaderPipeline pipeline) {
-	switch (pipeline) {
-		case VERTEX:
-			return format::SHADER_STAGE_VERTEX;
-		case FRAGMENT:
-			return format::SHADER_STAGE_FRAGMENT;
-		case GEOMETRY:
-			return format::SHADER_STAGE_GEOMETRY;
-		case COMPUTE:
-			return format::SHADER_STAGE_COMPUTE;
-		default:
-			throw std::runtime_error("Invalid shader stage.");
-	}
-}
-
 std::string infoLog(uint32_t object, bool isProgram) {
 	int32_t length = 0;
 	if (isProgram) {
@@ -148,16 +114,7 @@ format::ShaderTarget GLShader::activeTarget() {
 GLShader::GLShader(
 	std::vector<std::pair<std::string, ShaderPipeline>> shaderFiles) {
 	const format::ShaderTarget target = activeTarget();
-	std::vector<ShaderBinary> stages;
-	stages.reserve(shaderFiles.size());
-	for (const auto& [path, pipeline] : shaderFiles) {
-		stages.push_back(readBakedStage(path + ".bird"));
-		if (stages.back().stage != expectedStage(pipeline)) {
-			throw std::runtime_error(path +
-									 ": baked stage does not match the "
-									 "requested shader stage");
-		}
-	}
+	const std::vector<ShaderBinary> stages = loadShaderStages(shaderFiles);
 
 	m_programId = glCreateProgram();
 	std::vector<uint32_t> shaderIds;
@@ -218,7 +175,7 @@ void GLShader::applyResourceBindings(const std::vector<ShaderBinary>& stages) {
 				if (index != GL_INVALID_INDEX) {
 					glUniformBlockBinding(m_programId, index, resource.binding);
 				}
-			} else {
+			} else if (resource.kind == format::SHADER_RESOURCE_SAMPLER) {
 				const int32_t location =
 					glGetUniformLocation(m_programId, resource.name.c_str());
 				if (location != -1) {

@@ -6,31 +6,11 @@
 #include <memory>
 #include <vector>
 
-#include "../../foliage/FoliageCulling.h"
-#include "../generic/GpuLayouts.h"
+#include "../../foliage/FoliageCullBatch.h"
 
 namespace bird::gl {
 
 class GLShader;
-
-/** Draws that share prototype, level and band, to be culled per instance. */
-struct FoliageCullRun {
-	/** GL buffer of FoliageInstanceGpu records the draws refer to. */
-	uint32_t instanceBuffer = 0;
-	const FoliageDraw* draws = nullptr;
-	size_t drawCount = 0;
-	/** Index count of each sub-mesh; one indirect draw is made for each. */
-	std::vector<uint32_t> indexCounts;
-	Frustum frustum;
-	Vector3 cameraPosition{0.0f};
-	Vector3 systemOrigin{0.0f};
-	/** Band near and far, crossfade width, extra radius for sway and bending. */
-	Vector4 lodBand{0.0f};
-	/** Falloff start, end, floor, fade width. */
-	Vector4 density{0.0f, 0.0f, 1.0f, 0.0f};
-	/** Bounding sphere in object space: center and radius. */
-	Vector4 sphere{0.0f};
-};
 
 /**
  * Culls foliage instances with a compute shader and writes the indirect
@@ -63,10 +43,11 @@ class GLFoliageCuller {
 	void beginView();
 	/**
 	 * Adds a run to the view.
+	 * @param instanceBuffer GL buffer of the FoliageInstanceGpu records drawn.
 	 * @return Its index for output().
 	 * @throws std::invalid_argument for a run without buffer, draws or meshes.
 	 */
-	size_t add(const FoliageCullRun& run);
+	size_t add(uint32_t instanceBuffer, const foliage::CullRun& run);
 	/** Culls every run of the view; changes the bound program and buffers. */
 	void dispatch();
 
@@ -100,24 +81,6 @@ class GLFoliageCuller {
 		Stream commands;
 		Stream visible;
 	};
-	struct Segment {
-		uint32_t first;
-		uint32_t count;
-	};
-	/** Mirrors Run in foliage_cull.comp (std430). */
-	struct GpuRun {
-		std::array<Vector4, 6> planes;
-		Vector4 cameraPosition;
-		Vector4 systemOrigin;
-		Vector4 lodBand;
-		Vector4 density;
-		Vector4 sphere;
-		uint32_t firstSegment;
-		uint32_t firstVisible;
-		uint32_t firstCommand;
-		uint32_t commandCount;
-	};
-	static_assert(sizeof(GpuRun) == 192, "foliage_cull.comp Run layout drift");
 
 	/** Reserves bytes in a stream and uploads data (when not null). @return Byte offset. */
 	static uint32_t append(Stream& stream, const void* data, size_t bytes);
@@ -127,13 +90,9 @@ class GLFoliageCuller {
 	std::array<Frame, kFramesInFlight> m_frames;
 	uint32_t m_frame = 0;
 
-	std::vector<GpuRun> m_runs;
+	foliage::CullBatch m_batch;
 	std::vector<uint32_t> m_instanceBuffers;
-	std::vector<uint32_t> m_segmentCounts;
-	std::vector<Segment> m_segments;
-	std::vector<IndirectDrawCommand> m_commands;
 	std::vector<Output> m_outputs;
-	uint32_t m_visibleRecords = 0;
 };
 
 }  // namespace bird::gl

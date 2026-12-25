@@ -1,0 +1,15 @@
+#version 450
+
+// Volumetric fog, step 1: fills the grid. See VKVolumetricFog.
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+#include "include/fog_scatter.glsl"
+
+layout(binding = 5, rgba16f) uniform writeonly image3D scattering;
+
+void main() {
+    uvec3 id = gl_GlobalInvocationID;
+    if (any(greaterThanEqual(id, uvec3(pc.gridSize.xyz)))) return;
+    vec2 pixel = vec2(id.xy) + 0.5;
+    imageStore(scattering, ivec3(id), cell(float(id.z), pixel, viewRayThrough(pixel)));
+}

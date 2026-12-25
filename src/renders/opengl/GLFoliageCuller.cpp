@@ -15,8 +15,6 @@ namespace bird::gl {
 namespace {
 
 constexpr const char* kCullShader = "assets/shaders/foliage_cull.comp";
-/** Instances per workgroup, as in foliage_cull.comp. */
-constexpr uint32_t kGroupSize = 64;
 constexpr uint32_t kMinimumStreamBytes = 64 * 1024;
 
 }  // namespace
@@ -66,79 +64,52 @@ void GLFoliageCuller::beginFrame() {
 }
 
 void GLFoliageCuller::beginView() {
-	m_runs.clear();
+	m_batch.clear();
 	m_instanceBuffers.clear();
-	m_segmentCounts.clear();
-	m_segments.clear();
-	m_commands.clear();
 	m_outputs.clear();
-	m_visibleRecords = 0;
 }
 
-size_t GLFoliageCuller::add(const FoliageCullRun& run) {
-	if (run.instanceBuffer == 0 || run.drawCount == 0 || run.indexCounts.empty()) {
-		throw std::invalid_argument("GLFoliageCuller: a run needs a buffer, draws and meshes");
+size_t GLFoliageCuller::add(uint32_t instanceBuffer, const foliage::CullRun& run) {
+	if (instanceBuffer == 0) {
+		throw std::invalid_argument("GLFoliageCuller: a run needs a buffer");
 	}
-	GpuRun gpu;
-	std::copy(run.frustum.planes.begin(), run.frustum.planes.end(), gpu.planes.begin());
-	gpu.cameraPosition = Vector4(run.cameraPosition, 0.0f);
-	gpu.systemOrigin = Vector4(run.systemOrigin, 0.0f);
-	gpu.lodBand = run.lodBand;
-	gpu.density = run.density;
-	gpu.sphere = run.sphere;
-	// Relative to the view until dispatch() knows where its data lands.
-	gpu.firstSegment = static_cast<uint32_t>(m_segments.size());
-	gpu.firstVisible = m_visibleRecords;
-	gpu.firstCommand = static_cast<uint32_t>(m_commands.size());
-	gpu.commandCount = static_cast<uint32_t>(run.indexCounts.size());
-	for (size_t i = 0; i < run.drawCount; i++) {
-		const FoliageDraw& draw = run.draws[i];
-		for (uint32_t done = 0; done < draw.instanceCount; done += kGroupSize) {
-			m_segments.push_back(
-					{draw.firstInstance + done, std::min(kGroupSize, draw.instanceCount - done)});
-		}
-		m_visibleRecords += draw.instanceCount;
-	}
-	for (uint32_t indices : run.indexCounts) m_commands.push_back({indices, 0, 0, 0, 0});
-	m_segmentCounts.push_back(static_cast<uint32_t>(m_segments.size()) - gpu.firstSegment);
-	m_instanceBuffers.push_back(run.instanceBuffer);
-	m_runs.push_back(gpu);
-	return m_runs.size() - 1;
+	const size_t index = m_batch.add(run);
+	m_instanceBuffers.push_back(instanceBuffer);
+	return index;
 }
 
 void GLFoliageCuller::dispatch() {
-	if (m_runs.empty()) return;
+	if (m_batch.runs().empty()) return;
 	PROFILE_SCOPE("FoliageGpuCull");
 	Frame& frame = m_frames[m_frame];
-	const uint32_t firstSegment =
-			append(frame.segments, m_segments.data(), m_segments.size() * sizeof(Segment)) /
-			static_cast<uint32_t>(sizeof(Segment));
-	const uint32_t firstCommand =
-			append(frame.commands, m_commands.data(), m_commands.size() * sizeof(IndirectDrawCommand)) /
-			static_cast<uint32_t>(sizeof(IndirectDrawCommand));
+	const auto appendAll = [](Stream& stream, const auto& elements) {
+		const size_t stride = sizeof(elements[0]);
+		return append(stream, elements.data(), elements.size() * stride) /
+			   static_cast<uint32_t>(stride);
+	};
+	const uint32_t firstSegment = appendAll(frame.segments, m_batch.segments());
+	const uint32_t firstCommand = appendAll(frame.commands, m_batch.commands());
 	const uint32_t firstVisible =
-			append(frame.visible, nullptr, size_t{m_visibleRecords} * sizeof(FoliageInstanceGpu)) /
+			append(frame.visible, nullptr,
+					size_t{m_batch.visibleCapacity()} * sizeof(FoliageInstanceGpu)) /
 			static_cast<uint32_t>(sizeof(FoliageInstanceGpu));
-	for (GpuRun& run : m_runs) {
-		run.firstSegment += firstSegment;
-		run.firstCommand += firstCommand;
-		run.firstVisible += firstVisible;
+	m_batch.place(firstSegment, firstVisible, firstCommand);
+	for (const foliage::GpuCullRun& run : m_batch.runs()) {
 		m_outputs.push_back({run.firstVisible, run.firstCommand});
 	}
-	const uint32_t firstRun = append(frame.runs, m_runs.data(), m_runs.size() * sizeof(GpuRun)) /
-							  static_cast<uint32_t>(sizeof(GpuRun));
+	const uint32_t firstRun = appendAll(frame.runs, m_batch.runs());
 
 	m_program->bind();
 	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, frame.segments.id);
 	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, frame.runs.id);
 	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, frame.commands.id);
 	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 4, frame.visible.id);
-	for (uint32_t i = 0; i < m_runs.size(); i++) {
+	for (uint32_t i = 0; i < m_batch.runs().size(); i++) {
 		glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, m_instanceBuffers[i]);
 		// The guaranteed group limit is 65535: over four million instances.
 		const uint32_t runIndex = firstRun + i;
 		m_program->setPushConstants(&runIndex, sizeof(runIndex));
-		glDispatchCompute(m_segmentCounts[i], 1, 1);
+		glDispatchCompute(m_batch.groupCount(i), 1, 1);
 	}
 	glMemoryBarrier(GL_VERTEX_ATTRIB_ARRAY_BARRIER_BIT | GL_COMMAND_BARRIER_BIT);
 }
@@ -174,7 +145,7 @@ uint32_t GLFoliageCuller::append(Stream&, const void*, size_t) {
 }
 void GLFoliageCuller::beginFrame() {}
 void GLFoliageCuller::beginView() {}
-size_t GLFoliageCuller::add(const FoliageCullRun&) {
+size_t GLFoliageCuller::add(uint32_t, const foliage::CullRun&) {
 	return 0;
 }
 void GLFoliageCuller::dispatch() {}

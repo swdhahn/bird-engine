@@ -1,25 +1,84 @@
 add_library(
   vulkan-renderer OBJECT
-  VKPipeline.cpp
-  VKPipeline.h
-  VKPhysicalDevice.cpp
-  VKPhysicalDevice.h
-  VKSwapChain.cpp
-  VKSwapChain.h
-  VKConstants.h
+  VKApi.cpp
+  VKApi.h
+  VKBackend.cpp
+  VKBackend.h
+  VKBuffer.cpp
+  VKBuffer.h
+  VKCommands.cpp
+  VKCommands.h
+  VKContext.cpp
+  VKContext.h
+  VKDebugRenderer.cpp
+  VKDebugRenderer.h
+  VKDeletionQueue.h
+  VKDescriptors.cpp
+  VKDescriptors.h
+  VKDevice.cpp
+  VKDevice.h
+  VKDrawCommands.cpp
+  VKDrawCommands.h
+  VKFoliageCuller.cpp
+  VKFoliageCuller.h
+  VKFoliageRenderer.cpp
+  VKFoliageRenderer.h
+  VKFrames.cpp
+  VKFrames.h
+  VKGpuTimer.cpp
+  VKGpuTimer.h
+  VKIBLEnvironment.cpp
+  VKIBLEnvironment.h
+  VKImage.cpp
+  VKImage.h
   VKInstance.cpp
   VKInstance.h
-  VKLogicalDevice.cpp
-  VKLogicalDevice.h
-  VKRenderPipeline.cpp
-  VKRenderPipeline.h
-  VKRenderPass.cpp
-  VKRenderPass.h
-  VKUniformBuffer.cpp
-  VKUniformBuffer.h
+  VKMemory.cpp
+  VKMemory.h
+  VKMesh.cpp
+  VKMesh.h
+  VKParticleRenderer.cpp
+  VKParticleRenderer.h
+  VKPipeline.cpp
+  VKPipeline.h
+  VKPipelineCache.cpp
+  VKPipelineCache.h
+  VKRenderTargets.cpp
+  VKRenderTargets.h
+  VKSamplerCache.cpp
+  VKSamplerCache.h
+  VKShader.cpp
+  VKShader.h
+  VKSkinning.cpp
+  VKSkinning.h
+  VKSurface.cpp
+  VKSurface.h
+  VKSwapChain.cpp
+  VKSwapChain.h
   VKTexture.cpp
-  VKTexture.h)
-set_target_properties(vulkan-renderer PROPERTIES POSITION_INDEPENDENT_CODE TRUE)
-if(MSVC)
-    set_target_properties(vulkan-renderer PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS TRUE)
+  VKTexture.h
+  VKUIRenderer.cpp
+  VKUIRenderer.h
+  VKUploads.cpp
+  VKUploads.h
+  VKVolumetricFog.cpp
+  VKVolumetricFog.h
+  passes/VKFogPass.cpp
+  passes/VKFogPass.h
+  passes/VKForwardPass.cpp
+  passes/VKForwardPass.h
+  passes/VKGBufferPass.cpp
+  passes/VKGBufferPass.h
+  passes/VKLightingPass.cpp
+  passes/VKLightingPass.h
+  passes/VKPostProcessPass.cpp
+  passes/VKPostProcessPass.h
+  passes/VKShadowPass.cpp
+  passes/VKShadowPass.h
+  passes/VKSkyboxPass.cpp
+  passes/VKSkyboxPass.h)
+if(APPLE)
+  target_sources(vulkan-renderer PRIVATE VKMetalLayer.mm)
 endif()
+target_link_libraries(vulkan-renderer PRIVATE glm VOLK::volk)
+set_target_properties(vulkan-renderer PROPERTIES POSITION_INDEPENDENT_CODE TRUE)

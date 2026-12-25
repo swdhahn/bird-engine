@@ -2276,7 +2276,8 @@ class ShowcaseScript : public bird::ProcessScript<bird::WorldObject> {
 						  std::to_string(culling.emittersRendered) + "   particles " +
 						  std::to_string(m_sparks->getActiveCount()));
 		const bird::diag::ProfilerSummary profile = bird::diag::Profiler::get().summary(120);
-		m_hud[1]->setText("Profiler  " + std::to_string(int(profile.averageFps)) +
+		m_hud[1]->setText(bird::APPLICATION->getRendererName() + "   Profiler  " +
+						  std::to_string(int(profile.averageFps)) +
 						  " fps   p95 " + std::to_string(int(profile.p95FrameTimeMs)) +
 						  " ms   agents " +
 						  std::to_string(scene()->getNavWorld()->getAgentCount()) +

@@ -66,6 +66,16 @@ class RawBuffer {
 	uint16_t m_dataSize;
 };
 
+/**
+ * Creates buffer storage with the active graphics backend.
+ * @param pData Initial contents that outlive the buffer, or nullptr.
+ * @param count Number of elements.
+ * @param dataSize Bytes per element.
+ * @throws std::runtime_error when the backend lacks buffer support.
+ */
+BIRD_NO_EXPORT std::unique_ptr<RawBuffer> createRawBuffer(
+		BufferMode mode, void* pData, size_t count, uint16_t dataSize);
+
 }  // namespace bird
 
 #endif	// BIRD_RAWBUFFERTEMPLATE_H

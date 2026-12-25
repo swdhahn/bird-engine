@@ -1,98 +1,70 @@
-//
-// Created by Seth Hahn on 11/6/22.
-//
+#ifndef BIRD_VK_SWAP_CHAIN_H
+#define BIRD_VK_SWAP_CHAIN_H
 
-#ifndef BIRD_VKSWAPCHAIN_H
-#define BIRD_VKSWAPCHAIN_H
-
+#include <memory>
 #include <vector>
-#include <volk.h>
 
-#include "VKConstants.h"
-#include "VKPhysicalDevice.h"
-#include "VKLogicalDevice.h"
-#include "VKInstance.h"
+#include "../Window.h"
+#include "VKDevice.h"
+#include "VKImage.h"
 
 namespace bird::vk {
 
-    /**
-     * Details queried from a physical device surface for swapchain negotiation.
-     */
-    struct SwapChainSupportDetails {
-        VkSurfaceCapabilitiesKHR capabilities;
-        std::vector<VkSurfaceFormatKHR> formats;
-        std::vector<VkPresentModeKHR> presentModes;
-    };
+/**
+ * The images a window shows, recreated whenever its size changes. Presents
+ * without waiting for the display where the system allows it, as the OpenGL
+ * backend does.
+ */
+class VKSwapChain {
+   public:
+	/** Takes ownership of the surface. */
+	VKSwapChain(std::shared_ptr<VKDevice> device, VkSurfaceKHR surface, NativeWindow window);
+	~VKSwapChain();
+	VKSwapChain(const VKSwapChain&) = delete;
+	VKSwapChain& operator=(const VKSwapChain&) = delete;
 
-    /**
-     * Vulkan presentation swap chain manager.
-     *
-     * Negotiates swapchain surface formats, presentation modes (preferring Mailbox,
-     * falling back to FIFO), extent resolution, and creates image views and
-     * depth/color attachments. Handles recreation on window resize.
-     */
-    class VKSwapChain {
-    public:
-        VKSwapChain(const VKPhysicalDevice* physicalDevice, const VKLogicalDevice* device, const VKInstance* instance, const Window* window);
-        ~VKSwapChain();
+	/** Size the next images shall have, in pixels. */
+	void resize(uint32_t width, uint32_t height);
+	/**
+	 * Takes the next image to draw to.
+	 * @param ready Signaled once the image may be drawn to.
+	 * @return The image, or nullptr while the window shows none (minimized).
+	 */
+	VKImage* acquire(VkSemaphore ready);
+	/** Semaphore the commands drawing the acquired image must signal. */
+	VkSemaphore drawn() const {
+		return m_images[m_index].drawn;
+	}
+	/** Shows the acquired image. */
+	void present();
+	/** True when the images can be copied from, for screenshots. */
+	bool canCopy() const {
+		return m_canCopy;
+	}
 
-        /** Recreates the swapchain when window dimensions change or framebuffer is invalidated. */
-        void recreateSwapChain();
+   private:
+	struct Image {
+		std::unique_ptr<VKImage> image;
+		VkSemaphore drawn = VK_NULL_HANDLE;
+	};
+	/** @return False when the window has no area. */
+	bool create();
+	void destroyImages();
+	VkSurfaceFormatKHR chooseFormat() const;
+	VkPresentModeKHR choosePresentMode() const;
 
-        /** Queries supported surface capabilities, color formats, and presentation modes. */
-        static SwapChainSupportDetails querySwapChainSupport(const VkPhysicalDevice& device, const VkSurfaceKHR& surface);
+	std::shared_ptr<VKDevice> m_device;
+	VkSurfaceKHR m_surface;
+	NativeWindow m_window;
+	VkSwapchainKHR m_swapChain = VK_NULL_HANDLE;
+	std::vector<Image> m_images;
+	uint32_t m_index = 0;
+	uint32_t m_width = 0;
+	uint32_t m_height = 0;
+	bool m_outdated = true;
+	bool m_canCopy = false;
+};
 
-        const VkSwapchainKHR& getSwapChain() const;
-        const VkFormat& getSwapChainImageFormat() const;
-        const VkExtent2D& getSwapChainExtent() const;
-        const std::vector<VkImage>& getSwapChainImages() const;
-        const std::vector<VkImageView>& getSwapChainImageViews() const;
+}  // namespace bird::vk
 
-    private:
-        void createSwapChain(const VKInstance* instance);
-        void recreateSwapChain(const VKInstance* instance);
-
-        void cleanUpSwapChain();
-        void createImageViews();
-
-        void createRenderPass();
-        void createFramebuffers();
-        void createColorResources();
-        void createDepthResources();
-
-        static VkSurfaceFormatKHR chooseSwapChainFormat(const std::vector<VkSurfaceFormatKHR>& availableFormats);
-        static VkPresentModeKHR chooseSwapPresentMode(const std::vector<VkPresentModeKHR>& availablePresentModes);
-        static VkExtent2D chooseSwapExtent(const VkSurfaceCapabilitiesKHR& capabilities, const Window* window);
-
-        VkFormat findDepthFormat();
-        VkFormat findSupportedFormat(const std::vector<VkFormat> &candidates, VkImageTiling tiling,
-                            VkFormatFeatureFlags features);
-        void createImage(uint32_t width, uint32_t height, uint32_t mipLevels, VkSampleCountFlagBits samples, VkFormat format, VkImageTiling tiling,
-                         VkImageUsageFlags usage, VkMemoryPropertyFlags properties, VkImage &image,
-                         VkDeviceMemory &imageMemory);
-        uint32_t findMemoryType(uint32_t typeFilter, VkMemoryPropertyFlags properties);
-        VkImageView createImageView(VkImage image, VkFormat format, VkImageAspectFlags aspectFlags, uint32_t mipLevels);
-
-        const VKLogicalDevice* m_pLogicalDevice = nullptr;
-        const VKPhysicalDevice* m_pPhysicalDevice = nullptr;
-        const Window* m_pWindow = nullptr;
-
-        VkSwapchainKHR m_swapChain;
-        VkFormat m_swapChainImageFormat;
-        VkExtent2D m_swapChainExtent;
-        VkRenderPass m_renderPass;
-        VkImageView m_colorImageView;
-        VkImageView m_depthImageView;
-        VkImage m_colorImage;
-        VkImage m_depthImage;
-        VkDeviceMemory m_colorImageMemory;
-        VkDeviceMemory m_depthImageMemory;
-
-        std::vector<VkFramebuffer> m_swapChainFramebuffers;
-        std::vector<VkImage> m_swapChainImages;
-        std::vector<VkImageView> m_swapChainImageViews;
-    };
-
-} // namespace bird::vk
-
-#endif //BIRD_VKSWAPCHAIN_H
+#endif	// BIRD_VK_SWAP_CHAIN_H

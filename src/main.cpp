@@ -139,6 +139,7 @@ bird::ApplicationConfig configure(const bird::LaunchOptions& options) {
 	config.join = options.join;
 	config.application = options.application;
 	config.resourceDirectory = options.resourceDirectory;
+	config.renderer = options.renderer;
 	config.recordingFile = options.recordingFile;
 	config.replayFile = options.replayFile;
 	if (!config.replayFile.empty()) {

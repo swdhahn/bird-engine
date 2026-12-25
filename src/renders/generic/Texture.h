@@ -56,6 +56,24 @@ constexpr bool isFloatColorFormat(uint32_t format) {
 
 class Texture;
 
+/** Everything a graphics backend needs to create a 2D texture. */
+struct TextureDescription {
+	/** Pixel bytes matching the format, or null for uninitialized storage. */
+	std::unique_ptr<uint8_t[]> pixels;
+	uint32_t width = 0;
+	uint32_t height = 0;
+	/**
+	 * One storage format, plus FORMAT_SRGB when it holds sRGB colors and
+	 * FORMAT_HAS_MIPMAPS when the backend shall generate a mip chain.
+	 */
+	TextureFormat format = FORMAT_8RGBA;
+	bool nearestFiltering = false;
+	/** Clamps coordinates to the edge instead of repeating. */
+	bool clampToEdge = false;
+	/** Samples through a depth comparison (sampler2DShadow). */
+	bool depthCompare = false;
+};
+
 /**
  * Fluent builder for configuring and uploading 2D GPU textures created in
  * code. Image files on disk load through ResourceManager::loadTexture or
@@ -162,6 +180,13 @@ class Texture : public Resource {
 							  const uint8_t* pixels);
 
    protected:
+	/**
+	 * Checks a rectangle for updateRegion(), which lists what this throws,
+	 * and copies it into the CPU pixels.
+	 */
+	void storeRegion(uint32_t x, uint32_t y, uint32_t width, uint32_t height,
+					 const uint8_t* pixels);
+
 	uint8_t* m_pData;
 	uint32_t m_width, m_height;
 	TextureFormat m_format;

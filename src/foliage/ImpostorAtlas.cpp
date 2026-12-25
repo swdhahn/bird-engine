@@ -5,6 +5,9 @@
 #include <fstream>
 #include <stdexcept>
 
+#include "../platform/Log.h"
+#include "../renders/generic/Texture.h"
+
 namespace bird::impostor {
 
 namespace {
@@ -123,6 +126,71 @@ std::optional<ImpostorAtlas> readFile(const std::string& path) {
 		return std::nullopt;
 	}
 	return atlas;
+}
+
+std::string cachePath(const FoliagePrototype& prototype) {
+	const std::string& model = prototype.getLodPath(0);
+	if (model.empty()) return "";
+	return cachePath(model, prototype.getImpostorMode(), prototype.getImpostorFrameSize());
+}
+
+std::shared_ptr<ImpostorAtlas> readCached(const FoliagePrototype& prototype) {
+	const std::string path = cachePath(prototype);
+	if (path.empty()) return nullptr;
+	std::optional<ImpostorAtlas> atlas = readFile(path);
+	if (!atlas || atlas->mode != prototype.getImpostorMode() ||
+			atlas->frameSize != prototype.getImpostorFrameSize()) {
+		return nullptr;
+	}
+	return std::make_shared<ImpostorAtlas>(std::move(*atlas));
+}
+
+void writeCached(const std::string& path, const ImpostorAtlas& atlas) {
+	if (path.empty()) return;
+	try {
+		writeFile(path, atlas);
+	} catch (const std::exception& error) {
+		platform::log(platform::LogLevel::Warning,
+				std::string("Foliage impostor cache not written: ") + error.what());
+	}
+}
+
+std::shared_ptr<ImpostorAtlas> createAtlas(const FoliagePrototype& prototype) {
+	auto atlas = std::make_shared<ImpostorAtlas>();
+	atlas->mode = prototype.getImpostorMode();
+	atlas->framesPerSide = framesPerSide(atlas->mode);
+	atlas->frameSize = prototype.getImpostorFrameSize();
+	const AABB& bounds = prototype.getLocalBounds();
+	atlas->center = bounds.isEmpty() ? Vector3(0.0f) : bounds.center();
+	atlas->radius = prototype.getBoundingRadius() * 1.02f;
+	atlas->albedo.resize(static_cast<size_t>(atlas->atlasSize()) * atlas->atlasSize() * 4);
+	atlas->normal.resize(atlas->albedo.size());
+	return atlas;
+}
+
+Matrix4 frameViewProjection(const ImpostorAtlas& atlas, uint32_t x, uint32_t y) {
+	const float radius = atlas.radius;
+	const Vector3 direction = frameDirection(atlas.mode, x, y);
+	const bool overhead =
+			atlas.mode == FoliageImpostorMode::Octahedral && std::abs(direction.y) > 0.99f;
+	const Vector3 up = overhead ? Vector3(0.0f, 0.0f, -1.0f) : Vector3(0.0f, 1.0f, 0.0f);
+	return glm::ortho(-radius, radius, -radius, radius, 0.01f, radius * 6.0f) *
+		   glm::lookAt(atlas.center + direction * (radius * 3.0f), atlas.center, up);
+}
+
+void createTextures(ImpostorAtlas& atlas) {
+	if (atlas.albedoTexture) return;
+	const auto create = [&atlas](const std::vector<uint8_t>& pixels, bool srgb) {
+		// Texture takes ownership of a new[] buffer; the atlas keeps its own pixels.
+		auto* copy = new uint8_t[pixels.size()];
+		std::memcpy(copy, pixels.data(), pixels.size());
+		TextureBuilder builder(copy, atlas.atlasSize(), atlas.atlasSize(), FORMAT_8RGBA);
+		builder.generateMipMaps().filterLinear().clampToEdge();
+		if (srgb) builder.srgb();
+		return builder.build();
+	};
+	atlas.albedoTexture = create(atlas.albedo, true);
+	atlas.normalTexture = create(atlas.normal, false);
 }
 
 }  // namespace bird::impostor

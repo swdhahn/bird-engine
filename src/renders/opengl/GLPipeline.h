@@ -41,7 +41,9 @@ namespace bird::gl {
  *  6. Forward:  unlit/force-forward opaque, then sorted transparency.
  *  7. Debug lines into HDR.
  *  8. Post:     exposure + ACES tone mapping, then FXAA to the screen,
- *               averaging down when WorldEnvironment::renderScale > 1.
+ *               averaging down or stretching up when the targets differ
+ *               from the window (WorldEnvironment::renderScale or
+ *               renderHeight).
  *  9. UI.
  */
 class GLPipeline : public GraphicsPipeline {
@@ -75,20 +77,17 @@ class GLPipeline : public GraphicsPipeline {
 
 	/**
 	 * Recreates the world's targets when the window size or the active
-	 * camera's WorldEnvironment::renderScale asks for another size.
+	 * camera's WorldEnvironment::renderScale or renderHeight asks for
+	 * another size.
 	 */
 	void updateRenderTargets();
 
-	/**
-	 * Development aid: when BIRD_CAPTURE names a file, writes the finished
-	 * frame number BIRD_CAPTURE_FRAME (default 60) as a binary PPM.
-	 */
+	/** Writes the finished frame when FrameCapture asks for it. */
 	void captureFrameIfRequested();
 
 	std::shared_ptr<Shader> ui_shader;
 	std::shared_ptr<Shader> m_postProcessShader;
 	GLRenderState m_state;
-	uint64_t m_frameIndex = 0;
 	/** GL_MAX_TEXTURE_SIZE of the context. */
 	uint32_t m_maxTextureSize = 0;
 	std::unique_ptr<GLRenderTargets> m_targets;

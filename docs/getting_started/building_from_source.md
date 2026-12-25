@@ -33,6 +33,16 @@ cmake -B build -DLLVM_DIR="$(brew --prefix llvm)/lib/cmake/llvm" -DClang_DIR="$(
 > [!NOTE]
 > On Apple Silicon (arm64) Macs, `libs/CMakeLists.txt` builds Assimp against the system `zlib` instead of Assimp's bundled `contrib/zlib` snapshot, since that snapshot's legacy `fdopen()` shim collides with the declaration in the macOS SDK's `<stdio.h>` under newer Clang/SDK versions. No action is needed — this is handled automatically based on `CMAKE_SYSTEM_PROCESSOR`.
 
+To run games with `--renderer vulkan`, also install MoltenVK and the Vulkan loader, and for development the validation layer:
+```bash
+brew install molten-vk vulkan-loader vulkan-validationlayers
+```
+The game finds the first two by itself. The layer needs Homebrew's library directory on the search path:
+```bash
+DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib ./build/Bird test/build/libBird_test --renderer vulkan
+```
+Without it the engine logs a warning and runs without validation. A game that ships with Vulkan needs `libMoltenVK.dylib` beside its executable.
+
 #### Linux (Debian / Ubuntu)
 ```bash
 sudo apt-get install build-essential cmake libx11-dev libxrandr-dev libxinerama-dev \
@@ -66,7 +76,7 @@ cd bird-engine
 ```
 
 > [!NOTE]
-> All primary third-party libraries (Assimp, GLFW, GLEW, GLM, Shaderc, SPIRV-Cross, Volk, Jolt, Dart SDK 3.8.2, and `libdart_dll`) are installed or downloaded through `libs/CMakeLists.txt` into `libs/install`:
+> All primary third-party libraries (Assimp, GLFW, GLEW, GLM, Shaderc, SPIRV-Cross, Volk, Vulkan Memory Allocator, Jolt, Dart SDK 3.8.2, and `libdart_dll`) are installed or downloaded through `libs/CMakeLists.txt` into `libs/install`:
 > ```bash
 > cmake -S libs -B libs && cmake --build libs
 > ```

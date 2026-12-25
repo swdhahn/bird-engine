@@ -16,6 +16,7 @@
 
 #include "../../renders/GraphicsConstants.h"
 #include "../../util/stb_image.h"
+#include "GlfwNativeWindow.h"
 
 namespace bird::platform {
 
@@ -71,10 +72,16 @@ GlfwWindow::GlfwWindow(uint32_t width, uint32_t height,
 		glfwWindowHint(GLFW_FOCUS_ON_SHOW, GLFW_FALSE);
 	}
 
-	if (CURRENT_GRAPHICS_PIPELINE == GRAPHICS_PIPELINE_VULKAN) {
+	if (CURRENT_GRAPHICS_PIPELINE == GRAPHICS_PIPELINE_VULKAN ||
+		CURRENT_GRAPHICS_PIPELINE == GRAPHICS_PIPELINE_METAL) {
+		// These attach their own surface to nativeWindow().
 		glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
 		m_pWindow =
 			glfwCreateWindow(width, height, title.c_str(), nullptr, nullptr);
+		if (m_pWindow == nullptr) {
+			glfwTerminate();
+			throw std::runtime_error("GLFW could not create a window");
+		}
 	} else if (CURRENT_GRAPHICS_PIPELINE == GRAPHICS_PIPELINE_OPENGL) {
 #if defined(BIRD_GL_ES)
 		// Desktop testing of the ES profile: an ES 3.0 context through EGL.
@@ -109,6 +116,7 @@ GlfwWindow::GlfwWindow(uint32_t width, uint32_t height,
 		int fwidth, fheight;
 		glfwGetFramebufferSize(m_pWindow, &fwidth, &fheight);
 		glViewport(0, 0, fwidth, fheight);
+		glfwSwapInterval(0);
 	} else {
 		throw std::invalid_argument("Graphics Pipeline is not supported!");
 	}
@@ -117,14 +125,13 @@ GlfwWindow::GlfwWindow(uint32_t width, uint32_t height,
 		glfwShowWindow(m_pWindow);
 	}
 	int w, h, channels;
-	unsigned char* pixels = stbi_load("logo.jpg", &w, &h, &channels, 4);
+	unsigned char* pixels = stbi_load("assets/logo.png", &w, &h, &channels, 4);
 
 	if (pixels) {
 		GLFWimage image = {w, h, pixels};
 		glfwSetWindowIcon(m_pWindow, 1, &image);
 		stbi_image_free(pixels);  // Free loaded data
 	}
-	glfwSwapInterval(0);
 
 	glfwSetWindowUserPointer(m_pWindow, this);
 	glfwSetKeyCallback(m_pWindow, onKey);
@@ -140,6 +147,10 @@ bool GlfwWindow::shouldWindowClose() const {
 
 void GlfwWindow::present() {
 	glfwSwapBuffers(m_pWindow);
+}
+
+NativeWindow GlfwWindow::nativeWindow() const {
+	return glfwNativeWindow(m_pWindow);
 }
 
 void GlfwWindow::pollEvents() {

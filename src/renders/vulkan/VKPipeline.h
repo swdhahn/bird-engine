@@ -1,59 +1,90 @@
-//
-// Created by Seth Hahn on 11/6/22.
-//
+#ifndef BIRD_VK_PIPELINE_H
+#define BIRD_VK_PIPELINE_H
 
-#ifndef BIRD_VKPIPELINE_H
-#define BIRD_VKPIPELINE_H
-
-#include <vector>
 #include <memory>
 #include <string>
-#include <volk.h>
 
 #include "../GraphicsPipeline.h"
-#include "VKConstants.h"
-#include "VKPhysicalDevice.h"
-#include "VKInstance.h"
-#include "VKLogicalDevice.h"
+#include "VKContext.h"
+#include "VKDebugRenderer.h"
+#include "VKFoliageRenderer.h"
 #include "VKSwapChain.h"
-#include "VKRenderPass.h"
+#include "VKRenderTargets.h"
+#include "VKUIRenderer.h"
+#include "passes/VKFogPass.h"
+#include "passes/VKForwardPass.h"
+#include "passes/VKGBufferPass.h"
+#include "passes/VKLightingPass.h"
+#include "passes/VKPostProcessPass.h"
+#include "passes/VKShadowPass.h"
+#include "passes/VKSkyboxPass.h"
 
 namespace bird::vk {
 
-    /**
-     * Vulkan graphics backend pipeline.
-     *
-     * Coordinates instance lifecycle, physical device picking, logical device creation,
-     * presentation swapchain management, render pass setup, and command recording.
-     */
-    class VKPipeline : public GraphicsPipeline {
-    public:
-        VKPipeline();
+/**
+ * Vulkan 1.2 renderer. Draws the same frame as gl::GLPipeline, in as few
+ * passes as the order allows, for GPUs that render in tiles:
+ *
+ *  0. Compute:  culls foliage for every view; fills the fog grid after 1.
+ *  1. Shadows:  one pass per atlas.
+ *  2. G-buffer: opaque and masked lit surfaces; emissive seeds HDR.
+ *  3. HDR:      lighting, sky, fog, forward surfaces, particles, debug lines.
+ *               Depth is tested and sampled, not copied. A second pass
+ *               follows the sky when something must write depth.
+ *  4. Tone mapping, submitted without waiting for the window.
+ *  5. Window:   FXAA, then the UI.
+ */
+class VKPipeline : public GraphicsPipeline {
+   public:
+	VKPipeline();
+	~VKPipeline() override;
 
-        /** Initializes Vulkan Volk loader, instance, device, swapchain, and passes. */
-        void init() override;
+	void init() override;
+	void cleanUp() override;
+	void renderRootScene(Scene* scene) override;
+	void present() override;
+	std::string getName() const override;
 
-        /** Waits for GPU idle and destroys Vulkan objects. */
-        void cleanUp() override;
+   protected:
+	void onFoliageSystemRemoved(FoliageSystem* foliage) override;
 
-        /** Submits recorded draw commands for the active scene. */
-        void renderRootScene(const Scene* scene) override;
+   private:
+	/** Recreates the world's targets when another size is asked for. */
+	void updateRenderTargets();
+	/** Draws steps 1 to 4 for the active camera. */
+	void renderWorld();
+	/** Draws step 3. */
+	void renderHdr(VKCommands& commands, const WorldFrame& frame);
+	void renderDebugLines(VKCommands& commands);
+	/** Draws the finished world and the UI into the window's next image. */
+	void renderWindow();
+	void renderUI(VKCommands& commands);
+	/** Writes the window's image when FrameCapture asks for it. */
+	void captureFrameIfRequested();
 
-        [[nodiscard]] std::string getName() const override;
+	std::unique_ptr<VKContext> m_context;
+	std::unique_ptr<VKSwapChain> m_swapChain;
+	/** The window's image being drawn, or nullptr while it shows none. */
+	VKImage* m_windowImage = nullptr;
+	/** An earlier submission of the frame waited for the window's image. */
+	bool m_imageAwaited = false;
+	std::shared_ptr<Shader> m_uiShader;
+	std::shared_ptr<Shader> m_debugLineShader;
+	std::unique_ptr<VKRenderTargets> m_targets;
+	/** Declared before the passes that reference it (destroyed after). */
+	VKSkinningBlock m_skinning;
+	std::unique_ptr<VKShadowPass> m_shadowPass;
+	std::unique_ptr<VKGBufferPass> m_gBufferPass;
+	std::unique_ptr<VKLightingPass> m_lightingPass;
+	std::unique_ptr<VKSkyboxPass> m_skyboxPass;
+	std::unique_ptr<VKFogPass> m_fogPass;
+	std::unique_ptr<VKForwardPass> m_forwardPass;
+	std::unique_ptr<VKPostProcessPass> m_postProcessPass;
+	std::unique_ptr<VKFoliageRenderer> m_foliage;
+	std::unique_ptr<VKDebugRenderer> m_debugRenderer;
+	VKUIRenderer m_uiRenderer;
+};
 
-        static const std::vector<const char*> s_validationLayers;
-        static const std::vector<const char*> s_deviceExtensions;
+}  // namespace bird::vk
 
-        static inline VkSampleCountFlagBits s_msaaSamples = VK_SAMPLE_COUNT_1_BIT;
-
-    private:
-        std::unique_ptr<VKInstance> m_pInstance = nullptr;
-        std::unique_ptr<VKPhysicalDevice> m_pPhysicalDevice = nullptr;
-        std::unique_ptr<VKLogicalDevice> m_pLogicalDevice = nullptr;
-        std::unique_ptr<VKSwapChain> m_pSwapChain = nullptr;
-        std::unique_ptr<VKRenderPass> m_pRenderPass = nullptr;
-    };
-
-} // namespace bird::vk
-
-#endif //BIRD_VKPIPELINE_H
+#endif	// BIRD_VK_PIPELINE_H

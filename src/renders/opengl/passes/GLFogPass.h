@@ -6,23 +6,12 @@
 
 #include "../../generic/Buffer.h"
 #include "../../generic/Fog.h"
+#include "../../generic/FogFrame.h"
 #include "../GLRenderState.h"
 #include "../GLRenderTargets.h"
 #include "../GLVolumetricFog.h"
 
 namespace bird::gl {
-
-/** Camera state fog needs for one frame. */
-struct FogFrameInfo {
-	Matrix4 viewProjection{1.0f};
-	/** Relative to renderOrigin, like every coordinate here. */
-	Vector3 cameraPosition{0.0f};
-	WorldVector3 renderOrigin{0.0};
-	Frustum frustum;
-	float deltaSeconds = 0.0f;
-	/** Identifies the camera; a change discards the fog's history. */
-	const void* camera = nullptr;
-};
 
 /**
  * Owns every fog resource. prepare() uploads the settings that forward
@@ -49,9 +38,7 @@ class GLFogPass {
 	GLVolumetricFog m_volumetric;
 	std::unique_ptr<Buffer<FogUBOData>> m_block;
 	std::unique_ptr<Buffer<FogVolumesUBOData>> m_volumesBlock;
-	WorldVector3 m_drift{0.0};
-	const void* m_camera = nullptr;
-	WorldVector3 m_cameraPosition{0.0};
+	fog::FrameTracker m_tracker;
 	bool m_enabled = false;
 	/** The grid could not be created; not tried again. */
 	bool m_gridFailed = false;

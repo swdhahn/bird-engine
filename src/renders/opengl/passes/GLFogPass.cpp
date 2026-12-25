@@ -1,6 +1,5 @@
 #include "GLFogPass.h"
 
-#include <cmath>
 #include <exception>
 #include <string>
 
@@ -14,26 +13,12 @@ namespace bird::gl {
 
 namespace {
 
-/** Speed of the density pattern in a wind of strength 1, in m/s. */
-constexpr double kDriftSpeed = 2.0;
-/** Moving farther than this between frames counts as a cut to another view. */
-constexpr double kCutDistance = 20.0;
-
 template <typename Block>
 std::unique_ptr<Buffer<Block>> createBlock(uint32_t binding) {
 	return BufferBuilder<Block>(BUFFER_UNIFORM | BUFFER_STAGED | BUFFER_DYNAMIC)
 			.data(std::make_unique<Block[]>(1), 1)
 			.bindingPoint(binding)
 			.build();
-}
-
-/** How far the pattern moves in a frame. */
-WorldVector3 driftStep(const WorldEnvironment& environment, float seconds) {
-	const WorldVector3 wind(environment.windDirection.x, 0.0, environment.windDirection.z);
-	const double length = glm::length(wind);
-	const double step = kDriftSpeed * environment.windStrength * seconds;
-	if (!std::isfinite(length) || length < 1.0e-5 || !std::isfinite(step)) return WorldVector3(0.0);
-	return wind * (step / length);
 }
 
 }  // namespace
@@ -69,13 +54,13 @@ void GLFogPass::prepare(const WorldEnvironment& environment,
 	if (!enabled && !m_enabled) return;	 // the block already says so
 	PROFILE_SCOPE("Fog");
 	m_enabled = enabled;
-	m_drift += driftStep(environment, frame.deltaSeconds);
+	const WorldVector3& drift = m_tracker.advance(environment, frame.deltaSeconds);
 
 	fog::FrameContext context;
 	context.renderOrigin = frame.renderOrigin;
 	context.hasSky = environment.environmentMap != nullptr;
 	context.volumetric = prepareGrid(environment);
-	context.drift = m_drift;
+	context.drift = drift;
 	FogUBOData block = fog::resolve(environment, lights, context);
 	m_block->update(&block, 1, 0);
 	if (!context.volumetric) {
@@ -87,12 +72,7 @@ void GLFogPass::prepare(const WorldEnvironment& environment,
 			fog::buildVolumesBlock(volumes, frame.cameraPosition, frame.frustum, block.grid.x);
 	m_volumesBlock->update(&local, 1, 0);
 	m_volumesBlock->bindToBindingPoint();
-	const WorldVector3 position = frame.renderOrigin + WorldVector3(frame.cameraPosition);
-	if (frame.camera != m_camera || glm::length(position - m_cameraPosition) > kCutDistance) {
-		m_volumetric.discardHistory();
-	}
-	m_camera = frame.camera;
-	m_cameraPosition = position;
+	if (m_tracker.isCut(frame)) m_volumetric.discardHistory();
 	m_volumetric.fill(frame.viewProjection, frame.renderOrigin, block.grid.x, state);
 	m_volumetric.bindForSampling();
 }

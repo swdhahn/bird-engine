@@ -30,6 +30,9 @@ PrimitiveGeometry generateLightSphere(uint32_t segments, uint32_t rings);
  */
 PrimitiveGeometry generateLightCone(uint32_t segments);
 
+/** Box from (-1, -1, -1) to (1, 1, 1), drawn from inside: the sky. */
+PrimitiveGeometry generateSkyCube();
+
 /** Uploads geometry as a position-only mesh. Requires a graphics context. */
 std::shared_ptr<Mesh> buildPositionMesh(const PrimitiveGeometry& geometry);
 

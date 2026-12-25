@@ -8,8 +8,12 @@ add_library(
   FoliagePrototype.cpp
   FoliageLodGenerator.h
   FoliageLodGenerator.cpp
+  FoliageCullBatch.h
+  FoliageCullBatch.cpp
   FoliageCulling.h
   FoliageCulling.cpp
+  FoliageFrame.h
+  FoliageFrame.cpp
   FoliageInteractor.h
   FoliageInteractor.cpp
   FoliagePackage.h

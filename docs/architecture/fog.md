@@ -68,7 +68,9 @@ The fullscreen pass runs after the skybox and before the forward pass. Transpare
 2. `fog_integrate.frag` adds the slices from front to back. Each draw writes three slices and a small image from which the next draw continues, so no texture is read while being written.
 3. `fogTo` samples the grid once, and adds simple fog from the grid's far side onward.
 
-Fragment shaders write several slices of a 3D texture per draw, so OpenGL 4.1, OpenGL ES 3.0 and WebGL 2 all qualify. When a device cannot render to such a texture, the engine logs one warning and uses simple fog. `BIRD_GL_CAPS_DISABLE=volumetricFog` forces that path.
+Vulkan runs the same two steps as compute shaders (`fog_scatter.comp`, `fog_integrate.comp`, `VKVolumetricFog`), which write the grid directly; the code they share with the fragment shaders is in `include/fog_scatter.glsl` and `include/fog_integrate.glsl`.
+
+On OpenGL, fragment shaders write several slices of a 3D texture per draw, so OpenGL 4.1, OpenGL ES 3.0 and WebGL 2 all qualify. When a device cannot render to such a texture, the engine logs one warning and uses simple fog. `BIRD_GL_CAPS_DISABLE=volumetricFog` forces that path.
 
 **Interfaces:** `Fog` block at UBO 7, `FogVolumes` at UBO 8, the grid at sampler 14.
 

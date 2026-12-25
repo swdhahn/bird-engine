@@ -23,6 +23,18 @@ enum class CursorMode : uint8_t {
 	Disabled  // invisible and locked; motion stays unbounded
 };
 
+/** Window systems whose handles a Window may expose. */
+enum class WindowSystem : uint8_t { None, Cocoa, Win32, Xlib };
+
+/** Operating system handles that a graphics API attaches its surface to. */
+struct NativeWindow {
+	WindowSystem system = WindowSystem::None;
+	/** Xlib: Display*. Win32: HINSTANCE. Otherwise null. */
+	void* display = nullptr;
+	/** Cocoa: NSWindow*. Win32: HWND. Xlib: Window. */
+	uintptr_t window = 0;
+};
+
 /**
  * Receives input events from a Window. Key and button codes use the
  * engine's KEY_* and MOUSE_BUTTON_* values (see util/Input.h); positions
@@ -57,8 +69,16 @@ class Window : public UIPlatform {
 	/** @return true once the user or the system asked the app to close. */
 	virtual bool shouldWindowClose() const = 0;
 
-	/** Shows the frame rendered since the previous call. */
+	/**
+	 * Shows the frame that OpenGL rendered since the previous call. Other
+	 * APIs present through their own surface; see GraphicsPipeline::present().
+	 */
 	virtual void present() = 0;
+
+	/** Handles for creating a surface; WindowSystem::None when there are none. */
+	virtual NativeWindow nativeWindow() const {
+		return {};
+	}
 
 	/** Dispatches pending operating system events to the listener. */
 	virtual void pollEvents() = 0;

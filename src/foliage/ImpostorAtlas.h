@@ -75,6 +75,23 @@ BIRD_NO_EXPORT void writeFile(const std::string& path, const ImpostorAtlas& atla
 /** Reads an atlas; empty when the file is missing, truncated or of another version. */
 BIRD_NO_EXPORT std::optional<ImpostorAtlas> readFile(const std::string& path);
 
+/** The atlas an earlier bake of a prototype left beside its model, or null. */
+BIRD_NO_EXPORT std::shared_ptr<ImpostorAtlas> readCached(const FoliagePrototype& prototype);
+/** Where a prototype's atlas is cached; empty for one without a model file. */
+BIRD_NO_EXPORT std::string cachePath(const FoliagePrototype& prototype);
+/**
+ * Writes an atlas to its cachePath(), so the next start need not bake. Logs
+ * a failure. Does nothing for an empty path.
+ */
+BIRD_NO_EXPORT void writeCached(const std::string& path, const ImpostorAtlas& atlas);
+
+/** An atlas with a prototype's capture settings, and pixels to be filled in. */
+BIRD_NO_EXPORT std::shared_ptr<ImpostorAtlas> createAtlas(const FoliagePrototype& prototype);
+/** View-projection that captures frame (x, y) of an atlas. */
+BIRD_NO_EXPORT Matrix4 frameViewProjection(const ImpostorAtlas& atlas, uint32_t x, uint32_t y);
+/** Creates the textures of an atlas from its pixels unless they exist. */
+BIRD_NO_EXPORT void createTextures(ImpostorAtlas& atlas);
+
 }  // namespace impostor
 
 }  // namespace bird

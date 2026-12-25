@@ -4,13 +4,16 @@
 
 #include "GraphicsPipeline.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <memory>
+#include <stdexcept>
 
 #include "../animation/skeletal/PoseOps.h"
 #include "../animation/skeletal/SkeletalAnimationComponent.h"
 #include "../diagnostics/Profiler.h"
+#include "../foliage/FoliageFrame.h"
 #include "../scene/components/FogVolumeComponent.h"
 #include "generic/Material.h"
 #include "generic/Mesh.h"
@@ -27,6 +30,27 @@ GraphicsPipelineType currentGraphicsPipeline() {
 
 void setCurrentGraphicsPipeline(GraphicsPipelineType pipeline) {
 	CURRENT_GRAPHICS_PIPELINE = pipeline;
+}
+
+GraphicsPipelineType graphicsPipelineFromName(const std::string& name) {
+	for (const GraphicsPipelineType pipeline :
+			{GRAPHICS_PIPELINE_OPENGL, GRAPHICS_PIPELINE_VULKAN, GRAPHICS_PIPELINE_METAL}) {
+		if (name == graphicsPipelineName(pipeline)) return pipeline;
+	}
+	throw std::invalid_argument("unknown renderer '" + name + "'");
+}
+
+const char* graphicsPipelineName(GraphicsPipelineType pipeline) {
+	switch (pipeline) {
+		case GRAPHICS_PIPELINE_OPENGL:
+			return "opengl";
+		case GRAPHICS_PIPELINE_VULKAN:
+			return "vulkan";
+		case GRAPHICS_PIPELINE_METAL:
+			return "metal";
+		default:
+			return "none";
+	}
 }
 
 std::shared_ptr<Mesh> GraphicsPipeline::s_quad_mesh = nullptr;
@@ -102,6 +126,15 @@ void GraphicsPipeline::initializeGraphicSpecifics() {
 					  .setVertexBuffer(std::move(vertexBuffer))
 					  .setTextureCoordBuffer(std::move(texCoordBuffer))
 					  .build();
+}
+
+void GraphicsPipeline::releaseGraphicSpecifics() {
+	s_quad_mesh.reset();
+	m_globalUBO.reset();
+}
+
+void GraphicsPipeline::present() {
+	m_pWindow->present();
 }
 
 std::unique_ptr<Window>& GraphicsPipeline::getWindow() {
@@ -457,6 +490,74 @@ SpatialQueryStats GraphicsPipeline::queryMeshes(const Frustum& frustum,
 	}
 	out.insert(out.end(), m_unpartitionedMeshes.begin(), m_unpartitionedMeshes.end());
 	return total;
+}
+
+render_scale::TargetSize GraphicsPipeline::worldTargetSize(uint32_t maxSize) const {
+	const WorldEnvironment& environment = m_camera->getWorldEnvironment();
+	return environment.renderHeight > 0
+				   ? render_scale::targetSizeForHeight(
+							 WINDOW_WIDTH, WINDOW_HEIGHT, environment.renderHeight, maxSize)
+				   : render_scale::targetSize(
+							 WINDOW_WIDTH, WINDOW_HEIGHT, environment.renderScale, maxSize);
+}
+
+WorldFrame GraphicsPipeline::prepareWorldFrame(
+		uint32_t targetWidth, uint32_t targetHeight, const ShadowSettings& shadowSettings) {
+	updateRenderOrigin();
+	WorldFrame frame;
+	frame.targetWidth = targetWidth;
+	frame.targetHeight = targetHeight;
+	frame.globals = buildGlobalData();
+	// Shaders divide gl_FragCoord by this, so it is the targets' size.
+	const float width = static_cast<float>(targetWidth);
+	const float height = static_cast<float>(targetHeight);
+	frame.globals.screenSize = Vector4(width, height, 1.0f / width, 1.0f / height);
+	frame.viewProjection = frame.globals.perspective * frame.globals.view;
+	frame.cameraPosition = Vector3(frame.globals.viewPos);
+	frame.frustum = Frustum::fromViewProjection(frame.viewProjection);
+	buildRenderQueue(frame.frustum);
+
+	frame.lights = snapshotLights();
+	m_lastLightCount = static_cast<uint32_t>(frame.lights.size());
+	ShadowCameraInfo camera;
+	camera.inverseView = frame.globals.inverseView;
+	camera.position = frame.cameraPosition;
+	camera.fovY = m_camera->getFieldOfView();
+	camera.aspect = width / height;
+	camera.nearPlane = m_camera->getNearPlane();
+	const float distance = m_camera->getWorldEnvironment().shadowDistance;
+	camera.shadowDistance =
+			std::isfinite(distance) ? std::clamp(distance, 1.0f, m_camera->getFarPlane()) : 120.0f;
+	frame.shadows = planShadows(frame.lights, camera, frame.frustum, shadowSettings);
+	gatherShadowCasters(frame.shadows);
+	frame.forwardLights = buildLightsBlock(
+			frame.lights, selectForwardLights(frame.lights, frame.cameraPosition, frame.frustum,
+								  MAX_FORWARD_LIGHTS));
+	return frame;
+}
+
+FogFrameInfo GraphicsPipeline::fogFrameInfo(const WorldFrame& frame) const {
+	FogFrameInfo info;
+	info.viewProjection = frame.viewProjection;
+	info.cameraPosition = frame.cameraPosition;
+	info.renderOrigin = m_renderOrigin;
+	info.frustum = frame.frustum;
+	info.deltaSeconds = m_shaderDelta;
+	info.camera = m_camera;
+	return info;
+}
+
+FoliageFrameInfo GraphicsPipeline::foliageFrameInfo(const WorldFrame& frame) const {
+	FoliageFrameInfo info;
+	info.viewProjection = frame.viewProjection;
+	info.cameraPosition = frame.cameraPosition;
+	info.renderOrigin = m_renderOrigin;
+	info.projectionScale = frame.globals.perspective[1][1];
+	info.frustum = frame.frustum;
+	info.deltaSeconds = m_shaderDelta;
+	info.targetWidth = frame.targetWidth;
+	info.targetHeight = frame.targetHeight;
+	return info;
 }
 
 void GraphicsPipeline::buildRenderQueue(const Frustum& frustum) {

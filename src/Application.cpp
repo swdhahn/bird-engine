@@ -24,7 +24,7 @@
 #include "platform/Clock.h"
 #include "platform/Log.h"
 #include "renders/Window.h"
-#include "renders/opengl/GLPipeline.h"
+#include "renders/generic/GraphicsBackend.h"
 #include "scene/2D/UIManager.h"
 #include "scene/Scene.h"
 #include "scene/components/Component.h"
@@ -76,7 +76,7 @@ void Application::start(ScriptComponent* script) {
 		// Meshes and textures then keep to the CPU; see HostMesh.
 		setCurrentGraphicsPipeline(GRAPHICS_PIPELINE_NONE);
 	} else {
-		m_graphicsPipeline = new gl::GLPipeline();
+		m_graphicsPipeline = graphicsBackend(m_config->renderer).createPipeline();
 		m_graphicsPipeline->init();
 		RESOURCE_MANAGER->init();
 	}
@@ -185,6 +185,9 @@ void Application::openConfiguredSession() {
 std::optional<double> Application::beginFrame() {
 	const NetSession& session = m_networkSystem->session();
 	double seconds = platform::now();
+	// Even steps, so that captures of separate runs show the same moment.
+	static const char* const step = std::getenv("BIRD_FRAME_STEP");
+	if (step) seconds = m_lastFrameTime + std::atof(step);
 	if (SessionReplay* replay = session.replaying()) {
 		if (!replay->nextFrame()) return std::nullopt;
 		if (!m_recordedFrames) m_replayOffset = seconds - replay->seconds();
@@ -395,10 +398,14 @@ void Application::tick() {
 	if (m_graphicsPipeline) {
 		PROFILE_SCOPE("Present");
 		Window* window = m_graphicsPipeline->getWindow().get();
-		window->present();
+		m_graphicsPipeline->present();
 		window->pollEvents();
 		handleResize();
 	}
+}
+
+std::string Application::getRendererName() const {
+	return activeGraphicsBackend().name();
 }
 
 FrameStats Application::getFrameStats() const {
@@ -461,9 +468,11 @@ void Application::deinit() {
 	}
 #endif
 	if (m_graphicsPipeline) {
+		// Cached assets own GPU objects, which must not outlive the device.
+		delete RESOURCE_MANAGER;
+		RESOURCE_MANAGER = nullptr;
 		m_graphicsPipeline->cleanUp();
-		delete m_graphicsPipeline;
-		m_graphicsPipeline = nullptr;
+		m_graphicsPipeline.reset();
 	}
 	APPLICATION = nullptr;
 	diag::Logger::get().flush();
@@ -476,7 +485,7 @@ bird::Camera* Application::getCamera() {
 }
 
 GraphicsPipeline* Application::getGraphicsPipeline() {
-	return m_graphicsPipeline;
+	return m_graphicsPipeline.get();
 }
 
 void Application::handleResize() {

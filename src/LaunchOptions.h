@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "network/session/NetSession.h"
+#include "renders/GraphicsConstants.h"
 
 namespace bird {
 
@@ -14,6 +15,8 @@ struct LaunchOptions {
 	/** Game library or Dart script. */
 	std::string application;
 	std::string resourceDirectory;
+	/** Graphics API to draw with. */
+	GraphicsPipelineType renderer = GRAPHICS_PIPELINE_OPENGL;
 	/** Settings file of a dedicated server. */
 	std::optional<std::string> serverSettingsFile;
 	/** Settings file of a list service, which runs without an application. */

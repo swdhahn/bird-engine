@@ -44,6 +44,30 @@ inline TargetSize targetSize(uint32_t width, uint32_t height, float scale,
 			static_cast<uint32_t>(std::lround(height * used))};
 }
 
+/**
+ * Size of the world's render targets when a fixed image height is asked for
+ * (WorldEnvironment::renderHeight), such as 1080.
+ *
+ * @param width Window width in physical pixels.
+ * @param height Window height in physical pixels.
+ * @param renderHeight Wanted height of the image in pixels; the width follows
+ *        the window's aspect ratio. A smaller image is stretched to the
+ *        window; a larger one is averaged down, at most kMax per axis.
+ * @param maxTextureSize Largest texture side the context supports.
+ * @return The size; each side is at least 1.
+ */
+inline TargetSize targetSizeForHeight(uint32_t width, uint32_t height,
+									  uint32_t renderHeight,
+									  uint32_t maxTextureSize) {
+	width = std::max(width, 1u);
+	height = std::max(height, 1u);
+	const double limit = static_cast<double>(maxTextureSize) / std::max(width, height);
+	const double scale = std::min({static_cast<double>(std::max(renderHeight, 1u)) / height,
+								   static_cast<double>(kMax), limit});
+	return {std::max(1u, static_cast<uint32_t>(std::lround(width * scale))),
+			std::max(1u, static_cast<uint32_t>(std::lround(height * scale)))};
+}
+
 }  // namespace bird::render_scale
 
 #endif	// BIRD_RENDER_SCALE_H

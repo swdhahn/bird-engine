@@ -19,18 +19,37 @@
 #include "Window.h"
 #include "generic/Buffer.h"
 #include "generic/Fog.h"
+#include "generic/FogFrame.h"
 #include "generic/FrameBuffer.h"
 #include "generic/FrameStats.h"
 #include "generic/FrustumCuller.h"
 #include "generic/GpuLayouts.h"
 #include "generic/LightList.h"
 #include "generic/RenderQueue.h"
+#include "generic/RenderScale.h"
 #include "generic/ShadowPlanner.h"
 
 namespace bird {
 
 class FogVolumeComponent;
 class FoliageSystem;
+struct FoliageFrameInfo;
+
+/** What a backend knows of a frame before it draws the world. */
+struct WorldFrame {
+	/** Size of the world's targets, which may differ from the window's. */
+	uint32_t targetWidth = 1;
+	uint32_t targetHeight = 1;
+	GlobalUBOData globals{};
+	Matrix4 viewProjection{1.0f};
+	/** Relative to the render origin, like every coordinate here. */
+	Vector3 cameraPosition{0.0f};
+	Frustum frustum;
+	std::vector<LightSnapshot> lights;
+	/** Lights that forward-shaded materials evaluate. */
+	LightsUBOData forwardLights{};
+	ShadowPlan shadows;
+};
 
 /**
  * Abstract graphics backend abstraction.
@@ -61,6 +80,9 @@ class GraphicsPipeline {
 	 * @param scene Active root scene node to render.
 	 */
 	virtual void renderRootScene(Scene* scene) = 0;
+
+	/** Shows the frame that renderRootScene() drew. */
+	virtual void present();
 
 	/** Returns human-readable backend name (e.g. "OpenGL", "Vulkan"). */
 	virtual std::string getName() const = 0;
@@ -185,11 +207,31 @@ class GraphicsPipeline {
 	/** Backends free a removed foliage system's GPU resources here. */
 	virtual void onFoliageSystemRemoved(FoliageSystem* foliage) { (void)foliage; }
 
+	/** Frees what initializeGraphicSpecifics() created; call before the device goes. */
+	void releaseGraphicSpecifics();
+
 	/** Copies this frame's counters into the published snapshot. */
 	void publishFrameStats();
 
 	/** Packs camera, screen, and environment constants for this frame. */
 	GlobalUBOData buildGlobalData() const;
+	/**
+	 * Size the active camera's WorldEnvironment::renderScale or renderHeight
+	 * asks of the world's targets.
+	 * @param maxSize Largest width or height the backend can draw to.
+	 */
+	render_scale::TargetSize worldTargetSize(uint32_t maxSize) const;
+	/**
+	 * Does the work on the CPU that precedes drawing the world: moves the
+	 * render origin, culls into m_renderQueue, plans shadows and gathers
+	 * m_shadowCasters. Call once per frame.
+	 */
+	WorldFrame prepareWorldFrame(
+			uint32_t targetWidth, uint32_t targetHeight, const ShadowSettings& shadowSettings);
+	/** The part of a frame that fog needs. */
+	FogFrameInfo fogFrameInfo(const WorldFrame& frame) const;
+	/** The part of a frame that foliage needs. */
+	FoliageFrameInfo foliageFrameInfo(const WorldFrame& frame) const;
 	/** Follows the camera with the render origin. Call once, before a frame draws. */
 	void updateRenderOrigin();
 

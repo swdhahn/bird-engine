@@ -18,8 +18,9 @@ The runner executable dynamically loads your library via `dlopen`/`LoadLibrary`,
 ### 2. Multi-Backend Graphics Abstraction
 All graphics APIs are encapsulated behind the abstract `bird::GraphicsPipeline` interface:
 - **OpenGL (Primary)**: Fully implemented OpenGL 4.1+/4.6 backend (`GLPipeline`) featuring forward scene passes, post-processing (FXAA/color grading) via offscreen Framebuffer Objects (FBOs), and alpha-blended 2D UI overlay passes.
-- **Vulkan**: Comprehensive pipeline harness (`VKPipeline` & `ApplicationVK`) supporting validation layers, swapchains, SPIR-V shaders, and multi-threaded rendering design.
-- **Metal & DirectX 12**: Platform extension points designed for native macOS and Windows backends.
+- **Vulkan**: Complete Vulkan 1.2 backend for desktop (`VKPipeline`), selected with `--renderer vulkan`. It draws the same images as OpenGL, culls foliage and computes fog in compute shaders, and runs on macOS through MoltenVK.
+- **Metal**: Complete backend for Apple Silicon Macs (`MLPipeline`), selected with `--renderer metal`.
+- **DirectX 12**: Extension point for a native Windows backend.
 
 As an engine user, you interact strictly with high-level types (`Mesh`, `Texture`, `Shader`, `Camera`, `Material`) in the `bird::` namespace.
 

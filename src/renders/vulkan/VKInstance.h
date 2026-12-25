@@ -1,46 +1,39 @@
-//
-// Created by Seth Hahn on 11/7/22.
-//
+#ifndef BIRD_VK_INSTANCE_H
+#define BIRD_VK_INSTANCE_H
 
-#ifndef BIRD_VKINSTANCE_H
-#define BIRD_VKINSTANCE_H
-
-#include <string>
-#include <volk.h>
-
-#include "../Window.h"
-#include "VKConstants.h"
+#include "VKApi.h"
 
 namespace bird::vk {
 
 /**
- * Initializes and manages a VkInstance and the presentation VkSurfaceKHR.
+ * The connection to Vulkan. Debug builds turn on the validation layer when
+ * it is installed and write its messages to the log; BIRD_VK_VALIDATION=0
+ * or =1 overrides.
  */
 class VKInstance {
    public:
-	VKInstance(std::string applicationName, std::string engineName,
-			   Window* window);
+	/** @throws std::runtime_error when Vulkan 1.2 is not available. */
+	VKInstance();
 	~VKInstance();
+	VKInstance(const VKInstance&) = delete;
+	VKInstance& operator=(const VKInstance&) = delete;
 
-	/** Creates the Vulkan application instance with debug validation layers if enabled. */
-	void createInstance(std::string applicationName, std::string engineName);
-
-	/** Binds a GLFW window surface to the Vulkan instance. */
-	void createSurface(Window* window);
-
-	const VkInstance& getInstance() const;
-	const VkSurfaceKHR& getSurface() const;
+	VkInstance handle() const {
+		return m_instance;
+	}
+	/** True when debug labels can be recorded, for validation and capture tools. */
+	bool hasDebugUtils() const {
+		return m_debugUtils;
+	}
+	/** Validation errors and warnings reported so far in this process. */
+	static uint32_t validationMessageCount();
 
    private:
-	VkInstance m_instance;
-	VkSurfaceKHR m_surface;
-	VkDebugUtilsMessengerEXT m_debugMessenger;
-
-	void populateDebugMessengerCreateInfo(
-		VkDebugUtilsMessengerCreateInfoEXT& createInfo);
-	void setupDebugMessenger();
+	VkInstance m_instance = VK_NULL_HANDLE;
+	VkDebugUtilsMessengerEXT m_messenger = VK_NULL_HANDLE;
+	bool m_debugUtils = false;
 };
 
 }  // namespace bird::vk
 
-#endif	// BIRD_VKINSTANCE_H
+#endif	// BIRD_VK_INSTANCE_H

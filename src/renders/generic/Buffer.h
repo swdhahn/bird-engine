@@ -7,8 +7,6 @@
 #include <variant>
 #include <stdexcept>
 
-#include "../opengl/GLBuffer.h"
-#include "HostRawBuffer.h"
 #include "RawBuffer.h"
 
 namespace bird {
@@ -169,24 +167,8 @@ class BufferBuilder {
 	 * @throws std::runtime_error when the backend lacks buffer support.
 	 */
 	std::unique_ptr<Buffer<T, t_attributeSize>> build() {
-		std::unique_ptr<RawBuffer> raw;
-		switch (currentGraphicsPipeline()) {
-			case GRAPHICS_PIPELINE_OPENGL:
-				raw = m_pData ? std::make_unique<gl::GLBuffer>(
-									m_mode, m_pData.get(), m_count, sizeof(T))
-							  : std::make_unique<gl::GLBuffer>(m_mode, m_count,
-															   sizeof(T));
-				break;
-			case GRAPHICS_PIPELINE_NONE:
-				// No graphics context: keep the data on the CPU only.
-				raw = std::make_unique<HostRawBuffer>(m_mode, m_pData.get(),
-													  m_count, sizeof(T));
-				break;
-			default:
-				throw std::runtime_error(
-					"BufferBuilder: the active graphics pipeline lacks buffer "
-					"support.");
-		}
+		std::unique_ptr<RawBuffer> raw =
+				createRawBuffer(m_mode, m_pData.get(), m_count, sizeof(T));
 		auto buffer =
 			m_pData
 				? std::make_unique<Buffer<T, t_attributeSize>>(

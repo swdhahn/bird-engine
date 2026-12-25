@@ -166,7 +166,7 @@ class PlaygroundScript extends BirdScript<WorldObject> {
     final world = scn.getPhysicsWorld();
     if (world != null) {
       hud[0].setText(
-        'Bodies ${world.getBodyCount()}   awake ${world.getActiveBodyCount()}   in zone $_inZone',
+        '${application?.getRendererName()}   Bodies ${world.getBodyCount()}   awake ${world.getActiveBodyCount()}   in zone $_inZone',
       );
     }
     hud[1].setText(_message);

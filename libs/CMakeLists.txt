@@ -165,7 +165,7 @@ ExternalProject_Add(
 
 ExternalProject_Add(
 		VOLK
-		URL "https://github.com/zeux/volk/archive/refs/tags/1.3.250.tar.gz"
+		URL "https://github.com/zeux/volk/archive/refs/tags/vulkan-sdk-1.3.268.0.tar.gz"
 		PREFIX ${CMAKE_CURRENT_SOURCE_DIR}/VOLK
 		CMAKE_ARGS ${BIRD_DEP_BUILD_ARGS} "-DCMAKE_INSTALL_PREFIX=${DEPS_INSTALL_DIR}" -DVOLK_INSTALL=ON -DCMAKE_POLICY_VERSION_MINIMUM=3.5 "-DCMAKE_C_FLAGS=-I${DEPS_INSTALL_DIR}/include"
 		DEPENDS VULKAN
@@ -174,6 +174,16 @@ ExternalProject_Add(
 				${DEPS_INSTALL_DIR}/lib/${LIB_PREFIX}volk${LIB_EXT}
 		COMMAND ${CMAKE_COMMAND} -E copy <SOURCE_DIR>/volk.h
 										${DEPS_INSTALL_DIR}/include/volk.h)
+
+# Device memory for the Vulkan backend; a single header.
+ExternalProject_Add(
+		VMA
+		URL "https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator/archive/refs/tags/v3.1.0.tar.gz"
+		PREFIX ${CMAKE_CURRENT_SOURCE_DIR}/VMA
+		BUILD_COMMAND ""
+		CONFIGURE_COMMAND ""
+		INSTALL_COMMAND ${CMAKE_COMMAND} -E copy <SOURCE_DIR>/include/vk_mem_alloc.h
+										${DEPS_INSTALL_DIR}/include/vk_mem_alloc.h)
 
 ExternalProject_Add(
 		SPIRV_CROSS

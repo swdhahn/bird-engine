@@ -4,7 +4,7 @@
 #include <memory>
 #include <stdexcept>
 
-#include "GLFrameBuffer.h"
+#include "GraphicsBackend.h"
 
 namespace bird {
 
@@ -75,21 +75,8 @@ FrameBufferBuilder& FrameBufferBuilder::addOpts(uint8_t opts) {
 }
 
 std::unique_ptr<FrameBuffer> FrameBufferBuilder::build() const {
-	std::unique_ptr<FrameBuffer> ptr = nullptr;
-
-	switch (CURRENT_GRAPHICS_PIPELINE) {
-		case GRAPHICS_PIPELINE_OPENGL:
-			ptr = std::make_unique<gl::GLFrameBuffer>(
-				m_width, m_height, m_textureAttachments, m_depthAttachment,
-				m_shader, m_opts);
-			break;
-		default:
-			throw std::runtime_error(
-				"No other graphics pipelines currently support "
-				"framebuffers...");
-	}
-
-	return std::move(ptr);
+	return activeGraphicsBackend().createFrameBuffer(
+			m_width, m_height, m_textureAttachments, m_depthAttachment, m_shader, m_opts);
 }
 
 }  // namespace bird
