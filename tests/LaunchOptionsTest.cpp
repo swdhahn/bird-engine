@@ -35,6 +35,8 @@ TEST(LaunchOptions, ChoosesTheRenderer) {
 	EXPECT_EQ(LaunchOptions::parse({"game"}).renderer, bird::GRAPHICS_PIPELINE_OPENGL);
 	EXPECT_EQ(LaunchOptions::parse({"game", "--renderer", "vulkan"}).renderer,
 			bird::GRAPHICS_PIPELINE_VULKAN);
+	EXPECT_EQ(LaunchOptions::parse({"game", "--renderer", "metal"}).renderer,
+			bird::GRAPHICS_PIPELINE_METAL);
 }
 
 TEST(LaunchOptions, ReadsRecordings) {

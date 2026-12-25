@@ -14,9 +14,9 @@ namespace bird::metal {
 /**
  * Development aid: with BIRD_ML_GPU_TIMES set, prints the average GPU time of
  * every render pass, by name, once per kReportFrames, and the time between
- * finished frames. Vertex and fragment
- * work are listed apart, because an Apple GPU overlaps those of different
- * passes; the times of all passes may add up to more than the frame's.
+ * finished frames. Vertex and fragment work are listed apart, because an
+ * Apple GPU overlaps those of different passes; the times of all passes may
+ * add up to more than the frame's.
  */
 class MLGpuTimer {
    public:

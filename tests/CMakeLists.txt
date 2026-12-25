@@ -63,7 +63,8 @@ if(NOT BIRD_GL_PROFILE STREQUAL "ES")
 endif()
 if(BIRD_ENABLE_METAL)
   # Skipped where no Metal device exists.
-  set(BIRD_METAL_TESTS MLShaderCompileTest.mm)
+  set(BIRD_METAL_TESTS
+    MLShaderCompileTest.mm MLFrameArenaTest.mm MLFormatsTest.mm MLFoliageCullingTest.mm)
   target_sources(Bird_unit_tests PRIVATE ${BIRD_METAL_TESTS})
   set_source_files_properties(${BIRD_METAL_TESTS} PROPERTIES
     COMPILE_OPTIONS -fobjc-arc
