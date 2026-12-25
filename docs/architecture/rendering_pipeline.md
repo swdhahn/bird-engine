@@ -1,6 +1,6 @@
 # Architecture: Rendering Pipeline
 
-Bird Engine renders through an abstract pipeline interface (`bird::GraphicsPipeline`); two backends implement it completely, OpenGL (`bird::gl::GLPipeline`) and Vulkan (`bird::vk::VKPipeline`), and draw the same images. The renderer is **deferred by default**, with a **forward pass** for every surface that deferred shading cannot express. Every feature works on OpenGL 4.1, without compute shaders or storage buffers. Sections 1 and 2 describe the OpenGL frame; [section 8](#8-vulkan-renderer) tells where Vulkan differs.
+Bird Engine renders through an abstract pipeline interface (`bird::GraphicsPipeline`); three backends implement it completely and draw the same images: OpenGL (`bird::gl::GLPipeline`), which runs everywhere, Vulkan (`bird::vk::VKPipeline`) on desktop systems and Metal (`bird::metal::MLPipeline`) on Apple Silicon Macs. The renderer is **deferred by default**, with a **forward pass** for every surface that deferred shading cannot express. Every feature works on OpenGL 4.1, without compute shaders or storage buffers. Sections 1 and 2 describe the OpenGL frame; [section 8](#8-vulkan-renderer) tells where Vulkan differs, and [section 9](#9-metal-renderer) where Metal does.
 
 ---
 
@@ -126,6 +126,7 @@ Author the shader as Vulkan-style GLSL under `assets/shaders/` and bake it with 
 - **Frame statistics:** `APPLICATION->getFrameStats()` (C++ and Dart) returns the last completed frame's draw calls, triangles, shadow and UI draw calls, visible, culled and hidden meshes, shadow casters, lights, and frame time. Backends count draws through `frame_stats::recordDraw`.
 - **Frame capture:** `BIRD_CAPTURE=/path/frame.ppm BIRD_CAPTURE_FRAME=120` writes the finished frame as a binary PPM. Add `BIRD_FRAME_STEP=0.0166667` to advance time by that many seconds per frame, whatever the frame rate, so that captures of separate runs or backends show the same moment.
 - **GPU times (Vulkan):** the profiler lists each pass as `GPU <pass>`, a frame or two late. The same names label the passes in Xcode, RenderDoc and validation messages.
+- **Metal:** `MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1` turns on Apple's validation. `BIRD_ML_GPU_TIMES=1` prints the average GPU time of every render pass, vertex and fragment work apart, every 240 frames.
 - **Shader variant:** `BIRD_GL_SHADER_TARGET=410`, `460` or `es300` forces the GLSL variant a context uses.
 - **Capability fallbacks:** `BIRD_GL_CAPS_DISABLE=depthClamp,srgbWriteControl,linearDepthFiltering,volumetricFog` forces the fallback paths that OpenGL ES devices take, on any context.
 
@@ -210,14 +211,31 @@ Debug builds turn on the validation layer where it is installed and log its mess
 
 ---
 
-## 9. Backend Status
+## 9. Metal Renderer
 
-| Feature | OpenGL (`GLPipeline`) | Vulkan (`VKPipeline`) | Metal | DirectX 12 |
+`--renderer metal` selects it on Macs with Apple Silicon and macOS 13 or newer; OpenGL remains the default. The CMake option `BIRD_ENABLE_METAL` (on by default on macOS) builds it. It lives in `src/renders/metal/` and mirrors the classes of the OpenGL backend under the prefix `ML`. Its headers need Objective-C++, except `MLBackend.h`.
+
+**Shaders.** There are no Metal-only shaders. `BuildTools` bakes a Metal variant of every GLSL stage, with OpenGL's conventions kept: clip space is converted in the vertex stage, and row 0 of a render target is its bottom row. CPU code, shadow atlases and shaders therefore need no special case. Front faces become clockwise, and the pass that draws into the window flips the image. Bindings follow one fixed map, shared by the baker and the renderer in `MLSlots.h`.
+
+**Frames.** `MLContext` records a frame into one command buffer and lets the CPU run up to three frames ahead. Draws run later than they are recorded, so data the GPU may still read is never overwritten: each change of a uniform block goes to a new slice of `MLFrameArena`. `MLRenderEncoder` wraps a render pass and leaves out redundant state changes.
+
+**What differs from OpenGL:**
+
+- Lighting, skybox, fog, transparent surfaces, particles and debug lines share one render pass, so the GPU keeps the HDR image in tile memory between them. FXAA and UI share another.
+- Views of at least 4000 foliage instances are culled per instance by `foliage_cull.comp`, and drawn indirectly. All views of a frame share one compute pass.
+- Materials that are not masked draw with a fragment stage that cannot discard, so the GPU skips pixels that nearer surfaces hide. A custom surface shader may discard on its own and is exempt.
+- Depth-only draws of opaque meshes have no fragment stage.
+
+---
+
+## 10. Backend Status
+
+| Feature | OpenGL (`GLPipeline`) | Vulkan (`VKPipeline`) | Metal (`MLPipeline`) | DirectX 12 |
 |---|---|---|---|---|
-| **Status** | Complete (desktop GL and OpenGL ES 3.0) | Complete on desktop; tested on macOS (MoltenVK) only so far | Stub | Stub |
-| **Shading** | Deferred + forward, PBR, HDR | Same | None | None |
-| **Shadows** | Cascaded, spot, point (atlas) | Same | None | None |
-| **Shader source** | Baked `.bird` (GLSL 410/460, GLSL ES 300) | Baked `.bird` (SPIR-V) | Planned | Planned |
+| **Status** | Complete (desktop GL and OpenGL ES 3.0) | Complete on desktop; tested on macOS (MoltenVK) only so far | Complete (Apple Silicon, opt-in) | Stub |
+| **Shading** | Deferred + forward, PBR, HDR | Same | Same | None |
+| **Shadows** | Cascaded, spot, point (atlas) | Same | Same | None |
+| **Shader source** | Baked `.bird` (GLSL 410/460, GLSL ES 300) | Baked `.bird` (SPIR-V) | Baked `.bird` (MSL 2.3) | Planned |
 
 ---
 

@@ -6,6 +6,9 @@
 #ifdef BIRD_RENDERER_VULKAN
 #include "vulkan/VKBackend.h"
 #endif
+#if defined(BIRD_METAL)
+#include "metal/MLBackend.h"
+#endif
 
 namespace bird {
 
@@ -24,6 +27,12 @@ GraphicsBackend& graphicsBackend(GraphicsPipelineType type) {
 		case GRAPHICS_PIPELINE_VULKAN: {
 			static vk::VKBackend vulkan;
 			return vulkan;
+		}
+#endif
+#if defined(BIRD_METAL)
+		case GRAPHICS_PIPELINE_METAL: {
+			static metal::MLBackend metal;
+			return metal;
 		}
 #endif
 		default:

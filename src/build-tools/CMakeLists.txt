@@ -8,6 +8,7 @@ find_package(assimp CONFIG REQUIRED)
 find_package(spirv_cross_core CONFIG REQUIRED)
 find_package(spirv_cross_glsl CONFIG REQUIRED)
 find_package(spirv_cross_cpp CONFIG REQUIRED)
+find_package(spirv_cross_msl CONFIG REQUIRED)
 find_package(SPIRV-Tools CONFIG REQUIRED)
 
 # --- Bake library: everything that compiles .bird resources ---
@@ -29,7 +30,8 @@ target_link_libraries(BirdBake PUBLIC ${ASSIMP_LIBRARIES} glm
       ${SPIRV_LIBRARIES}
       spirv-cross-core
       spirv-cross-glsl
-      spirv-cross-cpp)
+      spirv-cross-cpp
+      spirv-cross-msl)
 
 # The world splitter shares its file formats with the runtime.
 add_executable(BuildTools build-tools.cpp

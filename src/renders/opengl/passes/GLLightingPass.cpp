@@ -1,8 +1,6 @@
 #include "GLLightingPass.h"
 
 #include "../GLApi.h"
-
-
 #include "../../../util/ResourceManager.h"
 #include "../../generic/PrimitiveMeshes.h"
 #include "../GLDrawCommands.h"

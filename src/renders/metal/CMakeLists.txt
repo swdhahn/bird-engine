@@ -1,1 +1,70 @@
-add_library(metal-renderer OBJECT MLPipeline.cpp MLPipeline.h)
+add_library(
+  metal-renderer OBJECT
+  MLApi.h
+  MLBackend.h
+  MLBackend.mm
+  MLBindings.h
+  MLBindings.mm
+  MLBuffer.h
+  MLBuffer.mm
+  MLContext.h
+  MLContext.mm
+  MLDebugRenderer.h
+  MLDebugRenderer.mm
+  MLDrawCommands.h
+  MLDrawCommands.mm
+  MLFoliageCuller.h
+  MLFoliageCuller.mm
+  MLFoliageRenderer.h
+  MLFoliageRenderer.mm
+  MLFormats.h
+  MLFormats.mm
+  MLFrameArena.h
+  MLFrameArena.mm
+  MLFrameCapture.h
+  MLFrameCapture.mm
+  MLGpuTimer.h
+  MLGpuTimer.mm
+  MLIBLEnvironment.h
+  MLIBLEnvironment.mm
+  MLMesh.h
+  MLMesh.mm
+  MLParticleRenderer.h
+  MLParticleRenderer.mm
+  MLPipeline.h
+  MLPipeline.mm
+  MLRenderEncoder.h
+  MLRenderEncoder.mm
+  MLRenderTargets.h
+  MLRenderTargets.mm
+  MLShader.h
+  MLShader.mm
+  MLSkinning.h
+  MLSkinning.mm
+  MLSlots.h
+  MLSwapChain.h
+  MLSwapChain.mm
+  MLTexture.h
+  MLTexture.mm
+  MLUIRenderer.h
+  MLUIRenderer.mm
+  MLVertexLayout.h
+  MLVolumetricFog.h
+  MLVolumetricFog.mm
+  passes/MLFogPass.h
+  passes/MLFogPass.mm
+  passes/MLForwardPass.h
+  passes/MLForwardPass.mm
+  passes/MLGBufferPass.h
+  passes/MLGBufferPass.mm
+  passes/MLLightingPass.h
+  passes/MLLightingPass.mm
+  passes/MLPostProcessPass.h
+  passes/MLPostProcessPass.mm
+  passes/MLShadowPass.h
+  passes/MLShadowPass.mm
+  passes/MLSkyboxPass.h
+  passes/MLSkyboxPass.mm)
+target_compile_options(metal-renderer PRIVATE -fobjc-arc)
+target_link_libraries(metal-renderer PRIVATE glm)
+set_target_properties(metal-renderer PROPERTIES POSITION_INDEPENDENT_CODE TRUE)

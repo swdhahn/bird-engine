@@ -125,7 +125,7 @@ GlfwWindow::GlfwWindow(uint32_t width, uint32_t height,
 		glfwShowWindow(m_pWindow);
 	}
 	int w, h, channels;
-	unsigned char* pixels = stbi_load("logo.jpg", &w, &h, &channels, 4);
+	unsigned char* pixels = stbi_load("assets/logo.png", &w, &h, &channels, 4);
 
 	if (pixels) {
 		GLFWimage image = {w, h, pixels};

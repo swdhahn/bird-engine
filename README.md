@@ -38,7 +38,8 @@ Full Godot-style documentation and guides are available in the **[`docs/`](docs/
 - **Multi-Backend Rendering**:
   - Production **OpenGL 4.1+/4.6** pipeline with offscreen HDR framebuffers, post-processing (FXAA), and alpha-blended UI passes; the same backend builds for **OpenGL ES 3.0+** (`-DBIRD_GL_PROFILE=ES`) for mobile and WebGL 2.
   - Complete **Vulkan 1.2** renderer for desktop (`--renderer vulkan`), through MoltenVK on macOS, with compute-shader culling and fog.
-  - Extension points for **Metal** and **DirectX 12**.
+  - Opt-in **Metal** pipeline for Apple Silicon Macs (`--renderer metal`) with the features of the OpenGL one.
+  - Extension point for **DirectX 12**.
 - **Offline Asset Compiler (`BuildTools`)**:
   - Compiles Vulkan-style GLSL to SPIR-V via `shaderc`.
   - Generates cross-platform GLSL 460, 410 and ES 300 variants via `SPIRV-Cross`.
