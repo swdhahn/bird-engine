@@ -110,6 +110,7 @@ TEST(HeadlessApplication, HostsWithoutGraphicsEvenWhilePaused) {
 	Observations seen;
 	app.start(new EntryScript(app, seen));
 	EXPECT_EQ(app.getGraphicsPipeline(), nullptr);
+	EXPECT_EQ(app.getRendererName(), "headless");
 	EXPECT_EQ(app.getUIManager(), nullptr);
 	EXPECT_EQ(app.getCamera(), nullptr);
 	EXPECT_EQ(seen.roleAtInit, NetRole::Host);

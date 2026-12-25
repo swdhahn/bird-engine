@@ -404,6 +404,10 @@ void Application::tick() {
 	}
 }
 
+std::string Application::getRendererName() const {
+	return activeGraphicsBackend().name();
+}
+
 FrameStats Application::getFrameStats() const {
 	FrameStats stats = m_graphicsPipeline ? m_graphicsPipeline->getFrameStats()
 										  : FrameStats{};
