@@ -8,7 +8,7 @@
 #include <unordered_map>
 #include <vector>
 
-#include "../../foliage/FoliageCulling.h"
+#include "../../foliage/FoliageFrame.h"
 #include "../generic/Buffer.h"
 #include "../generic/FrustumCuller.h"
 #include "../generic/GpuLayouts.h"
@@ -29,20 +29,6 @@ namespace bird::gl {
 
 class GLFoliageCuller;
 class GLShader;
-
-/** Camera state foliage needs for one frame. */
-struct FoliageFrameInfo {
-	Matrix4 viewProjection{1.0f};
-	/** Relative to renderOrigin, like every coordinate here. */
-	Vector3 cameraPosition{0.0f};
-	WorldVector3 renderOrigin{0.0};
-	/** 1 / tan(vertical field of view / 2). */
-	float projectionScale = 1.0f;
-	Frustum frustum;
-	float deltaSeconds = 0.0f;
-	uint32_t targetWidth = 1;
-	uint32_t targetHeight = 1;
-};
 
 /**
  * Draws FoliageSystems with instancing: uploads instance buffers, bakes
@@ -119,10 +105,7 @@ class GLFoliageRenderer {
 	};
 
 	void syncSystem(FoliageSystem& system, SystemGpu& gpu);
-	void uploadWind(const WorldEnvironment& environment, const FoliageFrameInfo& frame,
-			const std::vector<FoliageSystem*>& systems);
-	void updateTrample(const std::vector<FoliageSystem*>& systems, const FoliageFrameInfo& frame,
-			GLRenderState& state);
+	void updateTrample(GLRenderState& state);
 	bool ensureImpostor(FoliagePrototype& prototype, GLRenderState& state);
 	void bakeImpostor(FoliagePrototype& prototype, GLRenderState& state);
 	uint32_t vaoFor(const std::shared_ptr<Mesh>& mesh);
@@ -137,7 +120,7 @@ class GLFoliageRenderer {
 	/** Culls (where the GPU can) and draws m_runs, then clears them. */
 	void drawRuns(const Matrix4& viewProjection, const Frustum& frustum, bool shadow,
 			GLRenderState& state);
-	void drawRun(size_t index, FoliagePushConstants& push, bool shadow, GLRenderState& state);
+	void drawRun(size_t index, const Matrix4& viewProjection, bool shadow, GLRenderState& state);
 	/** Issues a run's draws for one of its meshes. */
 	void submitRun(
 			size_t index, const std::shared_ptr<Mesh>& mesh, uint32_t subMesh, uint32_t indices);
@@ -146,16 +129,14 @@ class GLFoliageRenderer {
 	/** Takes an entry's buffer back for reuse. */
 	void recycleBuffer(PrototypeGpu& entry);
 	void uploadInstances(FoliageSystem& system, uint32_t id, PrototypeGpu& entry);
-	GLShader& colorProgram(const FoliagePrototype& prototype, Material* material);
-	GLShader& shadowProgram(const FoliagePrototype& prototype, Material* material);
-	GLShader& program(const std::string& vertex, const std::string& fragment);
+	GLShader& program(const foliage::ShaderPaths& paths);
 	void ensureTrampleTargets();
 	void bindTrampleForSampling();
 
 	ResourceManager& m_resources;
 	std::unordered_map<FoliageSystem*, SystemGpu> m_systems;
 	std::unordered_map<const Mesh*, VaoEntry> m_vaos;
-	std::map<std::pair<std::string, std::string>, std::shared_ptr<Shader>> m_programs;
+	std::map<foliage::ShaderPaths, std::shared_ptr<Shader>> m_programs;
 	std::unique_ptr<Buffer<WindUBOData>> m_windBlock;
 	std::shared_ptr<Mesh> m_impostorQuad;
 	uint32_t m_impostorBakesThisFrame = 0;
@@ -175,12 +156,7 @@ class GLFoliageRenderer {
 	uint32_t m_trampleFramebuffers[2] = {0, 0};
 	uint32_t m_trampleDummy = 0;
 	uint32_t m_trampleCurrent = 0;
-	bool m_trampleActive = false;
-	bool m_trampleValid = false;
-	Vector2 m_trampleMin{0.0f};
-	/** Render origin m_trampleMin is relative to. */
-	WorldVector3 m_trampleOrigin{0.0};
-	float m_trampleExtent = 64.0f;
+	foliage::TrampleRegion m_trample;
 
 	FoliageFrameInfo m_frame;
 	std::vector<Run> m_runs;

@@ -13,6 +13,7 @@
 #include "../animation/skeletal/PoseOps.h"
 #include "../animation/skeletal/SkeletalAnimationComponent.h"
 #include "../diagnostics/Profiler.h"
+#include "../foliage/FoliageFrame.h"
 #include "../scene/components/FogVolumeComponent.h"
 #include "generic/Material.h"
 #include "generic/Mesh.h"
@@ -543,6 +544,19 @@ FogFrameInfo GraphicsPipeline::fogFrameInfo(const WorldFrame& frame) const {
 	info.frustum = frame.frustum;
 	info.deltaSeconds = m_shaderDelta;
 	info.camera = m_camera;
+	return info;
+}
+
+FoliageFrameInfo GraphicsPipeline::foliageFrameInfo(const WorldFrame& frame) const {
+	FoliageFrameInfo info;
+	info.viewProjection = frame.viewProjection;
+	info.cameraPosition = frame.cameraPosition;
+	info.renderOrigin = m_renderOrigin;
+	info.projectionScale = frame.globals.perspective[1][1];
+	info.frustum = frame.frustum;
+	info.deltaSeconds = m_shaderDelta;
+	info.targetWidth = frame.targetWidth;
+	info.targetHeight = frame.targetHeight;
 	return info;
 }
 

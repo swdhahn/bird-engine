@@ -86,22 +86,16 @@ TEST(FoliageGpuCulling, KeepsWhatTheInstancedPathShows) {
 			system.buildDrawList(view, {}, draws, nullptr);
 			ASSERT_FALSE(draws.empty());
 
-			gl::FoliageCullRun run;
-			run.instanceBuffer = buffer.id();
+			foliage::CullRun run;
 			run.draws = draws.data();
 			run.drawCount = draws.size();
 			run.indexCounts = {3, 6};
 			run.frustum = view.frustum;
 			run.cameraPosition = view.cameraPosition;
-			run.lodBand = Vector4(draws[0].bandNear, draws[0].bandFar,
-					prototype->getCrossfadeWidth(), prototype->getSwayAmplitude());
-			run.density = Vector4(prototype->getDensityStart(), prototype->getDensityEnd(),
-					prototype->getDensityFloor(), prototype->getDensityFadeWidth());
-			run.sphere =
-					Vector4(prototype->getLocalBounds().center(), prototype->getBoundingRadius());
+			run.bounds = foliage::cullBounds(*prototype, draws[0]);
 			culler.beginFrame();
 			culler.beginView();
-			const size_t index = culler.add(run);
+			const size_t index = culler.add(buffer.id(), run);
 			culler.dispatch();
 			std::vector<uint32_t> kept = culler.readVisibleIds(index);
 			std::sort(kept.begin(), kept.end());
@@ -117,7 +111,7 @@ TEST(FoliageGpuCulling, KeepsWhatTheInstancedPathShows) {
 					const bool shown = std::binary_search(kept.begin(), kept.end(), instanceId);
 					const Vector3 center =
 							instance.position +
-							instance.rotation * (Vector3(run.sphere) * instance.scale);
+							instance.rotation * (Vector3(run.bounds.sphere) * instance.scale);
 					AABB tight;	 // the triangle itself: widened survivors only grow
 					for (const Vector3& corner : {Vector3(-0.5f, 0.0f, 0.0f),
 								 Vector3(0.5f, 0.0f, 0.0f), Vector3(0.0f, 1.0f, 0.0f)}) {

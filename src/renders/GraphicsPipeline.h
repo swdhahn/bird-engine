@@ -33,6 +33,7 @@ namespace bird {
 
 class FogVolumeComponent;
 class FoliageSystem;
+struct FoliageFrameInfo;
 
 /** What a backend knows of a frame before it draws the world. */
 struct WorldFrame {
@@ -229,6 +230,8 @@ class GraphicsPipeline {
 			uint32_t targetWidth, uint32_t targetHeight, const ShadowSettings& shadowSettings);
 	/** The part of a frame that fog needs. */
 	FogFrameInfo fogFrameInfo(const WorldFrame& frame) const;
+	/** The part of a frame that foliage needs. */
+	FoliageFrameInfo foliageFrameInfo(const WorldFrame& frame) const;
 	/** Follows the camera with the render origin. Call once, before a frame draws. */
 	void updateRenderOrigin();
 

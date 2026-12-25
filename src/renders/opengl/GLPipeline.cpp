@@ -141,18 +141,9 @@ void GLPipeline::renderWorld() {
 	m_globalUBO->bindToBindingPoint();
 
 	// Foliage: uploads, impostors, wind, trample map and camera culling.
-	FoliageFrameInfo foliageFrame;
-	foliageFrame.viewProjection = frame.viewProjection;
-	foliageFrame.cameraPosition = frame.cameraPosition;
-	foliageFrame.renderOrigin = m_renderOrigin;
-	foliageFrame.projectionScale = global.perspective[1][1];
-	foliageFrame.frustum = frame.frustum;
-	foliageFrame.deltaSeconds = m_shaderDelta;
-	foliageFrame.targetWidth = m_targets->width();
-	foliageFrame.targetHeight = m_targets->height();
 	const bool drawFoliage = !m_foliageSystems.empty();
-	m_foliage->prepareFrame(m_foliageSystems, foliageFrame, m_camera->getWorldEnvironment(),
-							m_state, m_frustumCuller.mutableStats());
+	m_foliage->prepareFrame(m_foliageSystems, foliageFrameInfo(frame),
+			m_camera->getWorldEnvironment(), m_state, m_frustumCuller.mutableStats());
 
 	frame_stats::setCategory(DrawCategory::Shadow);
 	static const bool expNoFoliage = std::getenv("BIRD_EXP_NOFOLIAGE") != nullptr;

@@ -1,14 +1,10 @@
 #include "GLFoliageRenderer.h"
 
 #include <algorithm>
-#include <cmath>
-#include <cstring>
 #include <limits>
 #include <stdexcept>
 
 #include "../../diagnostics/Profiler.h"
-#include "../../foliage/FoliageInteractor.h"
-#include "../../foliage/FoliageMaterial.h"
 #include "../../foliage/FoliagePrototype.h"
 #include "../../foliage/FoliageSystem.h"
 #include "../../foliage/ImpostorAtlas.h"
@@ -31,55 +27,11 @@ namespace bird::gl {
 namespace {
 
 constexpr uint32_t kInstanceStride = sizeof(FoliageInstanceGpu);
-constexpr uint32_t kTrampleResolution = 256;
-constexpr const char* kImpostorVertex = "assets/shaders/foliage_impostor.vert";
-constexpr const char* kImpostorFragment = "assets/shaders/foliage_impostor.frag";
-constexpr const char* kShadowFragment = "assets/shaders/foliage_shadow.frag";
-constexpr const char* kBakeVertex = "assets/shaders/impostor_bake.vert";
-constexpr const char* kBakeFragment = "assets/shaders/impostor_bake.frag";
-constexpr const char* kTrampleVertex = "assets/shaders/passthrough.vert";
-constexpr const char* kTrampleFragment = "assets/shaders/foliage_trample.frag";
-
-std::shared_ptr<Mesh> buildImpostorQuad() {
-	auto positions = std::make_unique<float[]>(12);
-	const float corners[12] = {
-			-1.0f, -1.0f, 0.0f, 1.0f, -1.0f, 0.0f, 1.0f, 1.0f, 0.0f, -1.0f, 1.0f, 0.0f};
-	std::memcpy(positions.get(), corners, sizeof(corners));
-	auto indices = std::make_unique<uint32_t[]>(6);
-	const uint32_t order[6] = {0, 1, 2, 0, 2, 3};
-	std::memcpy(indices.get(), order, sizeof(order));
-	return MeshBuilder()
-			.setIndexBuffer(BufferBuilder<uint32_t>(BUFFER_STAGED | BUFFER_ELEMENT_ARRAY)
-									.data(std::move(indices), 6)
-									.build())
-			.setVertexBuffer(BufferBuilder<float>(BUFFER_STAGED | BUFFER_ARRAY)
-									 .data(std::move(positions), 12)
-									 .build())
-			.build();
-}
-
-std::shared_ptr<Texture> atlasTexture(
-		const std::vector<uint8_t>& pixels, uint32_t size, bool srgb) {
-	// Texture takes ownership of a new[] buffer; the atlas keeps its own pixels.
-	auto* copy = new uint8_t[pixels.size()];
-	std::memcpy(copy, pixels.data(), pixels.size());
-	TextureBuilder builder(copy, size, size, FORMAT_8RGBA);
-	builder.generateMipMaps().filterLinear().clampToEdge();
-	if (srgb) builder.srgb();
-	return builder.build();
-}
-
-uint32_t indexCount(Mesh& mesh) {
-	auto* indices = mesh.getIndexBuffer();
-	return indices ? static_cast<uint32_t>(indices->getBufferSize()) : 0u;
-}
-
-float canopyRadius(const FoliagePrototype& prototype) {
-	const AABB& bounds = prototype.getLocalBounds();
-	if (bounds.isEmpty()) return 1.0f;
-	return std::max(std::max(std::abs(bounds.min.x), std::abs(bounds.max.x)),
-			std::max(std::abs(bounds.min.z), std::abs(bounds.max.z)));
-}
+constexpr uint32_t kTrampleResolution = foliage::TrampleRegion::kResolution;
+const foliage::ShaderPaths kBakeShaders = {
+		"assets/shaders/impostor_bake.vert", "assets/shaders/impostor_bake.frag"};
+const foliage::ShaderPaths kTrampleShaders = {
+		"assets/shaders/passthrough.vert", "assets/shaders/foliage_trample.frag"};
 
 }  // namespace
 
@@ -90,7 +42,7 @@ GLFoliageRenderer::GLFoliageRenderer(ResourceManager& resources) : m_resources(r
 						  .data(std::move(initial), 1)
 						  .bindingPoint(UBO_BINDING_WIND)
 						  .build();
-	m_impostorQuad = buildImpostorQuad();
+	m_impostorQuad = foliage::buildImpostorQuad();
 
 	// Sampled when the trample map is off: a flat, untouched texel.
 	const uint8_t rest[4] = {128, 128, 0, 255};
@@ -129,28 +81,13 @@ void GLFoliageRenderer::release(FoliageSystem* system) {
 	m_systems.erase(found);
 }
 
-GLShader& GLFoliageRenderer::program(const std::string& vertex, const std::string& fragment) {
-	const auto key = std::make_pair(vertex, fragment);
-	auto found = m_programs.find(key);
+GLShader& GLFoliageRenderer::program(const foliage::ShaderPaths& paths) {
+	auto found = m_programs.find(paths);
 	if (found == m_programs.end()) {
-		found = m_programs.emplace(key, m_resources.loadShader(vertex, fragment)).first;
+		found = m_programs.emplace(paths, m_resources.loadShader(paths.vertex, paths.fragment))
+						.first;
 	}
 	return static_cast<GLShader&>(*found->second);
-}
-
-GLShader& GLFoliageRenderer::colorProgram(const FoliagePrototype& prototype, Material* material) {
-	if (auto* foliageMaterial = dynamic_cast<FoliageMaterial*>(material)) {
-		return program(
-				foliageMaterial->getVertexShaderPath(), foliageMaterial->getFragmentShaderPath());
-	}
-	return program(prototype.getVertexShader(), FoliageMaterial::kDefaultFragmentShader);
-}
-
-GLShader& GLFoliageRenderer::shadowProgram(const FoliagePrototype& prototype, Material* material) {
-	if (auto* foliageMaterial = dynamic_cast<FoliageMaterial*>(material)) {
-		return program(foliageMaterial->getVertexShaderPath(), kShadowFragment);
-	}
-	return program(prototype.getVertexShader(), kShadowFragment);
 }
 
 uint32_t GLFoliageRenderer::vaoFor(const std::shared_ptr<Mesh>& mesh) {
@@ -282,7 +219,7 @@ void GLFoliageRenderer::prepareFrame(const std::vector<FoliageSystem*>& systems,
 		gpu.cameraDraws.clear();
 	}
 	if (systems.empty()) {
-		m_trampleActive = false;
+		m_trample.advance(systems, frame);
 		return;
 	}
 	bool createdBuffers = false;
@@ -301,68 +238,15 @@ void GLFoliageRenderer::prepareFrame(const std::vector<FoliageSystem*>& systems,
 		}
 		gpu.cameraDraws.clear();
 		gpu.offset = Vector3(system->getOrigin() - frame.renderOrigin);
-		FoliageView view;
-		view.origin = frame.renderOrigin;
-		view.frustum = frame.frustum;
-		view.cameraPosition = frame.cameraPosition;
-		view.projectionScale = frame.projectionScale;
-		view.shadow = false;
-		system->buildDrawList(view, gpu.impostorReady, gpu.cameraDraws, &stats);
+		system->buildDrawList(
+				foliage::cameraView(frame), gpu.impostorReady, gpu.cameraDraws, &stats);
 	}
 
-	// Trample region: the first system that enables it decides its extent.
-	const FoliageSystem* trampler = nullptr;
-	for (FoliageSystem* system : systems) {
-		if (system->isTrampleEnabled()) {
-			trampler = system;
-			break;
-		}
-	}
-	m_trampleActive = trampler != nullptr;
-	// Last frame's region, in this frame's coordinates.
-	const Vector3 moved(m_trampleOrigin - frame.renderOrigin);
-	const Vector2 previousMin = m_trampleMin + Vector2(moved.x, moved.z);
-	m_trampleOrigin = frame.renderOrigin;
-	const float previousExtent = m_trampleExtent;
-	if (m_trampleActive) {
-		m_trampleExtent = trampler->getTrampleExtent();
-		const float texel = m_trampleExtent / static_cast<float>(kTrampleResolution);
-		m_trampleMin = Vector2(
-				std::floor((frame.cameraPosition.x - 0.5f * m_trampleExtent) / texel) * texel,
-				std::floor((frame.cameraPosition.z - 0.5f * m_trampleExtent) / texel) * texel);
-		if (previousExtent != m_trampleExtent) m_trampleValid = false;
-	} else {
-		m_trampleValid = false;
-	}
-
-	uploadWind(environment, frame, systems);
-
-	if (m_trampleActive) {
-		ensureTrampleTargets();
-		const uint32_t previous = m_trampleCurrent;
-		const uint32_t next = 1u - previous;
-		TramplePushConstants push{};
-		const float recovery = trampler->getTrampleRecoveryTime();
-		push.region = Vector4(m_trampleMin.x, m_trampleMin.y, m_trampleExtent,
-				std::exp(-std::max(frame.deltaSeconds, 0.0f) / recovery));
-		const Vector2 shift = m_trampleValid ? (m_trampleMin - previousMin) / m_trampleExtent
-											 : Vector2(4.0f);  // outside: start empty
-		push.shift = Vector4(shift, 0.0f, 0.0f);
-		glBindFramebuffer(GL_FRAMEBUFFER, m_trampleFramebuffers[next]);
-		glViewport(0, 0, kTrampleResolution, kTrampleResolution);
-		state.setBlend(GLBlend::None);
-		state.setDepthTest(false);
-		state.setDepthWrite(false);
-		state.setCull(GLCull::None);
-		GLShader& update = program(kTrampleVertex, kTrampleFragment);
-		update.bind();
-		update.setPushConstants(&push, sizeof(push));
-		glActiveTexture(GL_TEXTURE0);
-		glBindTexture(GL_TEXTURE_2D, m_trampleTextures[previous]);
-		drawFullscreenQuad();
-		m_trampleCurrent = next;
-		m_trampleValid = true;
-	}
+	const bool updateMap = m_trample.advance(systems, frame);
+	WindUBOData wind = foliage::buildWindBlock(environment, frame, m_trample);
+	m_windBlock->update(&wind, 1, 0);
+	m_windBlock->bindToBindingPoint();
+	if (updateMap) updateTrample(state);
 
 	glBindFramebuffer(GL_FRAMEBUFFER, 0);
 	glViewport(0, 0, static_cast<GLsizei>(frame.targetWidth),
@@ -370,39 +254,22 @@ void GLFoliageRenderer::prepareFrame(const std::vector<FoliageSystem*>& systems,
 	state.invalidate();
 }
 
-void GLFoliageRenderer::uploadWind(const WorldEnvironment& environment,
-		const FoliageFrameInfo& frame, const std::vector<FoliageSystem*>& systems) {
-	(void)systems;
-	WindUBOData wind{};
-	Vector3 direction(environment.windDirection.x, 0.0f, environment.windDirection.z);
-	direction =
-			glm::length(direction) > 1e-5f ? glm::normalize(direction) : Vector3(1.0f, 0.0f, 0.0f);
-	wind.direction = Vector4(direction, std::clamp(environment.windStrength, 0.0f, 4.0f));
-	wind.gust = Vector4(std::max(environment.windGustStrength, 0.0f),
-			std::max(environment.windGustScale, 1.0f), environment.windGustSpeed,
-			std::clamp(environment.windTurbulence, 0.0f, 1.0f));
-	wind.trampleRegion =
-			Vector4(m_trampleMin.x, m_trampleMin.y, m_trampleExtent, m_trampleActive ? 1.0f : 0.0f);
-
-	// The nearest interactors to the camera reach the shaders.
-	std::vector<std::pair<float, FoliageInteractor*>> nearest;
-	for (FoliageInteractor* interactor : FoliageInteractor::all()) {
-		const Vector3 center(interactor->getWorldCenter() - frame.renderOrigin);
-		nearest.emplace_back(glm::length(center - frame.cameraPosition), interactor);
-	}
-	std::sort(nearest.begin(), nearest.end(),
-			[](const auto& a, const auto& b) { return a.first < b.first; });
-	const uint32_t count =
-			static_cast<uint32_t>(std::min<size_t>(nearest.size(), WIND_MAX_INTERACTORS));
-	for (uint32_t i = 0; i < count; i++) {
-		FoliageInteractor* interactor = nearest[i].second;
-		wind.interactors[i] = Vector4(Vector3(interactor->getWorldCenter() - frame.renderOrigin),
-				interactor->getRadius());
-		wind.interactorStrength[i / 4][i % 4] = interactor->getStrength();
-	}
-	wind.interactorInfo = Vector4(static_cast<float>(count), 0.0f, 0.0f, 0.0f);
-	m_windBlock->update(&wind, 1, 0);
-	m_windBlock->bindToBindingPoint();
+void GLFoliageRenderer::updateTrample(GLRenderState& state) {
+	ensureTrampleTargets();
+	const uint32_t previous = m_trampleCurrent;
+	m_trampleCurrent = 1u - previous;
+	glBindFramebuffer(GL_FRAMEBUFFER, m_trampleFramebuffers[m_trampleCurrent]);
+	glViewport(0, 0, kTrampleResolution, kTrampleResolution);
+	state.setBlend(GLBlend::None);
+	state.setDepthTest(false);
+	state.setDepthWrite(false);
+	state.setCull(GLCull::None);
+	GLShader& update = program(kTrampleShaders);
+	update.bind();
+	update.setPushConstants(&m_trample.updateConstants(), sizeof(TramplePushConstants));
+	glActiveTexture(GL_TEXTURE0);
+	glBindTexture(GL_TEXTURE_2D, m_trampleTextures[previous]);
+	drawFullscreenQuad();
 }
 
 void GLFoliageRenderer::ensureTrampleTargets() {
@@ -439,9 +306,8 @@ void GLFoliageRenderer::ensureTrampleTargets() {
 
 void GLFoliageRenderer::bindTrampleForSampling() {
 	glActiveTexture(GL_TEXTURE0 + SAMPLER_BINDING_TRAMPLE);
-	glBindTexture(GL_TEXTURE_2D, m_trampleActive && m_trampleValid
-										 ? m_trampleTextures[m_trampleCurrent]
-										 : m_trampleDummy);
+	glBindTexture(GL_TEXTURE_2D,
+			m_trample.isActive() ? m_trampleTextures[m_trampleCurrent] : m_trampleDummy);
 	glActiveTexture(GL_TEXTURE0);
 }
 
@@ -455,16 +321,8 @@ bool GLFoliageRenderer::ensureImpostor(FoliagePrototype& prototype, GLRenderStat
 		// One bake per frame bounds the hitch when many prototypes appear. The
 		// others wait before the cache lookup, which would read files each frame.
 		if (m_impostorBakesThisFrame > 0) return false;
-		const std::string& model = prototype.getLodPath(0);
-		if (!model.empty()) {
-			if (auto cached = impostor::readFile(
-						impostor::cachePath(model, mode, prototype.getImpostorFrameSize()))) {
-				if (cached->mode == mode && cached->frameSize == prototype.getImpostorFrameSize()) {
-					atlas = std::make_shared<ImpostorAtlas>(std::move(*cached));
-					prototype._setImpostorAtlas(atlas);
-				}
-			}
-		}
+		atlas = impostor::readCached(prototype);
+		if (atlas) prototype._setImpostorAtlas(atlas);
 		if (!atlas) {
 			try {
 				bakeImpostor(prototype, state);
@@ -478,18 +336,15 @@ bool GLFoliageRenderer::ensureImpostor(FoliagePrototype& prototype, GLRenderStat
 			if (!atlas) return false;
 		}
 	}
-	if (!atlas->albedoTexture) {
-		atlas->albedoTexture = atlasTexture(atlas->albedo, atlas->atlasSize(), true);
-		atlas->normalTexture = atlasTexture(atlas->normal, atlas->atlasSize(), false);
-	}
+	impostor::createTextures(*atlas);
 	return true;
 }
 
 void GLFoliageRenderer::bakeImpostor(FoliagePrototype& prototype, GLRenderState& state) {
-	const FoliageImpostorMode mode = prototype.getImpostorMode();
-	const uint32_t frames = impostor::framesPerSide(mode);
-	const uint32_t frameSize = prototype.getImpostorFrameSize();
-	const uint32_t size = frames * frameSize;
+	const std::shared_ptr<ImpostorAtlas> atlas = impostor::createAtlas(prototype);
+	const uint32_t frames = atlas->framesPerSide;
+	const uint32_t frameSize = atlas->frameSize;
+	const uint32_t size = atlas->atlasSize();
 
 	GLuint textures[2] = {0, 0};
 	GLuint depth = 0;
@@ -536,23 +391,12 @@ void GLFoliageRenderer::bakeImpostor(FoliagePrototype& prototype, GLRenderState&
 	glClearBufferfv(GL_COLOR, 1, clear);
 	glClearBufferfi(GL_DEPTH_STENCIL, 0, 1.0f, 0);
 
-	const Vector3 center = prototype.getLocalBounds().isEmpty()
-								   ? Vector3(0.0f)
-								   : prototype.getLocalBounds().center();
-	const float radius = prototype.getBoundingRadius() * 1.02f;
-	GLShader& bake = program(kBakeVertex, kBakeFragment);
+	GLShader& bake = program(kBakeShaders);
 	const auto& meshes = prototype.getLodMeshes(0);
 	for (uint32_t y = 0; y < frames; y++) {
 		for (uint32_t x = 0; x < frames; x++) {
-			const Vector3 direction = impostor::frameDirection(mode, x, y);
-			const Vector3 up =
-					(mode == FoliageImpostorMode::Octahedral && std::abs(direction.y) > 0.99f)
-							? Vector3(0.0f, 0.0f, -1.0f)
-							: Vector3(0.0f, 1.0f, 0.0f);
-			const Matrix4 view = glm::lookAt(center + direction * (radius * 3.0f), center, up);
-			const Matrix4 projection =
-					glm::ortho(-radius, radius, -radius, radius, 0.01f, radius * 6.0f);
-			ImpostorBakePushConstants push{projection * view, Vector4(0.0f)};
+			ImpostorBakePushConstants push{
+					impostor::frameViewProjection(*atlas, x, y), Vector4(0.0f)};
 			glViewport(static_cast<GLint>(x * frameSize), static_cast<GLint>(y * frameSize),
 					static_cast<GLsizei>(frameSize), static_cast<GLsizei>(frameSize));
 			for (uint32_t s = 0; s < meshes.size(); s++) {
@@ -569,14 +413,6 @@ void GLFoliageRenderer::bakeImpostor(FoliagePrototype& prototype, GLRenderState&
 		}
 	}
 
-	auto atlas = std::make_shared<ImpostorAtlas>();
-	atlas->mode = mode;
-	atlas->framesPerSide = frames;
-	atlas->frameSize = frameSize;
-	atlas->center = center;
-	atlas->radius = radius;
-	atlas->albedo.resize(static_cast<size_t>(size) * size * 4);
-	atlas->normal.resize(atlas->albedo.size());
 	glPixelStorei(GL_PACK_ALIGNMENT, 1);
 	glReadBuffer(GL_COLOR_ATTACHMENT0);
 	glReadPixels(0, 0, size, size, GL_RGBA, GL_UNSIGNED_BYTE, atlas->albedo.data());
@@ -586,17 +422,8 @@ void GLFoliageRenderer::bakeImpostor(FoliagePrototype& prototype, GLRenderState&
 	cleanup();
 	m_impostorBakesThisFrame++;
 
-	// Cached beside the model, so the next start need not bake.
-	const std::string& model = prototype.getLodPath(0);
-	if (!model.empty()) {
-		try {
-			impostor::writeFile(impostor::cachePath(model, mode, frameSize), *atlas);
-		} catch (const std::exception& error) {
-			platform::log(platform::LogLevel::Warning,
-					std::string("Foliage impostor cache not written: ") + error.what());
-		}
-	}
-	prototype._setImpostorAtlas(std::move(atlas));
+	impostor::writeCached(impostor::cachePath(prototype), *atlas);
+	prototype._setImpostorAtlas(atlas);
 }
 
 // ---------------------------------------------------------------- draws
@@ -625,13 +452,9 @@ void GLFoliageRenderer::uploadCommands() {
 				m_commands.push_back(command);
 			}
 		};
-		const uint32_t lod = run.draws[0].lod;
-		if (lod == FOLIAGE_IMPOSTOR_LOD) {
-			addDraws(6);
-			continue;
-		}
-		for (const auto& mesh : run.entry->prototype->getLodMeshes(lod)) {
-			addDraws(indexCount(*mesh));
+		const FoliagePrototype& prototype = *run.entry->prototype;
+		for (const uint32_t indices : foliage::drawnIndexCounts(prototype, run.draws[0].lod)) {
+			addDraws(indices);
 		}
 	}
 
@@ -661,32 +484,15 @@ void GLFoliageRenderer::cullRuns(const Frustum& frustum) {
 	for (const Run& run : m_runs) {
 		const FoliageDraw& first = run.draws[0];
 		const FoliagePrototype& prototype = *run.entry->prototype;
-		FoliageCullRun cull;
-		cull.instanceBuffer = run.entry->vbo;
+		foliage::CullRun cull;
 		cull.draws = run.draws;
 		cull.drawCount = run.drawCount;
 		cull.frustum = frustum;
 		cull.cameraPosition = m_frame.cameraPosition;
 		cull.systemOrigin = run.system->offset;
-		// Interactors and trampling bend a plant by less than half its height.
-		const float bend = 0.5f * prototype.getHeight() *
-						   std::clamp(prototype.getInteractionStrength(), 0.0f, 1.0f);
-		cull.lodBand = Vector4(first.bandNear, first.bandFar, prototype.getCrossfadeWidth(),
-				prototype.getSwayAmplitude() + bend);
-		cull.density = Vector4(prototype.getDensityStart(), prototype.getDensityEnd(),
-				prototype.getDensityFloor(), prototype.getDensityFadeWidth());
-		cull.sphere = Vector4(prototype.getLocalBounds().center(), prototype.getBoundingRadius());
-		if (first.lod == FOLIAGE_IMPOSTOR_LOD) {
-			if (const auto& atlas = prototype._impostorAtlas()) {
-				cull.sphere = Vector4(atlas->center, 1.4143f * atlas->radius);	// a quad's corner
-			}
-			cull.indexCounts = {6};
-		} else {
-			for (const auto& mesh : prototype.getLodMeshes(first.lod)) {
-				cull.indexCounts.push_back(indexCount(*mesh));
-			}
-		}
-		m_culler->add(cull);
+		cull.bounds = foliage::cullBounds(prototype, first);
+		cull.indexCounts = foliage::drawnIndexCounts(prototype, first.lod);
+		m_culler->add(run.entry->vbo, cull);
 	}
 	m_culler->dispatch();
 }
@@ -705,10 +511,7 @@ void GLFoliageRenderer::drawRuns(
 	if (m_gpuCulledView) cullRuns(frustum);
 	if (multiDraw) uploadCommands();
 	bindTrampleForSampling();
-	FoliagePushConstants push{};
-	push.viewProjection = viewProjection;
-	push.cameraPosition = Vector4(m_frame.cameraPosition, 0.0f);
-	for (size_t i = 0; i < m_runs.size(); i++) drawRun(i, push, shadow, state);
+	for (size_t i = 0; i < m_runs.size(); i++) drawRun(i, viewProjection, shadow, state);
 	glBindVertexArray(0);
 	glBindBuffer(GL_ARRAY_BUFFER, 0);
 	if (m_gpuCulledView || multiDraw) glBindBuffer(GL_DRAW_INDIRECT_BUFFER, 0);
@@ -759,23 +562,15 @@ void GLFoliageRenderer::submitRun(
 }
 
 void GLFoliageRenderer::drawRun(
-		size_t index, FoliagePushConstants& push, bool shadow, GLRenderState& state) {
+		size_t index, const Matrix4& viewProjection, bool shadow, GLRenderState& state) {
 	const FoliageDraw& first = m_runs[index].draws[0];
 	const FoliagePrototype& prototype = *m_runs[index].entry->prototype;
-	push.lodBand = Vector4(first.bandNear, first.bandFar, prototype.getCrossfadeWidth(),
-			prototype.getTranslucency());
-	push.density = Vector4(prototype.getDensityStart(), prototype.getDensityEnd(),
-			prototype.getDensityFloor(), prototype.getDensityFadeWidth());
-
 	if (first.lod == FOLIAGE_IMPOSTOR_LOD) {
 		const auto& atlas = prototype._impostorAtlas();
 		if (!atlas || !atlas->albedoTexture) return;
-		const float frames = static_cast<float>(atlas->framesPerSide);
-		push.prototypeParams =
-				Vector4(atlas->mode == FoliageImpostorMode::Octahedral ? -frames : frames,
-						atlas->center.x, atlas->center.y, atlas->center.z);
-		push.cameraPosition = Vector4(m_frame.cameraPosition, atlas->radius);
-		GLShader& impostorProgram = program(kImpostorVertex, kImpostorFragment);
+		const FoliagePushConstants push = foliage::pushConstants(
+				prototype, first, viewProjection, m_frame.cameraPosition);
+		GLShader& impostorProgram = program(foliage::impostorShaders());
 		impostorProgram.bind();
 		impostorProgram.setPushConstants(&push, sizeof(push));
 		bindTextureUnit(0, *atlas->albedoTexture);
@@ -785,16 +580,14 @@ void GLFoliageRenderer::drawRun(
 		return;
 	}
 
-	push.prototypeParams = Vector4(prototype.getHeight(), prototype.getSwayAmplitude(),
-			canopyRadius(prototype), prototype.getInteractionStrength());
-	push.cameraPosition = Vector4(m_frame.cameraPosition, 0.0f);
+	const FoliagePushConstants push =
+			foliage::pushConstants(prototype, first, viewProjection, m_frame.cameraPosition);
 	const auto& meshes = prototype.getLodMeshes(first.lod);
 	for (uint32_t s = 0; s < meshes.size(); s++) {
 		Material* material = prototype.materialFor(first.lod, s);
-		const uint32_t indices = indexCount(*meshes[s]);
+		const uint32_t indices = foliage::indexCount(*meshes[s]);
 		if (material == nullptr || indices == 0) continue;
-		GLShader& shader =
-				shadow ? shadowProgram(prototype, material) : colorProgram(prototype, material);
+		GLShader& shader = program(foliage::meshShaders(prototype, material, shadow));
 		shader.bind();
 		bindMaterial(*material, state);
 		shader.setPushConstants(&push, sizeof(push));
@@ -811,12 +604,7 @@ void GLFoliageRenderer::drawGBuffer(GLRenderState& state) {
 }
 
 void GLFoliageRenderer::drawShadowView(const ShadowView& view, GLRenderState& state) {
-	FoliageView foliageView;
-	foliageView.origin = m_frame.renderOrigin;
-	foliageView.frustum = view.frustum;
-	foliageView.cameraPosition = m_frame.cameraPosition;
-	foliageView.projectionScale = m_frame.projectionScale;
-	foliageView.shadow = true;
+	const FoliageView foliageView = foliage::shadowView(m_frame, view.frustum);
 	for (auto& [system, gpu] : m_systems) {
 		gpu.shadowDraws.clear();
 		system->buildDrawList(foliageView, gpu.impostorReady, gpu.shadowDraws, nullptr);
