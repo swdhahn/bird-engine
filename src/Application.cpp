@@ -185,6 +185,9 @@ void Application::openConfiguredSession() {
 std::optional<double> Application::beginFrame() {
 	const NetSession& session = m_networkSystem->session();
 	double seconds = platform::now();
+	// Development aid: equal steps make frame captures comparable.
+	static const char* fixedDelta = std::getenv("BIRD_CAPTURE_DELTA");
+	if (fixedDelta != nullptr) seconds = m_lastFrameTime + std::strtod(fixedDelta, nullptr);
 	if (SessionReplay* replay = session.replaying()) {
 		if (!replay->nextFrame()) return std::nullopt;
 		if (!m_recordedFrames) m_replayOffset = seconds - replay->seconds();
