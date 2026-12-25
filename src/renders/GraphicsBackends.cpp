@@ -3,6 +3,9 @@
 #include "generic/GraphicsBackend.h"
 #include "generic/HostBackend.h"
 #include "opengl/GLBackend.h"
+#ifdef BIRD_RENDERER_VULKAN
+#include "vulkan/VKBackend.h"
+#endif
 
 namespace bird {
 
@@ -17,6 +20,12 @@ GraphicsBackend& graphicsBackend(GraphicsPipelineType type) {
 			static gl::GLBackend openGL;
 			return openGL;
 		}
+#ifdef BIRD_RENDERER_VULKAN
+		case GRAPHICS_PIPELINE_VULKAN: {
+			static vk::VKBackend vulkan;
+			return vulkan;
+		}
+#endif
 		default:
 			throw std::runtime_error("This build does not contain the requested graphics backend.");
 	}

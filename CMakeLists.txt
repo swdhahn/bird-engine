@@ -55,6 +55,16 @@ if(BIRD_PLATFORM MATCHES "^(DESKTOP|HEADLESS)$")
 else()
   set(BIRD_HOST_BUILD OFF)
 endif()
+# OpenGL is always built; --renderer vulkan selects this one at run time. The
+# Vulkan loader is found when the game starts, not linked.
+if(BIRD_PLATFORM STREQUAL "DESKTOP")
+  option(BIRD_RENDERER_VULKAN "Build the Vulkan 1.2 renderer" ON)
+else()
+  set(BIRD_RENDERER_VULKAN OFF)
+endif()
+if(BIRD_RENDERER_VULKAN AND APPLE)
+  enable_language(OBJCXX)
+endif()
 set(BIRD_PLATFORM_FILES
     src/platform/Platform.h
     src/platform/Clock.h
@@ -166,6 +176,9 @@ add_library(
   $<TARGET_OBJECTS:audio>
   $<TARGET_OBJECTS:editor>
 )
+if(BIRD_RENDERER_VULKAN)
+  target_sources(Bird_core PRIVATE $<TARGET_OBJECTS:vulkan-renderer>)
+endif()
 if(BIRD_HOST_BUILD)
   add_executable(Bird src/main.cpp)
   target_link_libraries(Bird Bird_core)

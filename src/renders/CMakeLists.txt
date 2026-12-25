@@ -68,6 +68,10 @@ add_library(
   generic/MeshArrays.h)
 
 add_subdirectory(opengl)
+if(BIRD_RENDERER_VULKAN)
+  add_subdirectory(vulkan)
+  target_compile_definitions(renders PRIVATE BIRD_RENDERER_VULKAN)
+endif()
 
 target_link_libraries(opengl-renderer PRIVATE glm ${BIRD_GL_LIBRARIES})
 target_link_libraries(
