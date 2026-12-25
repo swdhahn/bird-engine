@@ -53,10 +53,13 @@ void VKFoliageCuller::dispatch(VKCommands& commands) {
 	const auto firstRun = static_cast<uint32_t>(runs.offset / sizeof(foliage::GpuCullRun));
 	const VKSlice initial = memory.vertices(m_batch.commands().data(), commandBytes);
 
-	// The previous frame may still be drawing from both buffers.
+	// The previous frame wrote both buffers and may still be drawing from them.
 	commands.bufferBarrier(
-			VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_VERTEX_INPUT_BIT, 0,
-			VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, 0);
+			VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_VERTEX_INPUT_BIT |
+					VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+			VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+			VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+			VK_ACCESS_2_TRANSFER_WRITE_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
 	const VkBufferCopy region{initial.offset, 0, commandBytes};
 	vkCmdCopyBuffer(commands.handle(), initial.buffer, m_commands->handle(), 1, &region);
 	commands.bufferBarrier(VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,

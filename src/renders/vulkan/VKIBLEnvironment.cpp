@@ -85,7 +85,10 @@ std::vector<uint16_t> packHalf(const std::vector<float>& pixels) {
 	return packed;
 }
 
+/** Prepares drawFaces(); call it before recording or binding anything. */
 std::shared_ptr<Shader> loadCubemapShader(const char* fragment) {
+	// Uploading the cube may submit the frame, which ends a pass and unbinds all.
+	VKIBLEnvironment::skyCube();
 	return resourceManager().loadShader("assets/shaders/ibl_cubemap.vert", fragment);
 }
 

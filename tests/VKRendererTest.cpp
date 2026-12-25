@@ -1,13 +1,17 @@
 #include <gtest/gtest.h>
 
 #include <memory>
+#include <utility>
 #include <vector>
 
+#include "FogTestRenderer.h"
 #include "FoliageCullingCheck.h"
 #include "VKTestContext.h"
 #include "renders/generic/Material.h"
 #include "renders/generic/MeshArrays.h"
 #include "renders/vulkan/VKFoliageCuller.h"
+#include "renders/vulkan/VKIBLEnvironment.h"
+#include "util/ResourceManager.h"
 
 using namespace bird;
 
@@ -74,6 +78,24 @@ TEST(VKContext, ResourcesMayOutliveTheRenderer) {
 	EXPECT_EQ(vk::VKContext::find(), nullptr);
 	mesh.reset();  // destroys the device as well
 	EXPECT_EQ(vk::VKInstance::validationMessageCount(), messages);
+}
+
+TEST(VKIBLEnvironment, LoadsWhileManyUploadsWait) {
+	const VKTestContext context;
+	REQUIRE_VULKAN(context);
+	const QuadPipeline quad(GRAPHICS_PIPELINE_VULKAN);
+	ResourceManager resources;
+	resources.init();
+	ResourceManager* const previous = std::exchange(RESOURCE_MANAGER, &resources);
+	vk::VKContext& vulkan = context.get();
+	// The next copy submits the frame early, which must not happen amid a pass.
+	const std::vector<uint8_t> bytes(128u << 20);
+	const vk::VKStorage target(vulkan.device(), bytes.size(), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+			vk::VKMemoryKind::Device);
+	vulkan.uploads().updateBuffer(target, bytes.data(), bytes.size(), 0);
+	EXPECT_NE(vk::VKIBLEnvironment::createProcedural({}, {}), nullptr);
+	vk::VKIBLEnvironment::releaseSharedResources();
+	RESOURCE_MANAGER = previous;
 }
 
 TEST(VKSwapChain, FollowsTheSizeOfTheWindow) {
