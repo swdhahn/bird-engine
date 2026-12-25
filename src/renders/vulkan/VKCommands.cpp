@@ -8,6 +8,13 @@
 
 namespace bird::vk {
 
+namespace {
+
+constexpr VkShaderStageFlags kPushStages =
+		VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT;
+
+}  // namespace
+
 VKCommands::VKCommands(VKContext& context) : m_context(context) {
 	resetBindings();
 }
@@ -194,9 +201,7 @@ void VKCommands::applyPushConstants() {
 	m_pushDirty = false;
 	if (m_program->pushConstantSize() == 0) return;
 	vkCmdPushConstants(m_commands, m_context.descriptors().pipelineLayout(),
-			VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT |
-					VK_SHADER_STAGE_COMPUTE_BIT,
-			0, m_program->pushConstantSize(), m_push.data());
+			kPushStages, 0, m_program->pushConstantSize(), m_push.data());
 }
 
 void VKCommands::applyDescriptors(VkPipelineBindPoint bindPoint) {
@@ -270,17 +275,34 @@ void VKCommands::drawIndexedIndirect(
 	vkCmdDrawIndexedIndirect(m_commands, buffer, offset, drawCount, stride);
 }
 
-void VKCommands::dispatch(const VKShader& program, uint32_t x, uint32_t y, uint32_t z) {
-	const VKShader* const drawing = m_program;
-	m_program = &program;
+void VKCommands::bufferBarrier(VkPipelineStageFlags2 writers, VkAccessFlags2 writes,
+		VkPipelineStageFlags2 readers, VkAccessFlags2 reads) {
+	VkMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+	barrier.srcStageMask = writers;
+	barrier.srcAccessMask = writes;
+	barrier.dstStageMask = readers;
+	barrier.dstAccessMask = reads;
+	VkDependencyInfo dependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+	dependency.memoryBarrierCount = 1;
+	dependency.pMemoryBarriers = &barrier;
+	vkCmdPipelineBarrier2KHR(m_commands, &dependency);
+}
+
+void VKCommands::dispatch(const VKShader& program, const VKStorageBindings& storage, uint32_t x,
+		uint32_t y, uint32_t z) {
+	const VkPipelineLayout layout = m_context.descriptors().pipelineLayout();
 	vkCmdBindPipeline(m_commands, VK_PIPELINE_BIND_POINT_COMPUTE,
 			m_context.pipelines().compute(program));
 	applyDescriptors(VK_PIPELINE_BIND_POINT_COMPUTE);
-	m_pushDirty = true;
-	applyPushConstants();
+	const VkDescriptorSet set = m_context.descriptors().storage(storage);
+	vkCmdBindDescriptorSets(m_commands, VK_PIPELINE_BIND_POINT_COMPUTE, layout,
+			format::SHADER_SET_STORAGE, 1, &set, 0, nullptr);
+	if (program.pushConstantSize() > 0) {
+		vkCmdPushConstants(m_commands, layout, kPushStages, 0, program.pushConstantSize(),
+				program.pushConstants().data());
+		m_pushDirty = true;
+	}
 	vkCmdDispatch(m_commands, x, y, z);
-	m_program = drawing;
-	m_pushDirty = true;
 }
 
 }  // namespace bird::vk

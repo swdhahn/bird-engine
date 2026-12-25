@@ -7,9 +7,11 @@
 #include "../GraphicsPipeline.h"
 #include "VKContext.h"
 #include "VKDebugRenderer.h"
+#include "VKFoliageRenderer.h"
 #include "VKSwapChain.h"
 #include "VKRenderTargets.h"
 #include "VKUIRenderer.h"
+#include "passes/VKFogPass.h"
 #include "passes/VKForwardPass.h"
 #include "passes/VKGBufferPass.h"
 #include "passes/VKLightingPass.h"
@@ -23,9 +25,10 @@ namespace bird::vk {
  * Vulkan 1.2 renderer. Draws the same frame as gl::GLPipeline, in as few
  * passes as the order allows, for GPUs that render in tiles:
  *
+ *  0. Compute:  culls foliage for every view; fills the fog grid after 1.
  *  1. Shadows:  one pass per atlas.
  *  2. G-buffer: opaque and masked lit surfaces; emissive seeds HDR.
- *  3. HDR:      lighting, sky, forward surfaces, particles, debug lines.
+ *  3. HDR:      lighting, sky, fog, forward surfaces, particles, debug lines.
  *               Depth is tested and sampled, not copied. A second pass
  *               follows the sky when something must write depth.
  *  4. Tone mapping, submitted without waiting for the window.
@@ -41,6 +44,9 @@ class VKPipeline : public GraphicsPipeline {
 	void renderRootScene(Scene* scene) override;
 	void present() override;
 	std::string getName() const override;
+
+   protected:
+	void onFoliageSystemRemoved(FoliageSystem* foliage) override;
 
    private:
 	/** Recreates the world's targets when another size is asked for. */
@@ -69,8 +75,10 @@ class VKPipeline : public GraphicsPipeline {
 	std::unique_ptr<VKGBufferPass> m_gBufferPass;
 	std::unique_ptr<VKLightingPass> m_lightingPass;
 	std::unique_ptr<VKSkyboxPass> m_skyboxPass;
+	std::unique_ptr<VKFogPass> m_fogPass;
 	std::unique_ptr<VKForwardPass> m_forwardPass;
 	std::unique_ptr<VKPostProcessPass> m_postProcessPass;
+	std::unique_ptr<VKFoliageRenderer> m_foliage;
 	std::unique_ptr<VKDebugRenderer> m_debugRenderer;
 	VKUIRenderer m_uiRenderer;
 };

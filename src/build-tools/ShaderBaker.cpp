@@ -202,6 +202,7 @@ void assignDescriptorSets(Words& words) {
 		assign(resources.uniform_buffers, format::SHADER_RESOURCE_UNIFORM_BUFFER);
 		assign(resources.sampled_images, format::SHADER_RESOURCE_SAMPLER);
 		assign(resources.storage_buffers, format::SHADER_RESOURCE_STORAGE_BUFFER);
+		assign(resources.storage_images, format::SHADER_RESOURCE_STORAGE_BUFFER);
 	}
 	constexpr size_t kHeaderWords = 5;
 	for (size_t at = kHeaderWords; at < words.size(); at += words[at] >> 16) {
@@ -388,15 +389,17 @@ Reflection reflect(const std::string& path, const Words& words,
 	const auto resources = compiler.get_shader_resources();
 	Reflection reflection;
 
-	// Compute runs only where OpenGL 4.6 is, so it may use storage buffers.
+	// Compute runs only on OpenGL 4.6 and Vulkan, so it may use storage.
 	const bool compute = stage == format::SHADER_STAGE_COMPUTE;
-	if ((!compute && !resources.storage_buffers.empty()) || !resources.storage_images.empty() ||
+	if ((!compute && (!resources.storage_buffers.empty() || !resources.storage_images.empty())) ||
 			!resources.separate_images.empty() || !resources.separate_samplers.empty() ||
 			!resources.subpass_inputs.empty()) {
 		fail(path,
 				"only uniform blocks, combined samplers and push constants are "
-				"supported (and storage buffers in compute shaders)");
+				"supported (and storage buffers and images in compute shaders)");
 	}
+	// Not listed as resources: every dialect with images binds them itself.
+	for (const auto& image : resources.storage_images) requireBinding(path, compiler, image);
 	for (const auto& buffer : resources.storage_buffers) {
 		reflection.bound.push_back({buffer.id, buffer.base_type_id,
 									format::SHADER_RESOURCE_STORAGE_BUFFER,

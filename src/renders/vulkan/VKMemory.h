@@ -1,6 +1,7 @@
 #ifndef BIRD_VK_MEMORY_H
 #define BIRD_VK_MEMORY_H
 
+#include <cstring>
 #include <deque>
 #include <memory>
 #include <mutex>
@@ -64,6 +65,8 @@ struct VKSlice {
 	void* data = nullptr;
 	/** VKStorage::id() of the buffer. */
 	uint64_t bufferId = 0;
+	/** The buffer, which outlives the slice. */
+	const VKStorage* storage = nullptr;
 };
 
 /** Hands out ascending, aligned ranges of a fixed capacity. */
@@ -106,6 +109,19 @@ class VKFrameMemory {
 	VKSlice uniform(const void* data, VkDeviceSize size);
 	/** Copies `size` bytes into new vertex or index memory. */
 	VKSlice vertices(const void* data, VkDeviceSize size);
+	/**
+	 * Copies elements to an offset that is a multiple of their size, so that a
+	 * shader can index them from the start of the buffer.
+	 */
+	template <typename T>
+	VKSlice elements(const std::vector<T>& elements) {
+		VKSlice slice = allocate((elements.size() + 1) * sizeof(T), 16);
+		const VkDeviceSize skipped = (sizeof(T) - slice.offset % sizeof(T)) % sizeof(T);
+		slice.offset += skipped;
+		slice.data = static_cast<uint8_t*>(slice.data) + skipped;
+		std::memcpy(slice.data, elements.data(), elements.size() * sizeof(T));
+		return slice;
+	}
 	/** Frees every slice. Only once the GPU has finished the frame. */
 	void reset();
 

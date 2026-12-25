@@ -1,5 +1,7 @@
 #include "VKDescriptors.h"
 
+#include <iterator>
+
 #include "../generic/GpuLayouts.h"
 
 namespace bird::vk {
@@ -58,8 +60,16 @@ VKDescriptors::VKDescriptors(std::shared_ptr<VKDevice> device) : m_device(std::m
 			createTextureLayout(handle, kLocalTextureCount, kEngineTextureCount);
 	m_kinds[format::SHADER_SET_LOCAL_TEXTURES].layout =
 			createTextureLayout(handle, 0, kLocalTextureCount);
+	std::vector<VkDescriptorSetLayoutBinding> storage;
+	for (uint32_t i = 0; i < kStorageBufferCount; i++) {
+		storage.push_back({i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT,
+				nullptr});
+	}
+	storage.push_back({kStorageImageBinding, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1,
+			VK_SHADER_STAGE_COMPUTE_BIT, nullptr});
+	m_kinds[format::SHADER_SET_STORAGE].layout = createLayout(handle, storage);
 
-	std::array<VkDescriptorSetLayout, 3> layouts;
+	std::array<VkDescriptorSetLayout, kSetCount> layouts;
 	for (size_t i = 0; i < layouts.size(); i++) layouts[i] = m_kinds[i].layout;
 	const VkPushConstantRange push{kStages, 0, kMaxPushConstantBytes};
 	VkPipelineLayoutCreateInfo info{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
@@ -72,7 +82,7 @@ VKDescriptors::VKDescriptors(std::shared_ptr<VKDevice> device) : m_device(std::m
 }
 
 VKDescriptors::~VKDescriptors() {
-	std::array<VkDescriptorSetLayout, 3> layouts;
+	std::array<VkDescriptorSetLayout, kSetCount> layouts;
 	for (size_t i = 0; i < layouts.size(); i++) layouts[i] = m_kinds[i].layout;
 	VKDevice* device = m_device.get();
 	device->retire([device, layouts, pools = m_pools, pipelineLayout = m_pipelineLayout] {
@@ -104,10 +114,12 @@ VkDescriptorSet VKDescriptors::allocate(VkDescriptorSetLayout layout) {
 	const VkDescriptorPoolSize sizes[] = {
 			{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kSetsPerPool * kEngineTextureCount},
 			{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, kSetsPerPool * kDynamicBlockCount},
-			{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kSetsPerPool}};
+			{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kSetsPerPool},
+			{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kSetsPerPool * kStorageBufferCount},
+			{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, kSetsPerPool}};
 	VkDescriptorPoolCreateInfo pool{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
 	pool.maxSets = kSetsPerPool;
-	pool.poolSizeCount = 3;
+	pool.poolSizeCount = static_cast<uint32_t>(std::size(sizes));
 	pool.pPoolSizes = sizes;
 	check(vkCreateDescriptorPool(m_device->handle(), &pool, nullptr, &m_pools.emplace_back()),
 			"vkCreateDescriptorPool");
@@ -183,6 +195,41 @@ VkDescriptorSet VKDescriptors::engineTextures(const VKSampledImage* images) {
 
 VkDescriptorSet VKDescriptors::localTextures(const VKSampledImage* images) {
 	return textures(m_kinds[format::SHADER_SET_LOCAL_TEXTURES], images, 0, kLocalTextureCount);
+}
+
+VkDescriptorSet VKDescriptors::storage(const VKStorageBindings& storage) {
+	Key key{};
+	for (uint32_t i = 0; i < kStorageBufferCount; i++) {
+		if (storage.buffers[i]) key[i] = storage.buffers[i]->id();
+	}
+	if (storage.image) key[kStorageImageBinding] = storage.image->sampled().id;
+	std::lock_guard<std::mutex> lock(m_mutex);
+	const auto [set, fresh] = acquire(m_kinds[format::SHADER_SET_STORAGE], key);
+	if (!fresh) return set;
+	std::array<VkDescriptorBufferInfo, kStorageBufferCount> buffers;
+	std::array<VkWriteDescriptorSet, kStorageBufferCount + 1> writes;
+	uint32_t count = 0;
+	const auto add = [&, set = set](uint32_t binding, VkDescriptorType type) -> VkWriteDescriptorSet& {
+		VkWriteDescriptorSet& write = writes[count++];
+		write = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+		write.dstSet = set;
+		write.dstBinding = binding;
+		write.descriptorCount = 1;
+		write.descriptorType = type;
+		return write;
+	};
+	for (uint32_t i = 0; i < kStorageBufferCount; i++) {
+		if (!storage.buffers[i]) continue;
+		buffers[i] = {storage.buffers[i]->handle(), 0, VK_WHOLE_SIZE};
+		add(i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER).pBufferInfo = &buffers[i];
+	}
+	VkDescriptorImageInfo image{};
+	if (storage.image) {
+		image = {VK_NULL_HANDLE, storage.image->view(), VK_IMAGE_LAYOUT_GENERAL};
+		add(kStorageImageBinding, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).pImageInfo = &image;
+	}
+	vkUpdateDescriptorSets(m_device->handle(), count, writes.data(), 0, nullptr);
+	return set;
 }
 
 void VKDescriptors::beginFrame() {

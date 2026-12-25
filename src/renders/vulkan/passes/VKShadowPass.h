@@ -35,7 +35,7 @@ class VKShadowPass {
 	 */
 	void execute(VKCommands& commands, const ShadowPlan& plan,
 			const std::vector<std::vector<RenderItem>>& castersPerView,
-			const std::function<void(const ShadowView&)>& extraCasters = nullptr);
+			const std::function<void(size_t)>& extraCasters = nullptr);
 
 	const ShadowSettings& settings() const {
 		return m_settings;
@@ -44,7 +44,7 @@ class VKShadowPass {
    private:
 	void drawAtlas(VKCommands& commands, VKImage& atlas, ShadowAtlasKind kind,
 			const ShadowPlan& plan, const std::vector<std::vector<RenderItem>>& castersPerView,
-			const std::function<void(const ShadowView&)>& extraCasters);
+			const std::function<void(size_t)>& extraCasters);
 
 	VKContext& m_context;
 	ShadowSettings m_settings;

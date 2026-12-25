@@ -19,6 +19,10 @@ add_library(
   VKDevice.h
   VKDrawCommands.cpp
   VKDrawCommands.h
+  VKFoliageCuller.cpp
+  VKFoliageCuller.h
+  VKFoliageRenderer.cpp
+  VKFoliageRenderer.h
   VKFrames.cpp
   VKFrames.h
   VKIBLEnvironment.cpp
@@ -55,6 +59,10 @@ add_library(
   VKUIRenderer.h
   VKUploads.cpp
   VKUploads.h
+  VKVolumetricFog.cpp
+  VKVolumetricFog.h
+  passes/VKFogPass.cpp
+  passes/VKFogPass.h
   passes/VKForwardPass.cpp
   passes/VKForwardPass.h
   passes/VKGBufferPass.cpp

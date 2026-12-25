@@ -42,6 +42,8 @@ void VKPipeline::init() {
 	m_gBufferPass = std::make_unique<VKGBufferPass>(resources, m_skinning);
 	m_lightingPass = std::make_unique<VKLightingPass>(resources);
 	m_skyboxPass = std::make_unique<VKSkyboxPass>(resources);
+	m_fogPass = std::make_unique<VKFogPass>(*m_context, resources);
+	m_foliage = std::make_unique<VKFoliageRenderer>(*m_context, resources);
 	m_forwardPass = std::make_unique<VKForwardPass>(*m_context, resources, m_skinning);
 	m_postProcessPass = std::make_unique<VKPostProcessPass>(resources);
 	updateRenderTargets();
@@ -81,15 +83,21 @@ void VKPipeline::renderWorld() {
 	commands.bindBlock(
 			UBO_BINDING_GLOBAL, memory.uniform(&frame.globals, sizeof(frame.globals)));
 
+	m_foliage->prepareFrame(commands, m_foliageSystems, foliageFrameInfo(frame), environment,
+			frame.shadows, m_frustumCuller.mutableStats());
+
 	frame_stats::setCategory(DrawCategory::Shadow);
-	m_shadowPass->execute(commands, frame.shadows, m_shadowCasters);
+	m_shadowPass->execute(commands, frame.shadows, m_shadowCasters,
+			[&](size_t view) { m_foliage->drawShadowView(commands, view); });
 	frame_stats::setCategory(DrawCategory::Scene);
 
 	commands.bindBlock(UBO_BINDING_LIGHTS,
 			memory.uniform(&frame.forwardLights, sizeof(frame.forwardLights)));
 	VKIBLEnvironment::bindForSampling(commands, environment.environmentMap.get());
+	m_fogPass->prepare(
+			commands, environment, frame.lights, snapshotFogVolumes(), fogFrameInfo(frame));
 	m_gBufferPass->execute(commands, m_renderQueue.bucket(RenderBucket::Deferred), *m_targets,
-			environment.clearColor);
+			environment.clearColor, [&] { m_foliage->drawGBuffer(commands); });
 	commands.transition({{&m_targets->albedoOcclusion(), VKUse::Sampled},
 			{&m_targets->normalRoughnessMetallic(), VKUse::Sampled}});
 	m_targets->bindGBuffer(commands);
@@ -99,6 +107,7 @@ void VKPipeline::renderWorld() {
 	if (environment.renderSkybox && environment.environmentMap) {
 		m_skyboxPass->execute(commands, *environment.environmentMap);
 	}
+	m_fogPass->execute(commands);
 	if (!m_renderQueue.bucket(RenderBucket::ForwardOpaque).empty() || !m_debugDraw.empty()) {
 		commands.endRendering();
 		commands.beginRendering(m_targets->hdrPass(true));
@@ -108,6 +117,10 @@ void VKPipeline::renderWorld() {
 	renderDebugLines(commands);
 	commands.endRendering();
 	m_postProcessPass->tonemap(commands, *m_targets);
+}
+
+void VKPipeline::onFoliageSystemRemoved(FoliageSystem* foliage) {
+	if (m_foliage) m_foliage->release(foliage);
 }
 
 void VKPipeline::renderDebugLines(VKCommands& commands) {
@@ -193,6 +206,8 @@ void VKPipeline::cleanUp() {
 	m_debugRenderer.reset();
 	m_postProcessPass.reset();
 	m_forwardPass.reset();
+	m_foliage.reset();
+	m_fogPass.reset();
 	m_skyboxPass.reset();
 	m_lightingPass.reset();
 	m_gBufferPass.reset();

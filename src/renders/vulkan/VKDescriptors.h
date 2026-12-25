@@ -21,12 +21,22 @@ constexpr uint32_t kLocalTextureCount = format::SHADER_FIRST_ENGINE_SAMPLER;
 constexpr uint32_t kEngineTextureCount = 10;
 constexpr uint32_t kTextureCount = kLocalTextureCount + kEngineTextureCount;
 constexpr uint32_t kMaxPushConstantBytes = 128;
+/** Storage buffers of compute shaders, bindings 0 to 4, and their one image. */
+constexpr uint32_t kStorageBufferCount = 5;
+constexpr uint32_t kStorageImageBinding = kStorageBufferCount;
 
 /** The uniform blocks a draw reads, by binding. */
 using VKBlockBindings = std::array<VKSlice, kBlockCount>;
 
+/** What a compute shader writes, and buffers it reads. */
+struct VKStorageBindings {
+	/** Whole buffers: shaders index them from their start. */
+	std::array<const VKStorage*, kStorageBufferCount> buffers{};
+	const VKImage* image = nullptr;
+};
+
 /**
- * Descriptor set layouts shared by every graphics program, the pipeline
+ * Descriptor set layouts shared by every program, the pipeline
  * layout made of them (see format::ShaderDescriptorSet), and the sets.
  *
  * Sets are immutable and cached by what they refer to, so a material whose
@@ -48,10 +58,13 @@ class VKDescriptors {
 	VkDescriptorSet engineTextures(const VKSampledImage* textures);
 	/** Set of the material or pass textures. */
 	VkDescriptorSet localTextures(const VKSampledImage* textures);
+	/** Set of what a compute shader writes; what is null must go unused. */
+	VkDescriptorSet storage(const VKStorageBindings& storage);
 	/** Call once per frame: reclaims sets that went unused for a while. */
 	void beginFrame();
 
    private:
+	static constexpr size_t kSetCount = format::SHADER_SET_STORAGE + 1;
 	/** Identities of what a set refers to; unused words are zero. */
 	using Key = std::array<uint64_t, kEngineTextureCount>;
 	struct KeyHash {
@@ -75,7 +88,7 @@ class VKDescriptors {
 
 	std::shared_ptr<VKDevice> m_device;
 	std::mutex m_mutex;
-	std::array<Kind, 3> m_kinds;
+	std::array<Kind, kSetCount> m_kinds;
 	VkPipelineLayout m_pipelineLayout = VK_NULL_HANDLE;
 	std::vector<VkDescriptorPool> m_pools;
 	uint64_t m_frame = 0;

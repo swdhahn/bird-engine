@@ -64,7 +64,7 @@ std::unique_ptr<VKStorage> VKFrameMemory::createStorage(VkDeviceSize size) const
 VKSlice VKFrameMemory::allocate(VkDeviceSize size, VkDeviceSize alignment) {
 	const auto slice = [](const VKStorage& storage, VkDeviceSize offset) {
 		return VKSlice{storage.handle(), offset,
-				static_cast<uint8_t*>(storage.mapped()) + offset, storage.id()};
+				static_cast<uint8_t*>(storage.mapped()) + offset, storage.id(), &storage};
 	};
 	std::lock_guard<std::mutex> lock(m_mutex);
 	if (size > kBlockSize / 4) {

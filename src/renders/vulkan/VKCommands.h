@@ -102,8 +102,15 @@ class VKCommands {
 			uint32_t firstInstance = 0);
 	void drawIndexedIndirect(
 			VkBuffer buffer, VkDeviceSize offset, uint32_t drawCount, uint32_t stride);
-	/** Runs a compute program with the present bindings, outside of rendering. */
-	void dispatch(const VKShader& program, uint32_t x, uint32_t y, uint32_t z);
+	/** Makes what earlier commands wrote to buffers visible to later ones. */
+	void bufferBarrier(VkPipelineStageFlags2 writers, VkAccessFlags2 writes,
+			VkPipelineStageFlags2 readers, VkAccessFlags2 reads);
+	/**
+	 * Runs a compute program, outside of rendering, with the present blocks
+	 * and textures and the push constants set on the program.
+	 */
+	void dispatch(const VKShader& program, const VKStorageBindings& storage, uint32_t x,
+			uint32_t y, uint32_t z);
 
    private:
 	static constexpr uint32_t kVertexBindingCount = 16;

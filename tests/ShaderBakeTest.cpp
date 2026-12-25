@@ -54,6 +54,19 @@ void expectRejected(const std::string& path, const std::string& source,
 	}
 }
 
+/** The DescriptorSet decorations of the Vulkan variant, ascending. */
+std::vector<uint32_t> descriptorSets(const ShaderBinary& binary) {
+	const auto& bytes = binary.variant(format::SHADER_TARGET_SPIRV);
+	const auto* words = reinterpret_cast<const uint32_t*>(bytes.data());
+	std::vector<uint32_t> sets;
+	for (size_t at = 5; at < bytes.size() / 4; at += words[at] >> 16) {
+		const bool decorate = (words[at] & 0xFFFF) == 71;
+		if (decorate && words[at + 2] == 34) sets.push_back(words[at + 3]);
+	}
+	std::sort(sets.begin(), sets.end());
+	return sets;
+}
+
 }  // namespace
 
 TEST(ShaderBake, ProducesEveryVariant) {
@@ -83,7 +96,15 @@ void main() { values[constants.first + gl_GlobalInvocationID.x] += 1u; })";
 	expectRejected("test.vert", R"(#version 450
 layout(std430, binding = 0) buffer Values { vec4 values[]; };
 void main() { gl_Position = values[0]; })",
-			"storage buffers in compute");
+			"storage buffers and images in compute");
+}
+
+TEST(ShaderBake, ComputeMayWriteImages) {
+	const ShaderBinary binary = bakeShader("test.comp", R"(#version 450
+layout(local_size_x = 4) in;
+layout(binding = 5, rgba16f) uniform writeonly image3D grid;
+void main() { imageStore(grid, ivec3(gl_GlobalInvocationID), vec4(1.0)); })");
+	EXPECT_EQ(descriptorSets(binary), std::vector<uint32_t>{format::SHADER_SET_STORAGE});
 }
 
 TEST(ShaderBake, GlslEs300StripsBindingsAndUsesHighPrecision) {
@@ -157,16 +178,8 @@ void main() { color = view * tint * texture(environment, tint.xyz) * texture(sha
 	}
 	EXPECT_EQ(binary.fragmentOutputCount, 1u);
 
-	// The module itself must say the same: count its DescriptorSet values.
-	const auto& bytes = binary.variant(format::SHADER_TARGET_SPIRV);
-	const auto* words = reinterpret_cast<const uint32_t*>(bytes.data());
-	std::vector<uint32_t> sets;
-	for (size_t at = 5; at < bytes.size() / 4; at += words[at] >> 16) {
-		const bool decorate = (words[at] & 0xFFFF) == 71;
-		if (decorate && words[at + 2] == 34) sets.push_back(words[at + 3]);
-	}
-	std::sort(sets.begin(), sets.end());
-	EXPECT_EQ(sets, (std::vector<uint32_t>{0, 1, 2}));
+	// The module itself must say the same.
+	EXPECT_EQ(descriptorSets(binary), (std::vector<uint32_t>{0, 1, 2}));
 }
 
 TEST(ShaderBake, ReflectsVertexInputs) {

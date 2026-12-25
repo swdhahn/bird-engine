@@ -51,7 +51,7 @@ VKShadowPass::VKShadowPass(VKContext& context, ResourceManager& resources,
 
 void VKShadowPass::drawAtlas(VKCommands& commands, VKImage& atlas, ShadowAtlasKind kind,
 		const ShadowPlan& plan, const std::vector<std::vector<RenderItem>>& castersPerView,
-		const std::function<void(const ShadowView&)>& extraCasters) {
+		const std::function<void(size_t)>& extraCasters) {
 	const bool used = std::any_of(plan.views.begin(), plan.views.end(),
 			[kind](const ShadowView& view) { return view.atlas == kind; });
 	if (!used) return;
@@ -79,7 +79,7 @@ void VKShadowPass::drawAtlas(VKCommands& commands, VKImage& atlas, ShadowAtlasKi
 			}
 		}
 		if (extraCasters) {
-			extraCasters(view);
+			extraCasters(i);
 			m_programs.reset();
 		}
 	}
@@ -88,7 +88,7 @@ void VKShadowPass::drawAtlas(VKCommands& commands, VKImage& atlas, ShadowAtlasKi
 
 void VKShadowPass::execute(VKCommands& commands, const ShadowPlan& plan,
 		const std::vector<std::vector<RenderItem>>& castersPerView,
-		const std::function<void(const ShadowView&)>& extraCasters) {
+		const std::function<void(size_t)>& extraCasters) {
 	drawAtlas(commands, m_directionalAtlas, ShadowAtlasKind::Directional, plan, castersPerView,
 			extraCasters);
 	drawAtlas(commands, m_localAtlas, ShadowAtlasKind::Local, plan, castersPerView, extraCasters);

@@ -1,0 +1,20 @@
+#version 450
+
+// Volumetric fog, step 2: adds each column of the grid front to back.
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+#include "include/globals.glsl"
+#include "include/fog_integrate.glsl"
+
+layout(binding = 5, rgba16f) uniform writeonly image3D integrated;
+
+void main() {
+    ivec2 column = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(column, ivec2(pc.gridSize.xy)))) return;
+    float rayScale = rayScaleThrough(vec2(column) + 0.5);
+    vec4 sum = vec4(0.0, 0.0, 0.0, 1.0);
+    for (int slice = 0; slice < int(pc.gridSize.z); slice++) {
+        sum = advance(sum, column, float(slice), rayScale);
+        imageStore(integrated, ivec3(column, slice), sum);
+    }
+}

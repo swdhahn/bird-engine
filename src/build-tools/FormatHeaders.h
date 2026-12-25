@@ -108,7 +108,7 @@ enum ShaderDescriptorSet : uint8_t {
 	SHADER_SET_BLOCKS,			 // uniform blocks
 	SHADER_SET_ENGINE_TEXTURES,	 // samplers from SHADER_FIRST_ENGINE_SAMPLER up
 	SHADER_SET_LOCAL_TEXTURES,	 // samplers below it: material or pass inputs
-	SHADER_SET_STORAGE			 // storage buffers
+	SHADER_SET_STORAGE			 // storage buffers and images
 };
 /** Samplers from this binding on hold the same texture for a whole frame. */
 constexpr uint8_t SHADER_FIRST_ENGINE_SAMPLER = 5;
