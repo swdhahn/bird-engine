@@ -49,6 +49,8 @@ add_library(
   generic/FrustumCuller.cpp
   generic/GpuLayouts.h
   generic/RenderQueue.h
+  generic/DrawBatches.h
+  generic/DrawBatches.cpp
   generic/RenderQueue.cpp
   generic/FogFrame.h
   generic/FogFrame.cpp

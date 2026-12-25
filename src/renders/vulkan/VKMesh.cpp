@@ -104,34 +104,19 @@ void VKMesh::bindSharedIndices() {
 	m_indexBuffer.reset();
 }
 
-std::vector<VkVertexInputBindingDescription> meshVertexBindings(uint32_t streamMask) {
-	std::vector<VkVertexInputBindingDescription> bindings;
-	for (uint32_t location = 0; location < VKMesh::kStreamCount; location++) {
-		if (!(streamMask & (1u << location))) continue;
-		bindings.push_back({location, kStreams[location].stride, VK_VERTEX_INPUT_RATE_VERTEX});
-	}
-	return bindings;
-}
-
-std::vector<VkVertexInputAttributeDescription> meshVertexAttributes(uint32_t streamMask) {
-	std::vector<VkVertexInputAttributeDescription> attributes;
-	for (uint32_t location = 0; location < VKMesh::kStreamCount; location++) {
-		if (!(streamMask & (1u << location))) continue;
-		attributes.push_back({location, location, kStreams[location].format, 0});
-	}
-	return attributes;
-}
-
-const VKVertexLayout& meshVertexLayout(uint32_t streamMask) {
-	static const auto layouts = [] {
-		std::array<std::unique_ptr<VKVertexLayout>, 1u << VKMesh::kStreamCount> all;
-		for (uint32_t mask = 0; mask < all.size(); mask++) {
-			all[mask] = std::make_unique<VKVertexLayout>(
-					meshVertexBindings(mask), meshVertexAttributes(mask));
+VKMeshLayouts::VKMeshLayouts(const std::vector<VkVertexInputBindingDescription>& bindings,
+		const std::vector<VkVertexInputAttributeDescription>& attributes) {
+	for (uint32_t mask = 0; mask < m_layouts.size(); mask++) {
+		auto allBindings = bindings;
+		auto allAttributes = attributes;
+		for (uint32_t stream = 0; stream < VKMesh::kStreamCount; stream++) {
+			if (!(mask & (1u << stream))) continue;
+			allBindings.push_back({stream, kStreams[stream].stride, VK_VERTEX_INPUT_RATE_VERTEX});
+			allAttributes.push_back({stream, stream, kStreams[stream].format, 0});
 		}
-		return all;
-	}();
-	return *layouts[streamMask & (layouts.size() - 1)];
+		m_layouts[mask] = std::make_unique<VKVertexLayout>(
+				std::move(allBindings), std::move(allAttributes));
+	}
 }
 
 }  // namespace bird::vk

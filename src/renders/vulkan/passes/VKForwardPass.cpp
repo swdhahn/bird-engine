@@ -9,6 +9,8 @@ VKForwardPass::VKForwardPass(
 		VKContext& context, ResourceManager& resources, VKSkinningBlock& skinning)
 	: m_programs(resources.loadShader("assets/shaders/mesh.vert", "assets/shaders/forward.frag"),
 			  resources.loadShader(
+					  "assets/shaders/mesh_instanced.vert", "assets/shaders/forward.frag"),
+			  resources.loadShader(
 					  "assets/shaders/mesh_skinned.vert", "assets/shaders/forward.frag"),
 			  skinning, VKMeshPrograms::SurfaceOverride::Allow),
 	  m_particles(context, resources) {}

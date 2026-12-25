@@ -15,6 +15,8 @@ VKRenderState gBufferState() {
 VKGBufferPass::VKGBufferPass(ResourceManager& resources, VKSkinningBlock& skinning)
 	: m_programs(resources.loadShader("assets/shaders/mesh.vert", "assets/shaders/gbuffer.frag"),
 			  resources.loadShader(
+					  "assets/shaders/mesh_instanced.vert", "assets/shaders/gbuffer.frag"),
+			  resources.loadShader(
 					  "assets/shaders/mesh_skinned.vert", "assets/shaders/gbuffer.frag"),
 			  skinning, VKMeshPrograms::SurfaceOverride::Allow) {}
 

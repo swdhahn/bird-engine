@@ -96,6 +96,8 @@ void VKCommands::beginRendering(const VKRenderPass& pass) {
 		depth = describe(pass.depth,
 				pass.depthReadOnly ? pass.depth.image->sampledLayout()
 								   : VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+		// GPUs that render in tiles need not copy it back.
+		if (pass.depthReadOnly) depth.storeOp = VK_ATTACHMENT_STORE_OP_NONE_KHR;
 		m_formats.depth = pass.depth.image->format();
 	}
 

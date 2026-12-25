@@ -45,9 +45,29 @@ VKShadowPass::VKShadowPass(VKContext& context, ResourceManager& resources,
 	  m_localAtlas(context.device(), atlasDescription(context, settings.localAtlasSize)),
 	  m_programs(resources.loadShader(
 						 "assets/shaders/shadow_depth.vert", "assets/shaders/shadow_depth.frag"),
+			  resources.loadShader("assets/shaders/shadow_depth_instanced.vert",
+					  "assets/shaders/shadow_depth.frag"),
 			  resources.loadShader("assets/shaders/shadow_depth_skinned.vert",
 					  "assets/shaders/shadow_depth.frag"),
 			  skinning) {}
+
+void VKShadowPass::drawCasters(VKCommands& commands, const std::vector<RenderItem>& casters,
+		const Matrix4& viewProjection) {
+	m_batches.build(casters, DrawGrouping::ByMesh);
+	const VKSlice transforms = uploadTransforms(casters, m_batches);
+	for (const DrawBatch& batch : m_batches.batches()) {
+		const RenderItem& first = casters[m_batches.order()[batch.first]];
+		if (first.isSkinned()) {
+			const VKShader& program = m_programs.prepare(commands, first);
+			commands.pushConstants(ShadowPushConstants{first.model, viewProjection});
+			drawMesh(commands, program, *first.mesh);
+			continue;
+		}
+		const VKShader& program = m_programs.prepareInstanced(commands);
+		commands.pushConstants(viewProjection);
+		drawInstances(commands, program, *first.mesh, transforms, batch);
+	}
+}
 
 void VKShadowPass::drawAtlas(VKCommands& commands, VKImage& atlas, ShadowAtlasKind kind,
 		const ShadowPlan& plan, const std::vector<std::vector<RenderItem>>& castersPerView,
@@ -72,11 +92,7 @@ void VKShadowPass::drawAtlas(VKCommands& commands, VKImage& atlas, ShadowAtlasKi
 				view.tile.size, view.tile.size);
 		commands.setState(shadowCasterState());
 		if (i < castersPerView.size()) {
-			for (const RenderItem& caster : castersPerView[i]) {
-				const VKShader& program = m_programs.prepare(commands, caster);
-				commands.pushConstants(ShadowPushConstants{caster.model, view.viewProjection});
-				drawMesh(commands, program, *caster.mesh);
-			}
+			drawCasters(commands, castersPerView[i], view.viewProjection);
 		}
 		if (extraCasters) {
 			extraCasters(i);

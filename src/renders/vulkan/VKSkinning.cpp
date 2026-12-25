@@ -21,28 +21,41 @@ void VKSkinningBlock::bind(VKCommands& commands, const std::vector<Matrix3x4>& p
 	commands.bindBlock(UBO_BINDING_SKINNING, copy->second);
 }
 
-VKMeshPrograms::VKMeshPrograms(std::shared_ptr<Shader> rigid, std::shared_ptr<Shader> skinned,
-		VKSkinningBlock& skinning, SurfaceOverride surfaceOverride)
+VKMeshPrograms::VKMeshPrograms(std::shared_ptr<Shader> rigid, std::shared_ptr<Shader> instanced,
+		std::shared_ptr<Shader> skinned, VKSkinningBlock& skinning,
+		SurfaceOverride surfaceOverride)
 	: m_rigid(std::move(rigid)),
+	  m_instanced(std::move(instanced)),
 	  m_skinned(std::move(skinned)),
 	  m_skinning(skinning),
 	  m_surfaceOverride(surfaceOverride) {
-	if (!m_rigid || !m_skinned) {
-		throw std::invalid_argument("VKMeshPrograms: both programs required");
+	if (!m_rigid || !m_instanced || !m_skinned) {
+		throw std::invalid_argument("VKMeshPrograms: all three programs required");
 	}
 }
 
+const Shader* VKMeshPrograms::customProgram(const RenderItem& item) const {
+	if (m_surfaceOverride == SurfaceOverride::Ignore || item.material == nullptr) return nullptr;
+	return item.material->getSurfaceProgram(item.isSkinned());
+}
+
+void VKMeshPrograms::bind(VKCommands& commands, const VKShader& program) {
+	if (&program == m_bound) return;
+	commands.bindProgram(program);
+	m_bound = &program;
+}
+
+const VKShader& VKMeshPrograms::prepareInstanced(VKCommands& commands) {
+	const auto& program = static_cast<const VKShader&>(*m_instanced);
+	bind(commands, program);
+	return program;
+}
+
 const VKShader& VKMeshPrograms::prepare(VKCommands& commands, const RenderItem& item) {
-	const Shader* program = item.isSkinned() ? m_skinned.get() : m_rigid.get();
-	if (m_surfaceOverride == SurfaceOverride::Allow && item.material != nullptr) {
-		const Shader* custom = item.material->getSurfaceProgram(item.isSkinned());
-		if (custom) program = custom;
-	}
+	const Shader* program = customProgram(item);
+	if (!program) program = item.isSkinned() ? m_skinned.get() : m_rigid.get();
 	const auto& shader = static_cast<const VKShader&>(*program);
-	if (&shader != m_bound) {
-		commands.bindProgram(shader);
-		m_bound = &shader;
-	}
+	bind(commands, shader);
 	if (item.isSkinned()) m_skinning.bind(commands, *item.skinPalette);
 	return shader;
 }

@@ -36,33 +36,23 @@ const foliage::ShaderPaths kBakeShaders = {
 const foliage::ShaderPaths kTrampleShaders = {
 		"assets/shaders/passthrough.vert", "assets/shaders/foliage_trample.frag"};
 
-/** Layout of a mesh's streams with instances; one object per mask. */
-const VKVertexLayout& instancedLayout(uint32_t streamMask) {
-	static const auto layouts = [] {
-		std::array<std::unique_ptr<VKVertexLayout>, 1u << VKMesh::kStreamCount> all;
-		for (uint32_t mask = 0; mask < all.size(); mask++) {
-			auto bindings = meshVertexBindings(mask);
-			bindings.push_back(
-					{kInstanceBinding, kInstanceStride, VK_VERTEX_INPUT_RATE_INSTANCE});
-			// One offset for all instances of a draw.
-			bindings.push_back({kOffsetBinding, 0, VK_VERTEX_INPUT_RATE_VERTEX});
-			auto attributes = meshVertexAttributes(mask);
-			const uint32_t first = kFirstInstanceLocation;
-			attributes.push_back({first, kInstanceBinding, VK_FORMAT_R32G32B32_SFLOAT,
-					offsetof(FoliageInstanceGpu, position)});
-			attributes.push_back({first + 1, kInstanceBinding, VK_FORMAT_R16G16B16A16_SNORM,
-					offsetof(FoliageInstanceGpu, rotation)});
-			attributes.push_back({first + 2, kInstanceBinding, VK_FORMAT_R16G16_SFLOAT,
-					offsetof(FoliageInstanceGpu, scaleRank)});
-			attributes.push_back({first + 3, kInstanceBinding, VK_FORMAT_R8G8B8A8_UNORM,
-					offsetof(FoliageInstanceGpu, variation)});
-			attributes.push_back({kOffsetLocation, kOffsetBinding, VK_FORMAT_R32G32B32_SFLOAT, 0});
-			all[mask] = std::make_unique<VKVertexLayout>(
-					std::move(bindings), std::move(attributes));
-		}
-		return all;
-	}();
-	return *layouts[streamMask & (layouts.size() - 1)];
+/** Layouts of a mesh's streams with instances. */
+const VKMeshLayouts& instancedLayouts() {
+	constexpr uint32_t kFirst = kFirstInstanceLocation;
+	static const VKMeshLayouts layouts(
+			{{kInstanceBinding, kInstanceStride, VK_VERTEX_INPUT_RATE_INSTANCE},
+					// One offset for all instances of a draw.
+					{kOffsetBinding, 0, VK_VERTEX_INPUT_RATE_VERTEX}},
+			{{kFirst, kInstanceBinding, VK_FORMAT_R32G32B32_SFLOAT,
+					 offsetof(FoliageInstanceGpu, position)},
+					{kFirst + 1, kInstanceBinding, VK_FORMAT_R16G16B16A16_SNORM,
+							offsetof(FoliageInstanceGpu, rotation)},
+					{kFirst + 2, kInstanceBinding, VK_FORMAT_R16G16_SFLOAT,
+							offsetof(FoliageInstanceGpu, scaleRank)},
+					{kFirst + 3, kInstanceBinding, VK_FORMAT_R8G8B8A8_UNORM,
+							offsetof(FoliageInstanceGpu, variation)},
+					{kOffsetLocation, kOffsetBinding, VK_FORMAT_R32G32B32_SFLOAT, 0}});
+	return layouts;
 }
 
 }  // namespace
@@ -371,7 +361,7 @@ void VKFoliageRenderer::submitRun(VKCommands& commands, const View& view, const 
 		const VKShader& program, const Mesh& mesh, uint32_t meshIndex) const {
 	const auto& source = static_cast<const VKMesh&>(mesh);
 	const uint32_t streams = source.streamMask() & program.vertexInputMask();
-	commands.setVertexLayout(instancedLayout(streams));
+	commands.setVertexLayout(instancedLayouts()[streams]);
 	source.bind(commands, streams);
 	commands.bindVertexBuffer(
 			kOffsetBinding, run.system->offsetStream.buffer, run.system->offsetStream.offset);

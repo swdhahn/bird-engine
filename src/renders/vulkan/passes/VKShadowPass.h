@@ -4,6 +4,7 @@
 #include <functional>
 #include <vector>
 
+#include "../../generic/DrawBatches.h"
 #include "../../generic/RenderQueue.h"
 #include "../../generic/ShadowPlanner.h"
 #include "../VKContext.h"
@@ -46,11 +47,15 @@ class VKShadowPass {
 			const ShadowPlan& plan, const std::vector<std::vector<RenderItem>>& castersPerView,
 			const std::function<void(size_t)>& extraCasters);
 
+	void drawCasters(VKCommands& commands, const std::vector<RenderItem>& casters,
+			const Matrix4& viewProjection);
+
 	VKContext& m_context;
 	ShadowSettings m_settings;
 	VKImage m_directionalAtlas;
 	VKImage m_localAtlas;
 	VKMeshPrograms m_programs;
+	DrawBatches m_batches;
 };
 
 /** State shared by everything that draws into a shadow atlas. */

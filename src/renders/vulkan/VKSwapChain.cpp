@@ -6,7 +6,8 @@
 
 namespace bird::vk {
 
-VKSwapChain::VKSwapChain(std::shared_ptr<VKDevice> device, VkSurfaceKHR surface, NativeWindow window)
+VKSwapChain::VKSwapChain(
+		std::shared_ptr<VKDevice> device, VkSurfaceKHR surface, NativeWindow window)
 	: m_device(std::move(device)), m_surface(surface), m_window(window) {}
 
 VKSwapChain::~VKSwapChain() {

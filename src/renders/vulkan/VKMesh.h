@@ -1,6 +1,10 @@
 #ifndef BIRD_VK_MESH_H
 #define BIRD_VK_MESH_H
 
+#include <array>
+#include <memory>
+#include <vector>
+
 #include "../generic/Mesh.h"
 #include "VKBuffer.h"
 #include "VKCommands.h"
@@ -43,12 +47,21 @@ class VKMesh : public Mesh {
 	uint32_t m_streamMask = 0;
 };
 
-/** Layout of a mesh's streams; one object per mask. */
-const VKVertexLayout& meshVertexLayout(uint32_t streamMask);
+/**
+ * Layouts of a mesh's streams followed by the same further attributes: one
+ * object per combination of streams.
+ */
+class VKMeshLayouts {
+   public:
+	VKMeshLayouts(const std::vector<VkVertexInputBindingDescription>& bindings,
+			const std::vector<VkVertexInputAttributeDescription>& attributes);
+	const VKVertexLayout& operator[](uint32_t streamMask) const {
+		return *m_layouts[streamMask & (m_layouts.size() - 1)];
+	}
 
-/** The bindings and attributes meshVertexLayout() consists of, to extend. */
-std::vector<VkVertexInputBindingDescription> meshVertexBindings(uint32_t streamMask);
-std::vector<VkVertexInputAttributeDescription> meshVertexAttributes(uint32_t streamMask);
+   private:
+	std::array<std::unique_ptr<VKVertexLayout>, 1u << VKMesh::kStreamCount> m_layouts;
+};
 
 }  // namespace bird::vk
 
