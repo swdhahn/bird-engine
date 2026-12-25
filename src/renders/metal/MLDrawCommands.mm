@@ -16,7 +16,7 @@ void drawItem(const RenderItem& item, MLMeshPrograms& programs, MLRenderEncoder&
 	MLShader& program = programs.prepare(item);
 	const ObjectPushConstants object{item.model};
 	program.setPushConstants(&object, sizeof(object));
-	encoder.setProgram(program);
+	encoder.setProgram(program, !programs.mayDiscard(item));
 	encoder.draw(native(*item.mesh));
 }
 

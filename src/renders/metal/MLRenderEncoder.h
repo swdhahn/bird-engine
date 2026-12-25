@@ -74,7 +74,12 @@ class MLRenderEncoder {
 	/** Constant and slope-scaled depth offset; zeros turn it off. */
 	void setDepthBias(float constant, float slope);
 
-	void setProgram(MLShader& program);
+	/**
+	 * @param opaque Promises that the next draws discard no fragment, whatever
+	 *        the program could do. The GPU then skips fragments that later
+	 *        draws hide, which it cannot do for a program that may discard.
+	 */
+	void setProgram(MLShader& program, bool opaque = false);
 	MLShader& program() { return *m_program; }
 
 	/** Makes every location read (0, 0, 0, 1) until set again. */

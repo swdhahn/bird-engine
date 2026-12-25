@@ -9,6 +9,7 @@
 #include "MLApi.h"
 #include "MLBindings.h"
 #include "MLFrameArena.h"
+#include "MLGpuTimer.h"
 
 namespace bird::metal {
 
@@ -45,6 +46,7 @@ class MLContext {
 
 	id<MTLDevice> device() const { return m_device; }
 	MLBindingTable& bindings() { return m_bindings; }
+	MLGpuTimer& timer() { return *m_timer; }
 
 	/** Command buffer of the frame being recorded. */
 	id<MTLCommandBuffer> commandBuffer();
@@ -105,6 +107,7 @@ class MLContext {
 	};
 	std::array<FrameSlot, kFramesInFlight> m_slots;
 	uint32_t m_slot = 0;
+	std::unique_ptr<MLGpuTimer> m_timer;
 	bool m_open = false;
 	uint64_t m_frame = 1;
 	uint64_t m_submission = 1;

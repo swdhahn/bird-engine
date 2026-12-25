@@ -52,6 +52,7 @@ MLContext::MLContext() : m_completed(std::make_shared<std::atomic<uint64_t>>(0))
 		}
 		m_queue = [m_device newCommandQueue];
 		for (FrameSlot& slot : m_slots) slot.arena = std::make_unique<MLFrameArena>(m_device);
+		m_timer = std::make_unique<MLGpuTimer>(m_device, kFramesInFlight);
 		createFallbacks();
 	}
 }
@@ -106,6 +107,7 @@ void MLContext::open() {
 	if (m_open) return;
 	FrameSlot& slot = m_slots[m_slot];
 	[slot.last waitUntilCompleted];
+	m_timer->beginFrame(m_slot, slot.last);
 	slot.last = nil;
 	slot.arena->reset();
 	m_open = true;

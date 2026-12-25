@@ -57,4 +57,12 @@ MLShader& MLMeshPrograms::prepare(const RenderItem& item) {
 	return native(item.isSkinned() ? *m_skinned : *m_rigid);
 }
 
+bool MLMeshPrograms::mayDiscard(const RenderItem& item) const {
+	const Material* material = item.material;
+	if (material == nullptr) return false;
+	return material->getBlendMode() == BlendMode::Masked ||
+		   (m_surfaceOverride == SurfaceOverride::Allow &&
+				   item.material->getSurfaceProgram(item.isSkinned()) != nullptr);
+}
+
 }  // namespace bird::metal

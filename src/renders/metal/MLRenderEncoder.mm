@@ -118,7 +118,9 @@ MLPassBuilder& MLPassBuilder::depth(
 
 MLRenderEncoder::MLRenderEncoder(const MLPassBuilder& pass, const char* name) {
 	MTLRenderPassDescriptor* descriptor = pass.descriptor();
-	m_encoder = [MLContext::current().commandBuffer() renderCommandEncoderWithDescriptor:descriptor];
+	id<MTLCommandBuffer> commands = MLContext::current().commandBuffer();
+	MLContext::current().timer().time(descriptor, name);
+	m_encoder = [commands renderCommandEncoderWithDescriptor:descriptor];
 	if (m_encoder == nil) {
 		throw std::runtime_error(std::string("Metal refused the render pass ") + name);
 	}
@@ -187,9 +189,10 @@ void MLRenderEncoder::setDepthBias(float constant, float slope) {
 	[m_encoder setDepthBias:constant slopeScale:slope clamp:0.0f];
 }
 
-void MLRenderEncoder::setProgram(MLShader& program) {
-	if (m_program == &program) return;
+void MLRenderEncoder::setProgram(MLShader& program, bool opaque) {
+	if (m_program == &program && m_key.opaque == opaque) return;
 	m_program = &program;
+	m_key.opaque = opaque;
 	m_pipelineDirty = true;
 }
 

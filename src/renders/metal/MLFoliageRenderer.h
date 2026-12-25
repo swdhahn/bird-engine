@@ -141,7 +141,7 @@ class MLFoliageRenderer {
 	static constexpr size_t kMaxFreeBuffers = 16;
 	static constexpr uint32_t kBufferGranularity = 4096;
 	/** Views with fewer instances draw faster without the compute pass. */
-	static constexpr uint64_t kMinimumGpuCulledInstances = 10000;
+	static constexpr uint64_t kMinimumGpuCulledInstances = 4000;
 
 	ResourceManager& m_resources;
 	std::unordered_map<FoliageSystem*, SystemGpu> m_systems;

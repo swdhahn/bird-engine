@@ -49,15 +49,17 @@ format::ShaderStageKind stageKind(ShaderPipeline stage) {
 	}
 }
 
+/** How SPIRV-Cross spells GLSL's discard. */
+constexpr const char* kDiscard = "discard_fragment();";
+
 /** Compiles MSL, or returns the function made from the same source before. */
-id<MTLFunction> compileStage(const std::string& path, const ShaderBinary& binary) {
+id<MTLFunction> compileStage(const std::string& path, std::string source) {
 	struct Compiled {
 		std::string source;
 		id<MTLFunction> function;
 	};
 	static std::unordered_map<std::string, Compiled> cache;
 
-	std::string source = binary.variantText(format::SHADER_TARGET_MSL);
 	Compiled& cached = cache[path];
 	if (cached.function != nil && cached.source == source) return cached.function;
 
@@ -131,7 +133,7 @@ size_t MLPipelineKeyHash::operator()(const MLPipelineKey& key) const {
 	}
 	for (uint16_t color : key.colors) mix(color);
 	mix(key.depth);
-	mix(static_cast<uint64_t>(key.blend));
+	mix(static_cast<uint64_t>(key.blend) << 1 | (key.opaque ? 1 : 0));
 	return static_cast<size_t>(hash ^ hash >> 32);
 }
 
@@ -145,7 +147,11 @@ MLShader::MLShader(const Stages& stages) : m_pushConstantVersion(nextVersion()) 
 			}
 			m_name += (m_name.empty() ? "" : " + ") + path.substr(path.find_last_of('/') + 1);
 			m_pushConstantSize = std::max(m_pushConstantSize, binary.pushConstantSize);
-			id<MTLFunction> function = compileStage(path, binary);
+			const std::string source = binary.variantText(format::SHADER_TARGET_MSL);
+			id<MTLFunction> function = compileStage(path, source);
+			if (stage == FRAGMENT && source.find(kDiscard) != std::string::npos) {
+				m_discarding = {path, source};
+			}
 			if (stage == VERTEX) m_vertex = function;
 			if (stage == FRAGMENT) m_fragment = function;
 			if (stage == COMPUTE) {
@@ -197,6 +203,20 @@ MTLVertexDescriptor* MLShader::describeVertices(const MLVertexLayout& layout) co
 	return vertices;
 }
 
+id<MTLFunction> MLShader::fragmentFunction(const MLPipelineKey& key) {
+	const bool discards = !m_discarding.first.empty() && !key.opaque;
+	const bool writesColor = std::any_of(key.colors.begin(), key.colors.end(),
+			[](uint16_t format) { return format != MTLPixelFormatInvalid; });
+	if (discards) return m_fragment;
+	if (!writesColor) return nil;  // the rasterizer writes depth by itself
+	if (m_discarding.first.empty()) return m_fragment;
+	std::string source = m_discarding.second;
+	for (size_t at = source.find(kDiscard); at != std::string::npos; at = source.find(kDiscard, at)) {
+		source.replace(at, std::strlen(kDiscard), ";");
+	}
+	return compileStage(m_discarding.first + " (opaque)", std::move(source));
+}
+
 const MLPipelineState& MLShader::pipeline(const MLPipelineKey& key) {
 	const auto found = m_pipelines.find(key);
 	if (found != m_pipelines.end()) return found->second;
@@ -205,7 +225,7 @@ const MLPipelineState& MLShader::pipeline(const MLPipelineKey& key) {
 		MTLRenderPipelineDescriptor* description = [MTLRenderPipelineDescriptor new];
 		description.label = @(m_name.c_str());
 		description.vertexFunction = m_vertex;
-		description.fragmentFunction = m_fragment;
+		description.fragmentFunction = fragmentFunction(key);
 		if (m_streamMask != 0) description.vertexDescriptor = describeVertices(key.vertices);
 		for (uint32_t i = 0; i < MLPipelineKey::kColorTargets; i++) {
 			if (key.colors[i] == MTLPixelFormatInvalid) continue;
@@ -252,6 +272,7 @@ void MLShader::swapFrom(Shader& other) {
 	std::swap(m_name, metal->m_name);
 	std::swap(m_vertex, metal->m_vertex);
 	std::swap(m_fragment, metal->m_fragment);
+	std::swap(m_discarding, metal->m_discarding);
 	std::swap(m_compute, metal->m_compute);
 	std::swap(m_pipelines, metal->m_pipelines);
 	std::swap(m_integerStreams, metal->m_integerStreams);

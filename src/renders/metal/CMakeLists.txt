@@ -23,6 +23,8 @@ add_library(
   MLFrameArena.mm
   MLFrameCapture.h
   MLFrameCapture.mm
+  MLGpuTimer.h
+  MLGpuTimer.mm
   MLIBLEnvironment.h
   MLIBLEnvironment.mm
   MLMesh.h

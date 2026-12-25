@@ -54,6 +54,11 @@ class MLMeshPrograms {
 
 	/** Makes the item's palette current; @return the program it needs. */
 	MLShader& prepare(const RenderItem& item);
+	/**
+	 * Whether an item's fragments may be discarded: those of masked
+	 * materials, and those of custom surfaces, which decide for themselves.
+	 */
+	bool mayDiscard(const RenderItem& item) const;
 
    private:
 	std::shared_ptr<Shader> m_rigid;

@@ -38,10 +38,12 @@ struct MLPipelineKey {
 	std::array<uint16_t, kColorTargets> colors{};
 	uint16_t depth = MTLPixelFormatInvalid;
 	MLBlend blend = MLBlend::None;
+	/** Leaves discards out of the fragment stage; see MLRenderEncoder::setProgram(). */
+	bool opaque = false;
 
 	bool operator==(const MLPipelineKey& other) const {
 		return vertices == other.vertices && colors == other.colors && depth == other.depth &&
-			   blend == other.blend;
+			   blend == other.blend && opaque == other.opaque;
 	}
 };
 
@@ -112,11 +114,15 @@ class MLShader : public Shader {
 	uint64_t pushConstantVersion() const { return m_pushConstantVersion; }
 
    private:
+	/** The fragment stage for a combination; nil when it would do nothing. */
+	id<MTLFunction> fragmentFunction(const MLPipelineKey& key);
 	MTLVertexDescriptor* describeVertices(const MLVertexLayout& layout) const;
 
 	std::string m_name;
 	id<MTLFunction> m_vertex = nil;
 	id<MTLFunction> m_fragment = nil;
+	/** Path and source of a fragment stage that may discard, else empty. */
+	std::pair<std::string, std::string> m_discarding;
 	id<MTLComputePipelineState> m_compute = nil;
 	std::unordered_map<MLPipelineKey, MLPipelineState, MLPipelineKeyHash> m_pipelines;
 	uint32_t m_integerStreams = 0;
