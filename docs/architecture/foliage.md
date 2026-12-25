@@ -2,7 +2,7 @@
 
 Foliage draws grass, flowers, bushes and trees in the millions with instancing. A `FoliageSystem` on a `Scene` owns prototypes and their instances, culls them per chunk for the camera and every shadow view, thins them smoothly with distance, cross-fades levels of detail into baked impostors, sways them in the wind, and gives solid plants collision.
 
-Everything runs on OpenGL 4.1, OpenGL ES 3.0 and WebGL 2. On OpenGL 4.6 a compute shader additionally culls single instances (see Culling).
+Everything runs on OpenGL 4.1, OpenGL ES 3.0 and WebGL 2. On OpenGL 4.6 and Metal a compute shader additionally culls single instances (see Culling).
 
 ---
 
@@ -52,7 +52,7 @@ Culling is hierarchical and CPU-side: coarse cells of 8 x 8 chunks, then chunks,
 
 Shadow views reuse the main camera's position for density and level choice, so shadows match what the camera sees; they stop at `setShadowDistance` and draw `setShadowLodBias` levels cheaper. Grass usually disables shadows.
 
-On OpenGL 4.6 (`GLCapabilities::gpuCulling`) the chunk lists then pass through `foliage_cull.comp`: every instance is tested against its density, its band and the frustum, survivors are compacted, and one indirect draw per sub-mesh replaces the chunk draws of a run. Views of fewer than 10000 instances skip this pass, whose fixed cost would exceed its savings. `BIRD_GL_CAPS_DISABLE=gpuCulling` selects the portable path; both show the same plants (`tests/FoliageGpuCullingTest.cpp`). Instance and triangle counters then report the chunks' totals, an upper bound.
+On OpenGL 4.6 (`GLCapabilities::gpuCulling`) the chunk lists then pass through `foliage_cull.comp`: every instance is tested against its density, its band and the frustum, survivors are compacted, and one indirect draw per sub-mesh replaces the chunk draws of a run. Views of fewer than 10000 instances skip this pass, whose fixed cost would exceed its savings. `BIRD_GL_CAPS_DISABLE=gpuCulling` selects the portable path; both show the same plants (`tests/FoliageGpuCullingTest.cpp`). The Metal backend does the same from 4000 instances on (`MLFoliageCuller`, `tests/MLFoliageCullingTest.mm`). Instance and triangle counters then report the chunks' totals, an upper bound.
 
 Counters land in `CullingStats` and `FrameStats` (`foliageChunkDraws`, `foliageInstances`, `foliageImpostors`).
 
