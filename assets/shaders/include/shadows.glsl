@@ -26,6 +26,10 @@ float filterShadow(bool directional, int index, vec3 tileCoord, float texel) {
     vec2 lo = rect.xy + vec2(texel * 1.5);
     vec2 hi = rect.xy + rect.zw - vec2(texel * 1.5);
     vec2 center = rect.xy + tileCoord.xy * rect.zw;
+    if (shadowInfo.w > 0.5) {
+        vec3 c1 = vec3(clamp(center, lo, hi), tileCoord.z);
+        return directional ? texture(directionalShadowAtlas, c1) : texture(localShadowAtlas, c1);
+    }
     float lit = 0.0;
     for (int x = -1; x <= 1; x++) {
         for (int y = -1; y <= 1; y++) {

@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "ShadowMath.h"
+#include <cstdlib>
 
 namespace bird {
 
@@ -45,18 +46,24 @@ void planDirectional(std::vector<LightSnapshot>& lights,
 	ShadowAtlas atlas(settings.directionalAtlasSize, cascadeTile);
 
 	sun->shadowMatrixBase = static_cast<int32_t>(nextSlot);
-	for (uint32_t c = 0; c < shadow::CASCADE_COUNT; c++) {
+	const char* ec = std::getenv("BIRD_EXP_CASCADES");
+	const uint32_t cascadeCount = ec ? std::clamp<uint32_t>(std::atoi(ec), 1, shadow::CASCADE_COUNT) : shadow::CASCADE_COUNT;
+	const std::vector<float> splitsN = shadow::computeCascadeSplits(
+		camera.nearPlane, camera.shadowDistance, cascadeCount,
+		settings.cascadeLambda);
+	for (uint32_t c = 0; c < cascadeCount; c++) {
 		const auto tile = atlas.allocate(cascadeTile);
 		const shadow::CascadeProjection cascade = shadow::fitCascade(
-			camera.inverseView, camera.fovY, camera.aspect, splits[c],
-			splits[c + 1], sun->direction, cascadeTile,
+			camera.inverseView, camera.fovY, camera.aspect, splitsN[c],
+			splitsN[c + 1], sun->direction, cascadeTile,
 			settings.cascadePullback);
 		appendView(plan, nextSlot, ShadowAtlasKind::Directional, *tile,
 				   settings.directionalAtlasSize, cascade.viewProjection,
 				   cascade.texelWorldSize, ORTHOGRAPHIC);
-		plan.gpuData.cascadeSplits[c] = splits[c + 1];
+		plan.gpuData.cascadeSplits[c] = splitsN[c + 1];
 	}
-	plan.gpuData.shadowInfo.x = static_cast<float>(shadow::CASCADE_COUNT);
+	(void)splits;
+	plan.gpuData.shadowInfo.x = static_cast<float>(cascadeCount);
 }
 
 void planLocal(std::vector<LightSnapshot>& lights,
@@ -137,7 +144,7 @@ ShadowPlan planShadows(std::vector<LightSnapshot>& lights,
 	for (LightSnapshot& light : lights) light.shadowMatrixBase = -1;
 	plan.gpuData.shadowInfo =
 		Vector4(0.0f, 1.0f / settings.directionalAtlasSize,
-				1.0f / settings.localAtlasSize, 0.0f);
+				1.0f / settings.localAtlasSize, std::getenv("BIRD_EXP_PCF1") ? 1.0f : 0.0f);
 
 	uint32_t nextSlot = 0;
 	planDirectional(lights, camera, settings, plan, nextSlot);

@@ -71,7 +71,9 @@ void GLPipeline::init() {
 						.build();
 
 	m_skinning = std::make_unique<GLSkinningBlock>();
-	m_shadowPass = std::make_unique<GLShadowPass>(resources, ShadowSettings{},
+	ShadowSettings expShadow{};
+	if (const char* t = std::getenv("BIRD_EXP_ATLAS")) expShadow.directionalAtlasSize = std::atoi(t);
+	m_shadowPass = std::make_unique<GLShadowPass>(resources, expShadow,
 												  *m_skinning);
 	m_gBufferPass = std::make_unique<GLGBufferPass>(resources, *m_skinning);
 	m_foliage = std::make_unique<GLFoliageRenderer>(resources);
@@ -87,9 +89,13 @@ void GLPipeline::init() {
 }
 
 void GLPipeline::updateRenderTargets() {
-	const render_scale::TargetSize size = render_scale::targetSize(
-		WINDOW_WIDTH, WINDOW_HEIGHT,
-		m_camera->getWorldEnvironment().renderScale, m_maxTextureSize);
+	const WorldEnvironment& env = m_camera->getWorldEnvironment();
+	const render_scale::TargetSize size =
+		env.renderHeight > 0
+			? render_scale::targetSizeForHeight(WINDOW_WIDTH, WINDOW_HEIGHT,
+												env.renderHeight, m_maxTextureSize)
+			: render_scale::targetSize(WINDOW_WIDTH, WINDOW_HEIGHT,
+									   env.renderScale, m_maxTextureSize);
 	if (m_targets && size == render_scale::TargetSize{m_targets->width(),
 													  m_targets->height()}) {
 		return;
@@ -201,8 +207,14 @@ void GLPipeline::renderWorld() {
 							m_state, m_frustumCuller.mutableStats());
 
 	frame_stats::setCategory(DrawCategory::Shadow);
-	m_shadowPass->execute(shadowPlan, m_shadowCasters, m_state,
-						  drawFoliage ? std::function<void(const ShadowView&)>(
+	static const bool expNoFoliage = std::getenv("BIRD_EXP_NOFOLIAGE") != nullptr;
+	static const bool expNoMesh = std::getenv("BIRD_EXP_NOMESH") != nullptr;
+	static const bool expNoRender = std::getenv("BIRD_EXP_NORENDER") != nullptr;
+	if (expNoMesh) for (auto& c : m_shadowCasters) c.clear();
+	ShadowPlan uploadOnly = shadowPlan;
+	if (expNoRender) uploadOnly.views.clear();
+	m_shadowPass->execute(expNoRender ? uploadOnly : shadowPlan, m_shadowCasters, m_state,
+						  (drawFoliage && !expNoFoliage) ? std::function<void(const ShadowView&)>(
 											[this](const ShadowView& view) {
 												m_foliage->drawShadowView(view, m_state);
 											})
