@@ -3,6 +3,9 @@
 #include "generic/GraphicsBackend.h"
 #include "generic/HostBackend.h"
 #include "opengl/GLBackend.h"
+#if defined(BIRD_METAL)
+#include "metal/MLBackend.h"
+#endif
 
 namespace bird {
 
@@ -17,6 +20,12 @@ GraphicsBackend& graphicsBackend(GraphicsPipelineType type) {
 			static gl::GLBackend openGL;
 			return openGL;
 		}
+#if defined(BIRD_METAL)
+		case GRAPHICS_PIPELINE_METAL: {
+			static metal::MLBackend metal;
+			return metal;
+		}
+#endif
 		default:
 			throw std::runtime_error("This build does not contain the requested graphics backend.");
 	}

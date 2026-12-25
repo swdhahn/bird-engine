@@ -14,7 +14,7 @@ constexpr const char* kKnownServersFile = "known_servers.txt";
 
 const char* LaunchOptions::usage() {
 	return "Usage: Bird <app_library | script.dart | script.dill> [resource_directory] "
-		   "[--renderer opengl|vulkan] "
+		   "[--renderer opengl|vulkan|metal] "
 		   "[--server settings.json | --connect host[:port] [--name player] [--game-id id] "
 		   "[--fingerprint key] [--temporary-identity] [--ask-password | --password-file file] | "
 		   "--replay recording] [--record recording]\n"
