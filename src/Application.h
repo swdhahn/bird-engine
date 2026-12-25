@@ -20,7 +20,7 @@
 #include "physics/PhysicsServer.h"
 #include "physics/PhysicsWorld.h"
 #include "renders/GraphicsPipeline.h"
-#include "renders/opengl/GLPipeline.h"
+#include "renders/GraphicsPipeline.h"
 #include "scene/components/ProcessScript.h"
 #include "scene/components/Script.h"
 #include "util/Input.h"
@@ -254,7 +254,7 @@ class Application {
 
 	_own<ApplicationConfig> m_config;
 	std::atomic<bool> m_quitRequested{false};
-	GraphicsPipeline* m_graphicsPipeline = nullptr;	 // null when headless
+	_own<GraphicsPipeline> m_graphicsPipeline;	// null when headless
 	UIManager* m_uiManager = nullptr;				 // null when headless
 	_own<NetworkSystem> m_networkSystem;
 	_own<LocalPlaytest> m_playtest;

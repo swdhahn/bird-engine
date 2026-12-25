@@ -62,6 +62,9 @@ class GraphicsPipeline {
 	 */
 	virtual void renderRootScene(Scene* scene) = 0;
 
+	/** Shows the frame that renderRootScene() drew. */
+	virtual void present();
+
 	/** Returns human-readable backend name (e.g. "OpenGL", "Vulkan"). */
 	virtual std::string getName() const = 0;
 
@@ -184,6 +187,9 @@ class GraphicsPipeline {
    protected:
 	/** Backends free a removed foliage system's GPU resources here. */
 	virtual void onFoliageSystemRemoved(FoliageSystem* foliage) { (void)foliage; }
+
+	/** Frees what initializeGraphicSpecifics() created; call before the device goes. */
+	void releaseGraphicSpecifics();
 
 	/** Copies this frame's counters into the published snapshot. */
 	void publishFrameStats();

@@ -6,6 +6,7 @@
 
 #include "network/session/NetSession.h"
 #include "network/session/ServerSettings.h"
+#include "renders/GraphicsConstants.h"
 
 namespace bird {
 
@@ -16,6 +17,8 @@ struct ApplicationConfig {
 	 * pipeline, camera, and UI manager are then null.
 	 */
 	bool headless = false;
+	/** Graphics API to draw with; ignored when headless. */
+	GraphicsPipelineType renderer = GRAPHICS_PIPELINE_OPENGL;
 	/** Hosts this session from the start. Excludes `join`. */
 	std::optional<ServerSettings> server;
 	/** Joins this session from the start. Excludes `server`. */

@@ -14,6 +14,7 @@ constexpr const char* kKnownServersFile = "known_servers.txt";
 
 const char* LaunchOptions::usage() {
 	return "Usage: Bird <app_library | script.dart | script.dill> [resource_directory] "
+		   "[--renderer opengl|vulkan] "
 		   "[--server settings.json | --connect host[:port] [--name player] [--game-id id] "
 		   "[--fingerprint key] [--temporary-identity] [--ask-password | --password-file file] | "
 		   "--replay recording] [--record recording]\n"
@@ -45,7 +46,7 @@ LaunchOptions LaunchOptions::parse(const std::vector<std::string>& arguments) {
 						   argument == "--name" || argument == "--game-id" ||
 						   argument == "--password-file" || argument == "--fingerprint" ||
 						   argument == "--record" || argument == "--replay" ||
-						   argument == "--directory";
+						   argument == "--directory" || argument == "--renderer";
 		if (!known) throw std::invalid_argument("unknown option " + argument);
 		if (index + 1 == arguments.size() || arguments[index + 1].empty()) {
 			throw std::invalid_argument(argument + " needs a value");
@@ -60,6 +61,8 @@ LaunchOptions LaunchOptions::parse(const std::vector<std::string>& arguments) {
 			connect = true;
 		} else if (argument == "--password-file") {
 			options.passwordFile = value;
+		} else if (argument == "--renderer") {
+			options.renderer = graphicsPipelineFromName(value);
 		} else if (argument == "--record") {
 			options.recordingFile = value;
 		} else if (argument == "--replay") {

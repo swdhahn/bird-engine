@@ -6,7 +6,7 @@
 
 #include <stdexcept>
 
-#include "GLShader.h"
+#include "GraphicsBackend.h"
 
 namespace bird {
 
@@ -22,14 +22,7 @@ std::shared_ptr<Shader> ShaderBuilder::build() const {
 	if (m_shaderFiles.empty()) {
 		throw std::logic_error("ShaderBuilder: no shader stage attached.");
 	}
-	switch (CURRENT_GRAPHICS_PIPELINE) {
-		case GRAPHICS_PIPELINE_OPENGL:
-			return std::make_shared<gl::GLShader>(m_shaderFiles);
-		default:
-			throw std::runtime_error(
-				"ShaderBuilder: the active graphics pipeline lacks shader "
-				"support.");
-	}
+	return activeGraphicsBackend().createShader(m_shaderFiles);
 }
 
 ShaderBuilder& ShaderBuilder::attachShaderFile(

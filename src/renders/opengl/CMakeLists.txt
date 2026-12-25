@@ -2,6 +2,8 @@ add_library(
   opengl-renderer OBJECT
   GLApi.h
   GLApi.cpp
+  GLBackend.h
+  GLBackend.cpp
   GLCapabilities.h
   GLCapabilities.cpp
   GLPipeline.cpp

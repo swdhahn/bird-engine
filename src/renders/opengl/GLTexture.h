@@ -21,6 +21,9 @@ class GLTexture : public Texture {
 			  TextureFormat format, uint32_t textureID);
 	~GLTexture() override;
 
+	/** Allocates and uploads a texture on the current context. */
+	static std::shared_ptr<GLTexture> create(TextureDescription description);
+
 	/** Binds this texture to the active OpenGL texture target. */
 	void bind();
 

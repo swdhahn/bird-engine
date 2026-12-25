@@ -2,6 +2,7 @@ add_library(
   renders OBJECT
   GraphicsPipeline.cpp
   GraphicsPipeline.h
+  GraphicsBackends.cpp
   Window.cpp
   Window.h
   GraphicsConstants.h
@@ -14,6 +15,12 @@ add_library(
   generic/Buffer.h
   generic/RawBuffer.h
   generic/HostRawBuffer.h
+  generic/GraphicsBackend.cpp
+  generic/GraphicsBackend.h
+  generic/HostBackend.cpp
+  generic/HostBackend.h
+  generic/PixelFormats.cpp
+  generic/PixelFormats.h
   generic/HostMesh.h
   generic/HostTexture.h
   generic/FrameStats.h
@@ -52,24 +59,16 @@ add_library(
   generic/MeshArrays.cpp
   generic/MeshArrays.h)
 
-# add_subdirectory(vulkan)
-
 add_subdirectory(opengl)
 
 target_link_libraries(opengl-renderer PRIVATE glm ${BIRD_GL_LIBRARIES})
-# target_link_libraries(vulkan-renderer PRIVATE glm VOLK::volk)
 target_link_libraries(
   renders
   PRIVATE 
       glm ${BIRD_GL_LIBRARIES} opengl-renderer
 )
 
-    
-    #$<TARGET_OBJECTS:opengl-renderer> # $<TARGET_OBJECTS:vulkan-renderer> vulkan-renderer
-    #PUBLIC libglew_static VOLK::volk)
-
-
-target_include_directories(renders PRIVATE opengl) # vulkan)
+target_include_directories(renders PRIVATE opengl)
 set_target_properties(renders PROPERTIES POSITION_INDEPENDENT_CODE TRUE)
 
 if(MSVC)

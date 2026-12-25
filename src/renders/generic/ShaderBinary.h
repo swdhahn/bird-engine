@@ -17,11 +17,15 @@ class ShaderBinaryError : public std::runtime_error {
 	using std::runtime_error::runtime_error;
 };
 
-/** A uniform block or sampler, with the binding the shader expects. */
+/** A uniform block, sampler or storage buffer and where the shader expects it. */
 struct ShaderResource {
 	format::ShaderResourceKind kind;
 	uint32_t binding;
 	std::string name;  // block name or sampler name in the GLSL variants
+	/** Descriptor set in the SPIR-V variant; the binding is the same. */
+	format::ShaderDescriptorSet set = format::SHADER_SET_BLOCKS;
+	format::ShaderSamplerType samplerType = format::SHADER_SAMPLER_NONE;
+	uint32_t blockSize = 0;	 // bytes of a uniform block, else 0
 };
 
 /** One push-constant member as it appears in the GLSL variants. */
@@ -29,6 +33,12 @@ struct PushConstantMember {
 	std::string name;  // e.g. "pc.model"
 	uint32_t offset;   // std430 byte offset within the block
 	format::PushConstantType type;
+};
+
+/** One attribute a vertex stage reads. */
+struct ShaderVertexInput {
+	uint32_t location;
+	format::PushConstantType type;	// scalar or vector
 };
 
 /** A file pulled in through #include, as it was when baked. */
@@ -48,6 +58,10 @@ struct ShaderBinary {
 	std::vector<ShaderResource> resources;
 	uint32_t pushConstantSize = 0;
 	std::vector<PushConstantMember> pushConstants;
+	/** Attributes of a vertex stage by ascending location. */
+	std::vector<ShaderVertexInput> vertexInputs;
+	/** Color attachments a fragment stage writes. */
+	uint32_t fragmentOutputCount = 0;
 	std::vector<ShaderDependency> dependencies;
 
 	/**

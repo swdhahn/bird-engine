@@ -1,5 +1,6 @@
 #include "ShaderBaker.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -127,16 +128,14 @@ class TrackingIncluder : public shaderc::CompileOptions::IncluderInterface {
 };
 
 Words compileToSpirv(const std::string& path, const std::string& source,
-					 shaderc_shader_kind kind,
+					 shaderc_shader_kind kind, shaderc_optimization_level optimization,
 					 std::vector<ShaderDependency>& dependencies) {
 	shaderc::Compiler compiler;
 	shaderc::CompileOptions options;
 	options.SetIncluder(std::make_unique<TrackingIncluder>(dependencies));
 	options.SetTargetEnvironment(shaderc_target_env_vulkan,
 								 shaderc_env_version_vulkan_1_0);
-	// No optimization: names must survive for reflection, and drivers
-	// optimize anyway.
-	options.SetOptimizationLevel(shaderc_optimization_level_zero);
+	options.SetOptimizationLevel(optimization);
 	const auto result =
 		compiler.CompileGlslToSpv(source, kind, path.c_str(), options);
 	if (result.GetCompilationStatus() != shaderc_compilation_status_success) {
@@ -156,6 +155,75 @@ void validateSpirv(const std::string& path, const Words& words) {
 	if (!tools.Validate(words)) {
 		fail(path, "SPIR-V validation failed:\n" + messages);
 	}
+}
+
+/**
+ * Wraps main() of a vertex stage so that it maps OpenGL's clip depth, which
+ * the engine's matrices produce, to Vulkan's.
+ */
+std::string withVulkanClipDepth(const std::string& source) {
+	const size_t version = source.find("#version");
+	const size_t lineEnd = version == std::string::npos ? version : source.find('\n', version);
+	if (lineEnd == std::string::npos) return source;
+	return source.substr(0, lineEnd + 1) + "#define main bird_main\n" +
+		   source.substr(lineEnd + 1) +
+		   "\n#undef main\n"
+		   "void main() {\n"
+		   "    bird_main();\n"
+		   "    gl_Position.z = 0.5 * (gl_Position.z + gl_Position.w);\n"
+		   "}\n";
+}
+
+format::ShaderDescriptorSet descriptorSetOf(format::ShaderResourceKind kind, uint32_t binding) {
+	switch (kind) {
+		case format::SHADER_RESOURCE_UNIFORM_BUFFER:
+			return format::SHADER_SET_BLOCKS;
+		case format::SHADER_RESOURCE_STORAGE_BUFFER:
+			return format::SHADER_SET_STORAGE;
+		default:
+			return binding < format::SHADER_FIRST_ENGINE_SAMPLER
+						   ? format::SHADER_SET_LOCAL_TEXTURES
+						   : format::SHADER_SET_ENGINE_TEXTURES;
+	}
+}
+
+/** Moves every resource of a module to its descriptorSetOf(). O(words). */
+void assignDescriptorSets(Words& words) {
+	std::unordered_map<uint32_t, uint32_t> sets;
+	{
+		const spirv_cross::Compiler compiler(words);
+		const auto resources = compiler.get_shader_resources();
+		const auto assign = [&](const auto& list, format::ShaderResourceKind kind) {
+			for (const auto& resource : list) {
+				sets[resource.id] = descriptorSetOf(
+						kind, compiler.get_decoration(resource.id, spv::DecorationBinding));
+			}
+		};
+		assign(resources.uniform_buffers, format::SHADER_RESOURCE_UNIFORM_BUFFER);
+		assign(resources.sampled_images, format::SHADER_RESOURCE_SAMPLER);
+		assign(resources.storage_buffers, format::SHADER_RESOURCE_STORAGE_BUFFER);
+	}
+	constexpr size_t kHeaderWords = 5;
+	for (size_t at = kHeaderWords; at < words.size(); at += words[at] >> 16) {
+		// OpDecorate %target DescriptorSet <set>
+		if ((words[at] & 0xFFFF) != spv::OpDecorate ||
+				words[at + 2] != spv::DecorationDescriptorSet) {
+			continue;
+		}
+		const auto found = sets.find(words[at + 1]);
+		if (found != sets.end()) words[at + 3] = found->second;
+	}
+}
+
+/** Compiles the variant the Vulkan backend runs; see FormatHeaders.h. */
+Words compileForVulkan(const std::string& path, const std::string& source, const StageInfo& info) {
+	std::vector<ShaderDependency> alreadyRecorded;
+	Words words = compileToSpirv(path,
+			info.stage == format::SHADER_STAGE_VERTEX ? withVulkanClipDepth(source) : source,
+			info.kind, shaderc_optimization_level_performance, alreadyRecorded);
+	assignDescriptorSets(words);
+	validateSpirv(path, words);
+	return words;
 }
 
 /** One GLSL dialect emitted for the OpenGL family of backends. */
@@ -243,6 +311,20 @@ void requireLocations(const std::string& path,
 	}
 }
 
+format::ShaderSamplerType samplerTypeOf(const spirv_cross::SPIRType& type) {
+	if (type.image.arrayed || type.image.ms) return format::SHADER_SAMPLER_OTHER;
+	switch (type.image.dim) {
+		case spv::Dim2D:
+			return type.image.depth ? format::SHADER_SAMPLER_2D_SHADOW : format::SHADER_SAMPLER_2D;
+		case spv::Dim3D:
+			return format::SHADER_SAMPLER_3D;
+		case spv::DimCube:
+			return type.image.depth ? format::SHADER_SAMPLER_OTHER : format::SHADER_SAMPLER_CUBE;
+		default:
+			return format::SHADER_SAMPLER_OTHER;
+	}
+}
+
 format::PushConstantType pushConstantTypeOf(const std::string& path,
 											const std::string& name,
 											const spirv_cross::SPIRType& type,
@@ -287,8 +369,12 @@ struct Reflection {
 		spirv_cross::TypeID typeId;
 		format::ShaderResourceKind kind;
 		uint32_t binding;
+		format::ShaderSamplerType samplerType;
+		uint32_t blockSize;
 	};
 	std::vector<Bound> bound;
+	std::vector<ShaderVertexInput> vertexInputs;
+	uint32_t fragmentOutputCount = 0;
 	bool hasPushConstants = false;
 	spirv_cross::ID pushConstantId = 0;
 	spirv_cross::TypeID pushConstantTypeId = 0;
@@ -312,23 +398,41 @@ Reflection reflect(const std::string& path, const Words& words,
 				"supported (and storage buffers in compute shaders)");
 	}
 	for (const auto& buffer : resources.storage_buffers) {
-		requireBinding(path, compiler, buffer);
+		reflection.bound.push_back({buffer.id, buffer.base_type_id,
+									format::SHADER_RESOURCE_STORAGE_BUFFER,
+									requireBinding(path, compiler, buffer),
+									format::SHADER_SAMPLER_NONE, 0});
 	}
 	for (const auto& ubo : resources.uniform_buffers) {
 		reflection.bound.push_back({ubo.id, ubo.base_type_id,
 									format::SHADER_RESOURCE_UNIFORM_BUFFER,
-									requireBinding(path, compiler, ubo)});
+									requireBinding(path, compiler, ubo),
+									format::SHADER_SAMPLER_NONE,
+									static_cast<uint32_t>(compiler.get_declared_struct_size(
+											compiler.get_type(ubo.base_type_id)))});
 	}
 	for (const auto& sampler : resources.sampled_images) {
 		reflection.bound.push_back({sampler.id, sampler.base_type_id,
 									format::SHADER_RESOURCE_SAMPLER,
-									requireBinding(path, compiler, sampler)});
+									requireBinding(path, compiler, sampler),
+									samplerTypeOf(compiler.get_type(sampler.base_type_id)), 0});
 	}
 	if (stage != format::SHADER_STAGE_VERTEX) {
 		requireLocations(path, compiler, resources.stage_inputs);
+	} else {
+		for (const auto& input : resources.stage_inputs) {
+			reflection.vertexInputs.push_back(
+					{compiler.get_decoration(input.id, spv::DecorationLocation),
+							pushConstantTypeOf(
+									path, input.name, compiler.get_type(input.type_id), 0)});
+		}
+		std::sort(reflection.vertexInputs.begin(), reflection.vertexInputs.end(),
+				[](const auto& a, const auto& b) { return a.location < b.location; });
 	}
 	if (stage != format::SHADER_STAGE_FRAGMENT) {
 		requireLocations(path, compiler, resources.stage_outputs);
+	} else {
+		reflection.fragmentOutputCount = static_cast<uint32_t>(resources.stage_outputs.size());
 	}
 
 	if (resources.push_constant_buffers.size() > 1) {
@@ -442,7 +546,9 @@ format::ShaderStageKind stageFromPath(const std::string& path) {
 ShaderBinary bakeShader(const std::string& path, const std::string& source) {
 	const StageInfo& info = stageInfoFor(path);
 	std::vector<ShaderDependency> dependencies;
-	const Words spirv = compileToSpirv(path, source, info.kind, dependencies);
+	// Unoptimized, so that names survive for reflection and the GLSL variants.
+	const Words spirv = compileToSpirv(
+			path, source, info.kind, shaderc_optimization_level_zero, dependencies);
 	validateSpirv(path, spirv);
 	const Reflection reflection = reflect(path, spirv, info.stage);
 
@@ -450,7 +556,7 @@ ShaderBinary bakeShader(const std::string& path, const std::string& source) {
 	binary.stage = info.stage;
 	binary.sourceHash = hashShaderSource(source);
 	binary.dependencies = std::move(dependencies);
-	binary.variants[format::SHADER_TARGET_SPIRV] = toBytes(spirv);
+	binary.variants[format::SHADER_TARGET_SPIRV] = toBytes(compileForVulkan(path, source, info));
 
 	// One compiler also names resources for the runtime; every dialect
 	// shares those names because each compiles the same SPIR-V module.
@@ -474,11 +580,14 @@ ShaderBinary bakeShader(const std::string& path, const std::string& source) {
 
 	// Names are read back after compile(), so they match the emitted text.
 	for (const auto& bound : reflection.bound) {
-		const std::string name = bound.kind == format::SHADER_RESOURCE_UNIFORM_BUFFER
-										 ? named.get_remapped_declared_block_name(bound.id)
-										 : named.get_name(bound.id);
-		binary.resources.push_back({bound.kind, bound.binding, name});
+		const std::string name = bound.kind == format::SHADER_RESOURCE_SAMPLER
+										 ? named.get_name(bound.id)
+										 : named.get_remapped_declared_block_name(bound.id);
+		binary.resources.push_back({bound.kind, bound.binding, name,
+				descriptorSetOf(bound.kind, bound.binding), bound.samplerType, bound.blockSize});
 	}
+	binary.vertexInputs = reflection.vertexInputs;
+	binary.fragmentOutputCount = reflection.fragmentOutputCount;
 	if (reflection.hasPushConstants) {
 		binary.pushConstantSize = reflection.pushConstantSize;
 		const std::string instance = named.get_name(reflection.pushConstantId);

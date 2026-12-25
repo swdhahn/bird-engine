@@ -17,8 +17,8 @@
 namespace bird::platform {
 
 /**
- * Creates the application window with a current graphics context for
- * CURRENT_GRAPHICS_PIPELINE.
+ * Creates the application window for CURRENT_GRAPHICS_PIPELINE. For OpenGL
+ * its context is current; other APIs attach a surface to nativeWindow().
  *
  * @param width Requested width in screen points (platforms may ignore it).
  * @param height Requested height in screen points (platforms may ignore it).

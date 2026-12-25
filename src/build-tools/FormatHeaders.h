@@ -60,6 +60,7 @@ struct MeshVBOFormat {
  * { ShaderVariantHeader, uint8_t bytes[byteSize] }  x variantCount
  * { ShaderResourceInfo, char name[nameSize] }       x resourceCount
  * { PushConstantMemberInfo, char name[nameSize] }   x pushConstantMemberCount
+ * ShaderVertexInputInfo                             x vertexInputCount
  * { ShaderDependencyInfo, char path[pathSize] }     x dependencyCount
  *
  * Dependencies are every file pulled in through #include (transitively),
@@ -67,9 +68,14 @@ struct MeshVBOFormat {
  * the source or any dependency hash changes.
  * Names are stored without a terminator and match the identifiers emitted
  * in the GLSL variants, so the OpenGL runtime can resolve them by name.
+ *
+ * Sources number uniform blocks and samplers independently, as OpenGL does.
+ * Vulkan shares one numbering per descriptor set, so the SPIR-V variant
+ * spreads the same binding numbers over the sets of ShaderDescriptorSet. Its
+ * vertex stages also map OpenGL's clip depth [-w, w] to Vulkan's [0, w].
  */
 constexpr char SHADER_FILE_MAGIC[4] = {'B', 'S', 'H', 'D'};
-constexpr uint32_t SHADER_FORMAT_VERSION = 3;
+constexpr uint32_t SHADER_FORMAT_VERSION = 4;
 
 enum ShaderStageKind : uint8_t {
 	SHADER_STAGE_VERTEX,
@@ -81,7 +87,7 @@ enum ShaderStageKind : uint8_t {
 };
 
 enum ShaderTarget : uint8_t {
-	SHADER_TARGET_SPIRV,	 // Vulkan SPIR-V words
+	SHADER_TARGET_SPIRV,	 // Vulkan SPIR-V words, optimized
 	SHADER_TARGET_GLSL_460,	 // OpenGL 4.6 source, bindings in layout()
 	SHADER_TARGET_GLSL_410,	 // OpenGL 4.1 source, bindings via resources
 	SHADER_TARGET_MSL,		 // reserved
@@ -93,7 +99,27 @@ enum ShaderTarget : uint8_t {
 
 enum ShaderResourceKind : uint8_t {
 	SHADER_RESOURCE_UNIFORM_BUFFER,
-	SHADER_RESOURCE_SAMPLER
+	SHADER_RESOURCE_SAMPLER,
+	SHADER_RESOURCE_STORAGE_BUFFER	// compute stages only
+};
+
+/** Descriptor set of a resource in the SPIR-V variant. */
+enum ShaderDescriptorSet : uint8_t {
+	SHADER_SET_BLOCKS,			 // uniform blocks
+	SHADER_SET_ENGINE_TEXTURES,	 // samplers from SHADER_FIRST_ENGINE_SAMPLER up
+	SHADER_SET_LOCAL_TEXTURES,	 // samplers below it: material or pass inputs
+	SHADER_SET_STORAGE			 // storage buffers
+};
+/** Samplers from this binding on hold the same texture for a whole frame. */
+constexpr uint8_t SHADER_FIRST_ENGINE_SAMPLER = 5;
+
+enum ShaderSamplerType : uint8_t {
+	SHADER_SAMPLER_NONE,  // not a sampler
+	SHADER_SAMPLER_2D,
+	SHADER_SAMPLER_2D_SHADOW,
+	SHADER_SAMPLER_3D,
+	SHADER_SAMPLER_CUBE,
+	SHADER_SAMPLER_OTHER
 };
 
 enum PushConstantType : uint8_t {
@@ -123,6 +149,8 @@ struct ShaderFileHeader {
 	uint16_t pushConstantSize;	// bytes; 0 when the stage has none
 	uint16_t pushConstantMemberCount;
 	uint16_t dependencyCount;
+	uint8_t vertexInputCount;
+	uint8_t fragmentOutputCount;  // color attachments a fragment stage writes
 };
 struct ShaderVariantHeader {
 	uint8_t target;	 // ShaderTarget
@@ -131,12 +159,19 @@ struct ShaderVariantHeader {
 struct ShaderResourceInfo {
 	uint8_t kind;  // ShaderResourceKind
 	uint8_t binding;
+	uint8_t set;		  // ShaderDescriptorSet
+	uint8_t samplerType;  // ShaderSamplerType
+	uint32_t blockSize;	  // bytes of a uniform block, else 0
 	uint16_t nameSize;
 };
 struct PushConstantMemberInfo {
 	uint16_t offset;
 	uint8_t type;  // PushConstantType
 	uint16_t nameSize;
+};
+struct ShaderVertexInputInfo {
+	uint8_t location;
+	uint8_t type;  // PushConstantType: scalars and vectors only
 };
 struct ShaderDependencyInfo {
 	uint64_t contentHash;  // FNV-1a of the included file

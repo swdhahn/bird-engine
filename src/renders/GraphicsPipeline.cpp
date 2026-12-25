@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstring>
 #include <memory>
+#include <stdexcept>
 
 #include "../animation/skeletal/PoseOps.h"
 #include "../animation/skeletal/SkeletalAnimationComponent.h"
@@ -27,6 +28,27 @@ GraphicsPipelineType currentGraphicsPipeline() {
 
 void setCurrentGraphicsPipeline(GraphicsPipelineType pipeline) {
 	CURRENT_GRAPHICS_PIPELINE = pipeline;
+}
+
+GraphicsPipelineType graphicsPipelineFromName(const std::string& name) {
+	for (const GraphicsPipelineType pipeline :
+			{GRAPHICS_PIPELINE_OPENGL, GRAPHICS_PIPELINE_VULKAN, GRAPHICS_PIPELINE_METAL}) {
+		if (name == graphicsPipelineName(pipeline)) return pipeline;
+	}
+	throw std::invalid_argument("unknown renderer '" + name + "'");
+}
+
+const char* graphicsPipelineName(GraphicsPipelineType pipeline) {
+	switch (pipeline) {
+		case GRAPHICS_PIPELINE_OPENGL:
+			return "opengl";
+		case GRAPHICS_PIPELINE_VULKAN:
+			return "vulkan";
+		case GRAPHICS_PIPELINE_METAL:
+			return "metal";
+		default:
+			return "none";
+	}
 }
 
 std::shared_ptr<Mesh> GraphicsPipeline::s_quad_mesh = nullptr;
@@ -102,6 +124,15 @@ void GraphicsPipeline::initializeGraphicSpecifics() {
 					  .setVertexBuffer(std::move(vertexBuffer))
 					  .setTextureCoordBuffer(std::move(texCoordBuffer))
 					  .build();
+}
+
+void GraphicsPipeline::releaseGraphicSpecifics() {
+	s_quad_mesh.reset();
+	m_globalUBO.reset();
+}
+
+void GraphicsPipeline::present() {
+	m_pWindow->present();
 }
 
 std::unique_ptr<Window>& GraphicsPipeline::getWindow() {

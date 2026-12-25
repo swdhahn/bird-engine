@@ -4,8 +4,7 @@
 #include <cmath>
 #include <stdexcept>
 
-#include "../GraphicsConstants.h"
-#include "../opengl/GLIBLEnvironment.h"
+#include "GraphicsBackend.h"
 
 namespace bird {
 
@@ -108,55 +107,25 @@ IBLQualitySettings sanitizeQualitySettings(const IBLQualitySettings& settings) {
 
 std::shared_ptr<EnvironmentMap> EnvironmentMap::createProcedural(
 	const SkyboxProceduralParams& params, const IBLQualitySettings& quality) {
-	switch (CURRENT_GRAPHICS_PIPELINE) {
-		case GRAPHICS_PIPELINE_OPENGL:
-			return gl::GLIBLEnvironment::createProcedural(params, quality);
-		default:
-			throw std::runtime_error(
-				"EnvironmentMap::createProcedural: unsupported graphics "
-				"backend.");
-	}
+	return activeGraphicsBackend().createProceduralEnvironment(params, quality);
 }
 
 std::shared_ptr<EnvironmentMap> EnvironmentMap::createFromEquirectangular(
 	const std::string& hdrImagePath, const IBLQualitySettings& quality) {
-	switch (CURRENT_GRAPHICS_PIPELINE) {
-		case GRAPHICS_PIPELINE_OPENGL:
-			return gl::GLIBLEnvironment::createFromEquirectangular(hdrImagePath,
-																   quality);
-		default:
-			throw std::runtime_error(
-				"EnvironmentMap::createFromEquirectangular: unsupported "
-				"graphics backend.");
-	}
+	return activeGraphicsBackend().createEquirectangularEnvironment(hdrImagePath, quality);
 }
 
 std::shared_ptr<EnvironmentMap> EnvironmentMap::createFromEquirectangularPixels(
 	const float* floatPixels, uint32_t width, uint32_t height,
 	uint32_t channels, const IBLQualitySettings& quality) {
-	switch (CURRENT_GRAPHICS_PIPELINE) {
-		case GRAPHICS_PIPELINE_OPENGL:
-			return gl::GLIBLEnvironment::createFromEquirectangularPixels(
-				floatPixels, width, height, channels, quality);
-		default:
-			throw std::runtime_error(
-				"EnvironmentMap::createFromEquirectangularPixels: unsupported "
-				"graphics backend.");
-	}
+	return activeGraphicsBackend().createEquirectangularEnvironment(
+			floatPixels, width, height, channels, quality);
 }
 
 std::shared_ptr<EnvironmentMap> EnvironmentMap::createFromCubemapFaces(
 	const std::array<std::string, 6>& facePaths,
 	const IBLQualitySettings& quality) {
-	switch (CURRENT_GRAPHICS_PIPELINE) {
-		case GRAPHICS_PIPELINE_OPENGL:
-			return gl::GLIBLEnvironment::createFromCubemapFaces(facePaths,
-																quality);
-		default:
-			throw std::runtime_error(
-				"EnvironmentMap::createFromCubemapFaces: unsupported graphics "
-				"backend.");
-	}
+	return activeGraphicsBackend().createCubemapEnvironment(facePaths, quality);
 }
 
 }  // namespace bird

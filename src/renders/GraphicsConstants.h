@@ -6,6 +6,7 @@
 #define BIRD_GRAPHICSCONSTANTS_H
 
 #include <cstdint>
+#include <string>
 
 #include "../util/Constants.h"
 
@@ -33,6 +34,16 @@ BIRD_NO_EXPORT GraphicsPipelineType currentGraphicsPipeline();
 
 /** Selects the backend without an Application, as tests that open a window do. */
 BIRD_NO_EXPORT void setCurrentGraphicsPipeline(GraphicsPipelineType pipeline);
+
+/**
+ * Reads a backend name as given on the command line: "opengl", "vulkan" or
+ * "metal".
+ * @throws std::invalid_argument for any other name.
+ */
+BIRD_NO_EXPORT GraphicsPipelineType graphicsPipelineFromName(const std::string& name);
+
+/** The name graphicsPipelineFromName() reads, or "none". */
+BIRD_NO_EXPORT const char* graphicsPipelineName(GraphicsPipelineType pipeline);
 
 /** Window width in screen coordinate points. */
 extern uint32_t WINDOW_WIDTH;

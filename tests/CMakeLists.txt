@@ -100,7 +100,7 @@ if(BIRD_ENABLE_DART)
   endif()
   set_target_properties(Bird_dart_tests PROPERTIES
     BUILD_WITH_INSTALL_RPATH TRUE
-    INSTALL_RPATH "$ORIGIN"
+    INSTALL_RPATH "$<IF:$<PLATFORM_ID:Darwin>,@loader_path,$ORIGIN>"
   )
   gtest_discover_tests(Bird_dart_tests)
 endif()

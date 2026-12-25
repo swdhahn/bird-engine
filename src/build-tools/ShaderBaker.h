@@ -28,6 +28,9 @@ format::ShaderStageKind stageFromPath(const std::string& path);
  * reflected, then SPIR-V -> GLSL 460, GLSL 410 and GLSL ES 300
  * (SPIRV-Cross).
  *
+ * The stored SPIR-V variant is compiled apart: optimized, with descriptor
+ * sets and clip depth as Vulkan needs them (see FormatHeaders.h).
+ *
  * `#include "file"` resolves relative to the including file; every included
  * file is recorded with its content hash for staleness checks. Include
  * files should use an extension BuildTools does not bake (e.g. .glsl).

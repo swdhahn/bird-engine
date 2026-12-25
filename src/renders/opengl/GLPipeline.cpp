@@ -308,6 +308,11 @@ void GLPipeline::cleanUp() {
 	GLIBLEnvironment::releaseSharedResources();
 	m_targets.reset();
 	m_lightsBlock.reset();
+	m_uiRenderer.reset();
+	ui_shader.reset();
+	m_debugLineShader.reset();
+	m_postProcessShader.reset();
+	releaseGraphicSpecifics();
 	m_pWindow.reset();
 }
 

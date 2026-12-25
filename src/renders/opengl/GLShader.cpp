@@ -218,7 +218,7 @@ void GLShader::applyResourceBindings(const std::vector<ShaderBinary>& stages) {
 				if (index != GL_INVALID_INDEX) {
 					glUniformBlockBinding(m_programId, index, resource.binding);
 				}
-			} else {
+			} else if (resource.kind == format::SHADER_RESOURCE_SAMPLER) {
 				const int32_t location =
 					glGetUniformLocation(m_programId, resource.name.c_str());
 				if (location != -1) {

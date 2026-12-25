@@ -31,6 +31,12 @@ TEST(LaunchOptions, ReadsServerAndClientModes) {
 	EXPECT_FALSE(client.passwordFile);
 }
 
+TEST(LaunchOptions, ChoosesTheRenderer) {
+	EXPECT_EQ(LaunchOptions::parse({"game"}).renderer, bird::GRAPHICS_PIPELINE_OPENGL);
+	EXPECT_EQ(LaunchOptions::parse({"game", "--renderer", "vulkan"}).renderer,
+			bird::GRAPHICS_PIPELINE_VULKAN);
+}
+
 TEST(LaunchOptions, ReadsRecordings) {
 	const auto recording = LaunchOptions::parse({"game", "--connect", "host", "--record", "r"});
 	EXPECT_EQ(recording.recordingFile, "r");
@@ -58,6 +64,7 @@ TEST(LaunchOptions, ReadsEveryAddressForm) {
 
 TEST(LaunchOptions, RejectsMistakes) {
 	const std::vector<std::vector<std::string>> mistakes = {{}, {"game", "--sever", "x"},
+			{"game", "--renderer", "opengll"}, {"game", "--renderer"},
 			{"game", "--server"}, {"game", "--connect", ""}, {"a", "b", "c"},
 			{"game", "--connect", "host:"}, {"game", "--connect", "host:0"},
 			{"game", "--connect", "host:65536"}, {"game", "--connect", "host:8x"},

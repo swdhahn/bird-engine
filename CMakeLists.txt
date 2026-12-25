@@ -68,6 +68,8 @@ set(BIRD_PLATFORM_FILES
 if(BIRD_PLATFORM STREQUAL "DESKTOP")
   list(APPEND BIRD_PLATFORM_FILES
       src/platform/desktop/GlfwWindow.h
+      src/platform/desktop/GlfwNativeWindow.cpp
+      src/platform/desktop/GlfwNativeWindow.h
       src/platform/desktop/GlfwWindow.cpp
       src/platform/desktop/DesktopPlatform.cpp)
 elseif(BIRD_PLATFORM STREQUAL "HEADLESS")

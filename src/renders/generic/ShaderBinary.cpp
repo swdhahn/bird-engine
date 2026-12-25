@@ -150,6 +150,10 @@ std::vector<uint8_t> serializeShaderBinary(const ShaderBinary& binary) {
 		binary.pushConstants.size(), "pushConstantMemberCount");
 	header.dependencyCount =
 		checkedNarrow<uint16_t>(binary.dependencies.size(), "dependencyCount");
+	header.vertexInputCount =
+		checkedNarrow<uint8_t>(binary.vertexInputs.size(), "vertexInputCount");
+	header.fragmentOutputCount =
+		checkedNarrow<uint8_t>(binary.fragmentOutputCount, "fragmentOutputCount");
 
 	ByteWriter writer;
 	writer.put(header);
@@ -161,7 +165,8 @@ std::vector<uint8_t> serializeShaderBinary(const ShaderBinary& binary) {
 	for (const ShaderResource& resource : binary.resources) {
 		writer.put(format::ShaderResourceInfo{
 			resource.kind,
-			checkedNarrow<uint8_t>(resource.binding, "binding"),
+			checkedNarrow<uint8_t>(resource.binding, "binding"), resource.set,
+			resource.samplerType, resource.blockSize,
 			checkedNarrow<uint16_t>(resource.name.size(), "name")});
 		writer.putBytes(resource.name.data(), resource.name.size());
 	}
@@ -170,6 +175,10 @@ std::vector<uint8_t> serializeShaderBinary(const ShaderBinary& binary) {
 			checkedNarrow<uint16_t>(member.offset, "offset"), member.type,
 			checkedNarrow<uint16_t>(member.name.size(), "name")});
 		writer.putBytes(member.name.data(), member.name.size());
+	}
+	for (const ShaderVertexInput& input : binary.vertexInputs) {
+		writer.put(format::ShaderVertexInputInfo{
+			checkedNarrow<uint8_t>(input.location, "location"), input.type});
 	}
 	for (const ShaderDependency& dependency : binary.dependencies) {
 		writer.put(format::ShaderDependencyInfo{
@@ -189,6 +198,7 @@ ShaderBinary parseShaderBinary(const std::vector<uint8_t>& bytes) {
 	binary.stage = static_cast<format::ShaderStageKind>(header.stage);
 	binary.sourceHash = header.sourceHash;
 	binary.pushConstantSize = header.pushConstantSize;
+	binary.fragmentOutputCount = header.fragmentOutputCount;
 	for (uint8_t i = 0; i < header.variantCount; i++) {
 		const auto info = reader.get<format::ShaderVariantHeader>();
 		binary.variants[static_cast<format::ShaderTarget>(info.target)] =
@@ -198,13 +208,20 @@ ShaderBinary parseShaderBinary(const std::vector<uint8_t>& bytes) {
 		const auto info = reader.get<format::ShaderResourceInfo>();
 		binary.resources.push_back(
 			{static_cast<format::ShaderResourceKind>(info.kind), info.binding,
-			 reader.getString(info.nameSize)});
+			 reader.getString(info.nameSize),
+			 static_cast<format::ShaderDescriptorSet>(info.set),
+			 static_cast<format::ShaderSamplerType>(info.samplerType), info.blockSize});
 	}
 	for (uint16_t i = 0; i < header.pushConstantMemberCount; i++) {
 		const auto info = reader.get<format::PushConstantMemberInfo>();
 		binary.pushConstants.push_back(
 			{reader.getString(info.nameSize), info.offset,
 			 static_cast<format::PushConstantType>(info.type)});
+	}
+	for (uint8_t i = 0; i < header.vertexInputCount; i++) {
+		const auto info = reader.get<format::ShaderVertexInputInfo>();
+		binary.vertexInputs.push_back(
+			{info.location, static_cast<format::PushConstantType>(info.type)});
 	}
 	for (uint16_t i = 0; i < header.dependencyCount; i++) {
 		const auto info = reader.get<format::ShaderDependencyInfo>();

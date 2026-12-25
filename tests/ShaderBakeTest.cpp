@@ -1,9 +1,11 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <vector>
 
 #include "ShaderBaker.h"
 
@@ -132,6 +134,61 @@ TEST(ShaderBake, ReflectsSamplerBindings) {
 	}
 }
 
+TEST(ShaderBake, SpreadsVulkanResourcesOverDescriptorSets) {
+	// Binding 0 names a block and a sampler at once, as OpenGL allows.
+	const ShaderBinary binary = bakeShader("sets.frag", R"(#version 450
+layout(location = 0) out vec4 color;
+layout(std140, binding = 0) uniform Global { mat4 view; vec4 tint; };
+layout(binding = 0) uniform samplerCube environment;
+layout(binding = 8) uniform sampler2DShadow shadowAtlas;
+void main() { color = view * tint * texture(environment, tint.xyz) * texture(shadowAtlas, tint.xyz); })");
+	ASSERT_EQ(binary.resources.size(), 3u);
+	for (const auto& resource : binary.resources) {
+		if (resource.name == "Global") {
+			EXPECT_EQ(resource.set, format::SHADER_SET_BLOCKS);
+			EXPECT_EQ(resource.blockSize, 80u);
+		} else if (resource.name == "environment") {
+			EXPECT_EQ(resource.set, format::SHADER_SET_LOCAL_TEXTURES);
+			EXPECT_EQ(resource.samplerType, format::SHADER_SAMPLER_CUBE);
+		} else {
+			EXPECT_EQ(resource.set, format::SHADER_SET_ENGINE_TEXTURES);
+			EXPECT_EQ(resource.samplerType, format::SHADER_SAMPLER_2D_SHADOW);
+		}
+	}
+	EXPECT_EQ(binary.fragmentOutputCount, 1u);
+
+	// The module itself must say the same: count its DescriptorSet values.
+	const auto& bytes = binary.variant(format::SHADER_TARGET_SPIRV);
+	const auto* words = reinterpret_cast<const uint32_t*>(bytes.data());
+	std::vector<uint32_t> sets;
+	for (size_t at = 5; at < bytes.size() / 4; at += words[at] >> 16) {
+		const bool decorate = (words[at] & 0xFFFF) == 71;
+		if (decorate && words[at + 2] == 34) sets.push_back(words[at + 3]);
+	}
+	std::sort(sets.begin(), sets.end());
+	EXPECT_EQ(sets, (std::vector<uint32_t>{0, 1, 2}));
+}
+
+TEST(ShaderBake, ReflectsVertexInputs) {
+	const ShaderBinary binary = bakeShader("inputs.vert", R"(#version 450
+layout(location = 4) in uvec4 joints;
+layout(location = 0) in vec3 position;
+void main() { gl_Position = vec4(position, float(joints.x)); })");
+	ASSERT_EQ(binary.vertexInputs.size(), 2u);
+	EXPECT_EQ(binary.vertexInputs[0].location, 0u);
+	EXPECT_EQ(binary.vertexInputs[0].type, format::PUSH_CONSTANT_VEC3);
+	EXPECT_EQ(binary.vertexInputs[1].location, 4u);
+	EXPECT_EQ(binary.vertexInputs[1].type, format::PUSH_CONSTANT_UVEC4);
+}
+
+TEST(ShaderBake, OnlyTheVulkanVariantRemapsClipDepth) {
+	const ShaderBinary binary = bakeShader("test.vert", kVertex);
+	for (auto target : {format::SHADER_TARGET_GLSL_410, format::SHADER_TARGET_GLSL_460,
+				 format::SHADER_TARGET_GLSL_ES_300}) {
+		EXPECT_EQ(text(binary, target).find("gl_Position.z"), std::string::npos);
+	}
+}
+
 TEST(ShaderBake, ReflectsUniformBlockByDeclaredName) {
 	const ShaderBinary binary = bakeShader("test.vert", kVertex);
 	ASSERT_EQ(binary.resources.size(), 1u);
@@ -222,6 +279,9 @@ TEST(ShaderBinaryFormat, RoundTripsThroughSerialization) {
 	EXPECT_EQ(parsed.pushConstants[1].name, original.pushConstants[1].name);
 	ASSERT_EQ(parsed.resources.size(), 1u);
 	EXPECT_EQ(parsed.resources[0].name, "Global");
+	EXPECT_EQ(parsed.resources[0].blockSize, 64u);
+	ASSERT_EQ(parsed.vertexInputs.size(), 1u);
+	EXPECT_EQ(parsed.vertexInputs[0].type, format::PUSH_CONSTANT_VEC3);
 	EXPECT_EQ(parsed.dependencies.size(), original.dependencies.size());
 }
 

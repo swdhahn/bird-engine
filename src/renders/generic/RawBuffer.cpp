@@ -4,8 +4,8 @@
 
 #include "RawBuffer.h"
 
-#include "../opengl/GLBuffer.h"
-#include "Buffer.h"
+#include "GraphicsBackend.h"
+
 namespace bird {
 
 RawBuffer::RawBuffer(BufferMode mode, size_t size, uint16_t dataSize)
@@ -14,5 +14,10 @@ RawBuffer::RawBuffer(BufferMode mode, void* pData, size_t size,
 					 uint16_t dataSize)
 	: m_pData(pData), m_size(size), m_bufferMode(mode), m_dataSize(dataSize) {}
 RawBuffer::~RawBuffer() {}
+
+std::unique_ptr<RawBuffer> createRawBuffer(
+		BufferMode mode, void* pData, size_t count, uint16_t dataSize) {
+	return activeGraphicsBackend().createBuffer(mode, pData, count, dataSize);
+}
 
 }  // namespace bird

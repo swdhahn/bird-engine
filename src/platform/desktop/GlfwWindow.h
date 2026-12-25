@@ -34,6 +34,7 @@ class GlfwWindow final : public Window {
 
 	bool shouldWindowClose() const override;
 	void present() override;
+	NativeWindow nativeWindow() const override;
 	void pollEvents() override;
 	bool pollResize() override;
 	void setCursorMode(CursorMode mode) override;
