@@ -10,11 +10,14 @@
 #include "Application.h"
 #include "ApplicationConfig.h"
 #include "events/EventBus.h"
+#include "physics/CollisionShape.h"
 #include "physics/PhysicsWorld.h"
+#include "physics/RigidBodyComponent.h"
 #include "platform/Clock.h"
 #include "renders/generic/Texture.h"
 #include "scene/Scene.h"
 #include "scene/components/ProcessScript.h"
+#include "scene/components/Script.h"
 
 using namespace bird;
 
@@ -101,6 +104,42 @@ bool runUntil(Application& app, NetSession& other, const std::function<bool()>& 
 }
 
 }  // namespace
+
+/** Builds a level before attaching it, as a game or a Dart script may. */
+class LevelBuilderScript : public Script<Scene> {
+   public:
+	explicit LevelBuilderScript(RigidBodyComponent*& body) : m_body(body) {}
+	void init() override {
+		auto level = std::make_unique<Scene>();
+		auto crate = std::make_unique<WorldObject>();
+		auto body = std::make_unique<RigidBodyComponent>(CollisionShape::box(Vector3(0.5f)));
+		m_body = body.get();
+		crate->addComponent(std::move(body));
+		Scene* levelScene = level.get();
+		level->addChild(std::move(crate));
+		// Not in the tree yet: the crate must not have made a world of its own.
+		EXPECT_FALSE(levelScene->ownsPhysicsWorld());
+		EXPECT_FALSE(m_body->isInWorld());
+		object()->addChild(std::move(level));
+		EXPECT_FALSE(levelScene->ownsPhysicsWorld());
+	}
+
+   private:
+	RigidBodyComponent*& m_body;
+};
+
+TEST(HeadlessApplication, ASceneFilledBeforeItIsAttachedJoinsTheRootPhysicsWorld) {
+	ApplicationConfig config;
+	config.headless = true;
+	Application app(config);
+	RigidBodyComponent* body = nullptr;
+	app.start(new LevelBuilderScript(body));
+	ASSERT_NE(body, nullptr);
+	ASSERT_TRUE(body->isInWorld());
+	EXPECT_EQ(app.getRootScene()->getPhysicsWorld()->getBodyCount(), 1u);
+	app.tick();
+	app.deinit();
+}
 
 TEST(HeadlessApplication, HostsWithoutGraphicsEvenWhilePaused) {
 	ApplicationConfig config;

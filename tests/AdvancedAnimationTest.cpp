@@ -170,6 +170,18 @@ TEST(PoseOpsAdvanced, AdditivePoseAppliesDeltaOverBase) {
 // AnimationNotify Tests
 // ============================================================================
 
+TEST(SkeletalClipNotifies, TheSameNotifyAddedAgainIsKeptOnce) {
+	// Every instance of a model shares its clips and declares the same notifies.
+	SkeletalClip clip("Run", 1.0f);
+	for (int instance = 0; instance < 20; instance++) {
+		clip.addNotify(0.25f, "Footstep", "grass");
+	}
+	EXPECT_EQ(clip.getNotifies().size(), 1u);
+	clip.addNotify(0.25f, "Footstep", "stone");	 // another payload is another notify
+	clip.addNotify(0.75f, "Footstep", "grass");
+	EXPECT_EQ(clip.getNotifies().size(), 3u);
+}
+
 TEST(SkeletalClipNotifies, CollectsForwardAndWrapAround) {
 	SkeletalClip clip("Run", 1.0f);
 	clip.addNotify(0.0f, "Start");

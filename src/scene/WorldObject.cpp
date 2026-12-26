@@ -179,8 +179,13 @@ const Matrix4& WorldObject::getTransformMatrix() const {
 void WorldObject::setTransformMatrix(Matrix4 transformMatrix) {
 	m_transformMatrix = transformMatrix;
 	m_transformPosition = WorldVector3(Vector3(transformMatrix[3]));
+	// Kept by updateTransformationMatrix() until the transform next changes.
+	m_matrixOverridden = true;
 	m_needsMatrixUpdate = true;
+	// Whatever follows the object by revision (culling bounds) must look again.
+	m_transformRevision++;
 	enqueueTransform();
+	if (m_static) notifyStaticChanged();
 }
 
 Matrix4 WorldObject::getRenderMatrix(const WorldVector3& origin) const {
@@ -192,13 +197,18 @@ Matrix4 WorldObject::getRenderMatrix(const WorldVector3& origin) const {
 void WorldObject::_setRenderPose(const WorldVector3& position, const Quaternion& rotation) {
 	Matrix4 model = glm::scale(glm::toMat4(rotation), m_scale);
 	model[3] = Vector4(Vector3(position), 1.0f);
-	setTransformMatrix(model);
+	// For this frame only: the next update rebuilds the matrix from the transform.
+	m_transformMatrix = model;
 	m_transformPosition = position;
+	m_needsMatrixUpdate = true;
+	enqueueTransform();
 }
 
 void WorldObject::updateTransformationMatrix() {
-	updateTransformMatrix(this, &m_transformMatrix);
-	m_transformPosition = m_worldPosition + m_localPosition;
+	if (!m_matrixOverridden) {
+		updateTransformMatrix(this, &m_transformMatrix);
+		m_transformPosition = m_worldPosition + m_localPosition;
+	}
 	m_needsMatrixUpdate = false;
 }
 
@@ -261,6 +271,7 @@ uint64_t WorldObject::staticEpoch() {
 }
 
 void WorldObject::markTransformChanged() {
+	m_matrixOverridden = false;
 	m_needsMatrixUpdate = true;
 	m_transformRevision++;
 	enqueueTransform();

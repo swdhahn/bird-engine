@@ -194,7 +194,10 @@ class WorldObject : public Object {
 	const Vector3& getScale() const;
 	void setScale(Vector3 scale);
 
-	/** Overrides the matrix until the next transform change. */
+	/**
+	 * Overrides the matrix until the next transform change. Position, rotation
+	 * and scale keep their values; only what is drawn follows the matrix.
+	 */
 	void setTransformMatrix(Matrix4 transformMatrix);
 
 	/** Exact world position the current matrix places the object at. */
@@ -275,6 +278,8 @@ class WorldObject : public Object {
 	 * Application::processScene() before submitting draw calls.
 	 */
 	bool m_needsMatrixUpdate;
+	/** True while setTransformMatrix() stands in for the transform's own matrix. */
+	bool m_matrixOverridden = false;
 	bool m_isInitiated;
 	bool m_visible = true;
 	/** Runtime-only. Scene serialization skips the object. */

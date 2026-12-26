@@ -258,6 +258,34 @@ TEST(LevelEditorPanelsTest, HierarchyInspectorAndModeLifecycle) {
 	EXPECT_NEAR(sunPtr->getWorldPosition().x, 4.5f, 1e-3f);
 }
 
+TEST(LevelEditorPanelsTest, AnObjectDestroyedInPlayLeavesNoPointerBehind) {
+	test::UIHarness harness(Vector2(1280.0f, 720.0f));
+	Scene root;
+	Camera cam(1280, 720);
+	auto owned = _own_mk<WorldObject>();
+	owned->setName("Crate");
+	WorldObject* crate = owned.get();
+	root.addChild(std::move(owned));
+
+	LevelEditor editor(&harness.ui, &root, &cam, nullptr);
+	harness.frame();
+	editor.selectEntity(crate);
+	harness.frame();
+	editor.getInspectorPanel()->getPositionFields()[0]->setValue(2.0);
+	ASSERT_TRUE(editor.getUndoStack().canUndo());
+
+	editor.play();
+	root.removeChild(crate);  // what a game script does to a broken crate
+	editor.pause();
+	EXPECT_EQ(editor.getSelectedEntity(), nullptr);
+	// The history could only move an object that no longer exists.
+	EXPECT_FALSE(editor.getUndoStack().canUndo());
+	harness.frame();
+	editor.stop();
+	harness.frame();
+	EXPECT_EQ(editor.getSelectedEntity(), nullptr);
+}
+
 TEST(LevelEditorPanelsTest, CustomComponentRegistrationAndSerializationHooks) {
 	ComponentInspectorRegistry::instance()
 		.registerInspector<CustomHealthComponent>(

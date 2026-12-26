@@ -202,3 +202,30 @@ TEST(Lifetime, AChildMayRemoveSiblingsWhileTheSceneEnds) {
 	}
 	for (const auto& log : logs) EXPECT_EQ(log->deinits, 1);
 }
+
+TEST(Lifetime, AMatrixOverrideLastsUntilTheTransformChanges) {
+	Scene scene;
+	auto owned = std::make_unique<WorldObject>();
+	WorldObject* object = owned.get();
+	object->setWorldPosition(Vector3(1.0f, 2.0f, 3.0f));
+	scene.addChild(std::move(owned));
+	WorldObject::_updateDirtyTransforms();
+
+	Matrix4 custom(1.0f);
+	custom[0][0] = 7.0f;
+	custom[3] = Vector4(10.0f, 20.0f, 30.0f, 1.0f);
+	const uint64_t revision = object->getTransformRevision();
+	object->setTransformMatrix(custom);
+	// Culling bounds follow the revision.
+	EXPECT_NE(object->getTransformRevision(), revision);
+	// The frame's matrix update must not replace what the script set.
+	WorldObject::_updateDirtyTransforms();
+	EXPECT_EQ(object->getTransformMatrix(), custom);
+	EXPECT_FALSE(object->needsMatrixUpdate());
+	EXPECT_EQ(object->getWorldPosition(), WorldVector3(1.0, 2.0, 3.0));
+
+	object->setWorldPosition(Vector3(4.0f, 5.0f, 6.0f));
+	WorldObject::_updateDirtyTransforms();
+	EXPECT_NE(object->getTransformMatrix(), custom);
+	EXPECT_FLOAT_EQ(object->getTransformMatrix()[0][0], 1.0f);
+}
