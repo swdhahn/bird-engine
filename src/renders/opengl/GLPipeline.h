@@ -41,7 +41,9 @@ namespace bird::gl {
  *  6. Forward:  unlit/force-forward opaque, then sorted transparency.
  *  7. Debug lines into HDR.
  *  8. Post:     exposure + ACES tone mapping, then FXAA to the screen,
- *               averaging down when WorldEnvironment::renderScale > 1.
+ *               averaging down or stretching up when the targets differ
+ *               from the window (WorldEnvironment::renderScale or
+ *               renderHeight).
  *  9. UI.
  */
 class GLPipeline : public GraphicsPipeline {
@@ -75,7 +77,8 @@ class GLPipeline : public GraphicsPipeline {
 
 	/**
 	 * Recreates the world's targets when the window size or the active
-	 * camera's WorldEnvironment::renderScale asks for another size.
+	 * camera's WorldEnvironment::renderScale or renderHeight asks for
+	 * another size.
 	 */
 	void updateRenderTargets();
 

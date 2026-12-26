@@ -87,9 +87,13 @@ void GLPipeline::init() {
 }
 
 void GLPipeline::updateRenderTargets() {
-	const render_scale::TargetSize size = render_scale::targetSize(
-		WINDOW_WIDTH, WINDOW_HEIGHT,
-		m_camera->getWorldEnvironment().renderScale, m_maxTextureSize);
+	const WorldEnvironment& env = m_camera->getWorldEnvironment();
+	const render_scale::TargetSize size =
+		env.renderHeight > 0
+			? render_scale::targetSizeForHeight(WINDOW_WIDTH, WINDOW_HEIGHT,
+												env.renderHeight, m_maxTextureSize)
+			: render_scale::targetSize(WINDOW_WIDTH, WINDOW_HEIGHT,
+									   env.renderScale, m_maxTextureSize);
 	if (m_targets && size == render_scale::TargetSize{m_targets->width(),
 													  m_targets->height()}) {
 		return;

@@ -75,9 +75,17 @@ class WorldEnvironment {
 	 * drawn larger and averaged down, which smooths thin and distant
 	 * geometry. 1 takes one sample per pixel, 2 takes four. Clamped to
 	 * [1, 2] when rendering; the UI is always drawn at window size.
-	 * Default 1.
+	 * Default 1. Ignored while renderHeight is set.
 	 */
 	float renderScale;
+	/**
+	 * Fixed height of the 3D image in pixels, such as 1080; the width follows
+	 * the window's aspect ratio. A smaller image than the window is stretched
+	 * to it, which is cheaper on high-density displays; a larger one is
+	 * averaged down (at most twice the window per axis). The UI is always
+	 * drawn at window size. 0 uses renderScale instead. Default 0.
+	 */
+	uint32_t renderHeight;
 	/**
 	 * Direction the wind blows toward (horizontal; normalized when used).
 	 * Drives every foliage vertex hook (grassSway, treeSway). Default +X.
@@ -157,6 +165,7 @@ class WorldEnvironment {
 		  renderSkybox(true),
 		  shadowDistance(120.0f),
 		  renderScale(1.0f),
+		  renderHeight(0),
 		  windDirection(1.0f, 0.0f, 0.0f),
 		  windStrength(0.5f),
 		  windGustStrength(0.5f),
