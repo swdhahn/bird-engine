@@ -94,6 +94,18 @@ TEST_F(PhysicsTest, AChangeOfShapeOrScaleKeepsTheSetMass) {
 	EXPECT_NEAR(derived.body->getMass(), 8000.0f, 8.0f);
 }
 
+TEST_F(PhysicsTest, AScaleOfZeroShrinksTheBodyAndLeavesTheWorldUsable) {
+	Body box = add(CollisionShape::box(Vector3(0.5f)), {0, 5, 0});
+	run(1);
+	// The last frame of a shrink tween.
+	box.object->setScale(Vector3(0.0f));
+	EXPECT_NO_THROW(run(1));
+	box.object->setScale(Vector3(1.0f, 0.0f, 1.0f));
+	EXPECT_NO_THROW(run(1));
+	box.object->setScale(Vector3(1.0f));
+	EXPECT_NO_THROW(run(1));
+}
+
 TEST_F(PhysicsTest, DynamicBodyFallsUnderGravity) {
 	Body ball = add(CollisionShape::sphere(0.5f), {0, 10, 0});
 	run(30);  // 0.5 s: about 1/2 g t^2 = 1.23 m (symplectic Euler: 1.27 m)

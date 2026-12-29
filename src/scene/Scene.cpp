@@ -59,7 +59,17 @@ void Scene::addChild(_own<WorldObject> worldObject) {
 		m_childrenScenes.push_back((Scene*)world);
 	}
 	m_children.push_back(_mv(worldObject));
-	if (!m_childrenDeferred) world->init(this);
+	if (!defersChildren()) world->init(this);
+}
+
+bool Scene::defersChildren() const {
+	if (m_childrenDeferred) return true;
+	// A scene that is not yet part of the running application's tree would be
+	// taken for a root: its children would create physics and navigation worlds
+	// of their own and stay in them once the scene joins the real tree. They
+	// wait for init() instead, which runs when the scene is attached.
+	const Scene* root = APPLICATION != nullptr ? APPLICATION->getRootScene() : nullptr;
+	return root != nullptr && root != this && !isInitiated() && m_parent == nullptr;
 }
 
 _own<WorldObject> Scene::detachChild(WorldObject* worldObject) {

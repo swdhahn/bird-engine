@@ -285,6 +285,9 @@ class SkeletalAnimationComponent : public ProcessScriptComponent {
 
 	/**
 	 * Attaches a timestamped notify to one of the model's loaded clips by name.
+	 * The clip belongs to the model, so the notify applies to every object that
+	 * plays it. Adding the same notify again, as each instance's init() does,
+	 * changes nothing.
 	 * @return false when no clip with clipName exists on this asset.
 	 */
 	bool addClipNotify(const std::string& clipName, float time,

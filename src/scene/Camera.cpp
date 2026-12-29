@@ -17,7 +17,12 @@ Camera::Camera(uint32_t width, uint32_t height) : WorldObject() {
 	updateTransformationMatrix();
 }
 
-Camera::~Camera() {}
+Camera::~Camera() {
+	// The renderer keeps a raw pointer to the active camera.
+	if (APPLICATION != nullptr && APPLICATION->getCamera() == this) {
+		APPLICATION->setCamera(nullptr);
+	}
+}
 
 void Camera::enable() {
 	APPLICATION->setCamera(this);

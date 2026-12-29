@@ -139,6 +139,12 @@ void LevelEditor::setMode(EditorMode mode) {
 	const EditorMode prevMode = m_mode;
 	m_mode = mode;
 	m_gizmo.cancelDrag();
+	// Before anything below touches the selection or the panels.
+	if (prevMode == EditorMode::Play) forgetDestroyedObjects();
+	if (mode == EditorMode::Play) {
+		m_playWatch.clear();
+		watchSceneObjects(m_rootScene);
+	}
 
 	if (prevMode == EditorMode::Edit && mode == EditorMode::Play) {
 		// Entering Play Mode from Edit Mode: snapshot scene transforms.
@@ -234,6 +240,11 @@ void LevelEditor::setPanelsVisible(bool visible) {
 void LevelEditor::setRootScene(Scene* rootScene) {
 	m_rootScene = rootScene;
 	m_selected = nullptr;
+	m_selectedId = 0;
+	// Both point into the scene being left.
+	m_undoStack.clear();
+	m_playSnapshots.clear();
+	m_playWatch.clear();
 	if (m_hierarchy) m_hierarchy->setRootScene(rootScene);
 	if (m_inspector) m_inspector->setTarget(nullptr);
 	m_seenUnloads = 0;
@@ -246,6 +257,7 @@ void LevelEditor::setCamera(Camera* camera) {
 
 void LevelEditor::selectEntity(WorldObject* entity) {
 	m_selected = entity;
+	m_selectedId = entity != nullptr ? entity->getID() : 0;
 	// Edits act on the selection: keep its cell until they are saved.
 	if (StreamedWorld* world = streamedWorld()) world->markObjectEdited(entity);
 	m_gizmo.cancelDrag();
@@ -270,6 +282,37 @@ void LevelEditor::forgetUnloadedObjects() {
 	}
 	m_undoStack.clear();
 	refreshUI();
+}
+
+void LevelEditor::watchSceneObjects(Scene* scene) {
+	if (scene == nullptr) return;
+	for (auto& child : scene->getChildren()) {
+		m_playWatch.push_back(child->getID());
+		if (child->getType() == SCENE) watchSceneObjects(static_cast<Scene*>(child.get()));
+	}
+}
+
+void LevelEditor::forgetDestroyedObjects() {
+	const auto& registry = hotreload::EntityHandleRegistry::get();
+	bool changed = false;
+	if (m_selected != nullptr && registry.resolve(m_selectedId) != m_selected) {
+		// Not through selectEntity(), which would read the dead object.
+		m_selected = nullptr;
+		m_selectedId = 0;
+		if (m_hierarchy) m_hierarchy->setSelectedEntity(nullptr, false);
+		if (m_inspector) m_inspector->setTarget(nullptr);
+		changed = true;
+	}
+	// Undo commands hold plain pointers, and each can only name an object that
+	// existed when Play began: one death among those makes the history unsafe.
+	for (const uint64_t id : m_playWatch) {
+		if (registry.resolve(id) != nullptr) continue;
+		m_undoStack.clear();
+		changed = true;
+		break;
+	}
+	m_playWatch.clear();
+	if (changed) refreshUI();
 }
 
 bool LevelEditor::applyFoliageBrush(const WorldVector3& point, TerrainComponent& terrain) {

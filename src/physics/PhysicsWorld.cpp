@@ -234,6 +234,11 @@ void PhysicsWorld::step(float fixedDelta) {
 		throw std::logic_error("PhysicsWorld::step: already stepping");
 	}
 	m_stepping = true;
+	// Cleared however the step ends: a throw must not lock the world for good.
+	struct SteppingGuard {
+		bool& stepping;
+		~SteppingGuard() { stepping = false; }
+	} steppingGuard{m_stepping};
 	PhysicsWorldImpl& impl = *m_impl;
 
 	for (RigidBodyComponent* body : impl.bodies) body->_preStep(fixedDelta);

@@ -69,6 +69,8 @@ GraphicsPipeline::GraphicsPipeline(GraphicsPipelineType graphicsPipeline) {
 }
 
 GraphicsPipeline::~GraphicsPipeline() {
+	// So the default camera's destructor finds nothing to hand over.
+	m_camera = nullptr;
 	delete m_defaultCamera;
 }
 
@@ -143,7 +145,8 @@ std::unique_ptr<Window>& GraphicsPipeline::getWindow() {
 }
 
 void GraphicsPipeline::setCamera(Camera* camera) {
-	m_camera = camera;
+	// Null selects the default camera, so there is always one to render with.
+	m_camera = camera != nullptr ? camera : m_defaultCamera;
 	// A camera built before a resize must adopt the current aspect ratio.
 	m_camera->setViewportSize(WINDOW_WIDTH, WINDOW_HEIGHT);
 }
