@@ -64,6 +64,15 @@ class ResourceManager {
 	ResourceManager();
 	~ResourceManager();
 
+	/**
+	 * Replaces the engine-wide ResourceManager. Intended for unit tests;
+	 * assigning RESOURCE_MANAGER from another module writes that module's
+	 * copy instead.
+	 *
+	 * @param manager The ResourceManager to install, or nullptr to clear it.
+	 */
+	static void setGlobal(ResourceManager* manager);
+
 	/** Initializes internal resource cache maps. */
 	void init();
 

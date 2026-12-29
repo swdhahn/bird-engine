@@ -1,7 +1,6 @@
 #include <gtest/gtest.h>
 
 #include <memory>
-#include <utility>
 #include <vector>
 
 #include "FogTestRenderer.h"
@@ -86,7 +85,8 @@ TEST(VKIBLEnvironment, LoadsWhileManyUploadsWait) {
 	const QuadPipeline quad(GRAPHICS_PIPELINE_VULKAN);
 	ResourceManager resources;
 	resources.init();
-	ResourceManager* const previous = std::exchange(RESOURCE_MANAGER, &resources);
+	ResourceManager* const previous = RESOURCE_MANAGER;
+	ResourceManager::setGlobal(&resources);
 	vk::VKContext& vulkan = context.get();
 	// The next copy submits the frame early, which must not happen amid a pass.
 	const std::vector<uint8_t> bytes(128u << 20);
@@ -95,7 +95,7 @@ TEST(VKIBLEnvironment, LoadsWhileManyUploadsWait) {
 	vulkan.uploads().updateBuffer(target, bytes.data(), bytes.size(), 0);
 	EXPECT_NE(vk::VKIBLEnvironment::createProcedural({}, {}), nullptr);
 	vk::VKIBLEnvironment::releaseSharedResources();
-	RESOURCE_MANAGER = previous;
+	ResourceManager::setGlobal(previous);
 }
 
 TEST(VKSwapChain, FollowsTheSizeOfTheWindow) {
