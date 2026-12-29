@@ -13,6 +13,12 @@ namespace fs = std::filesystem;
 
 namespace {
 
+#ifdef __APPLE__
+const std::vector<const char*> kLibraries{"libBird_core.dylib", "libdart_dll.dylib"};
+#else
+const std::vector<const char*> kLibraries{"libBird_core.so", "libdart_dll.so"};
+#endif
+
 struct Outcome {
 	std::string output;
 	int status = -1;
@@ -53,7 +59,7 @@ TEST(DartCompiledGame, RunsTheEngineAndItsOwnAsynchronousCode) {
 	fs::remove_all(folder);
 	fs::create_directories(folder);
 	// The program looks for the engine beside itself.
-	for (const char* library : {"libBird_core.so", "libdart_dll.so"}) {
+	for (const char* library : kLibraries) {
 		fs::create_symlink(fs::path(BIRD_LIBRARY_DIR) / library, folder / library);
 	}
 	std::ofstream(folder / "server.json")
@@ -64,7 +70,7 @@ TEST(DartCompiledGame, RunsTheEngineAndItsOwnAsynchronousCode) {
 			quoted(source / "tests/compiled_game.dart"));
 	ASSERT_EQ(compiled.status, 0) << compiled.output;
 
-	const std::string start = "cd " + quoted(folder) + " && timeout 30 ./game ";
+	const std::string start = "cd " + quoted(folder) + " && perl -e 'alarm 30; exec @ARGV' ./game ";
 	const Outcome run = runCommand(start + "--server server.json </dev/null");
 	EXPECT_EQ(run.status, 0) << run.output;
 	expectInOrder(run.output, {"enter 0", "failed entry", "first microtask", "second microtask",

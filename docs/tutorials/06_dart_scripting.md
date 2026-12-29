@@ -289,7 +289,7 @@ scene.addChild(ground);
 
 ## Step 7: Release Your Game
 
-`Bird my_game/main.dart` compiles scripts while they run, and suits development. For players, compile the game ahead of time (Linux only so far): it starts with all its code compiled, and needs neither the source files nor `Bird`. Add a second entry point beside `main.dart`:
+`Bird my_game/main.dart` compiles scripts while they run, and suits development. For players, compile the game ahead of time (on Linux and macOS so far): it starts with all its code compiled, and needs neither the source files nor `Bird`. Add a second entry point beside `main.dart`:
 
 ```dart
 // my_game/release.dart
@@ -308,6 +308,8 @@ cp build/libBird_core.so build/libdart_dll.so release/
 cp -r my_game/assets release/
 release/my_game --renderer vulkan
 ```
+
+On macOS the libraries end in `.dylib`, and `--renderer metal` is available.
 
 The program takes the options of `Bird`, without the script. Keep `main` free of `async`.
 

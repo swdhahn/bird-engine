@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "DartIsolateSupport.h"
+#include "MainThread.h"
 #include "ScriptThread.h"
 #include "../GameLauncher.h"
 #include "../LaunchOptions.h"
@@ -68,11 +69,28 @@ BIRD_DART_C_API int32_t bird_runCompiledGame(
 		return EXIT_FAILURE;
 	}
 	bird::startDiagnostics();
-	bird::DartCompiledHost host(*game);
-	return bird::runGame(std::move(config), new bird::DartAppScript(&host), [] {
-		bird::releaseDartCallbacks();
-		bird::abandonScriptThread();
-	});
+	int exitCode = EXIT_FAILURE;
+	const Dart_Isolate isolate = Dart_CurrentIsolate();
+	const auto run = [&] {
+		bird::DartCompiledHost host(*game);
+		exitCode = bird::runGame(std::move(config), new bird::DartAppScript(&host), [] {
+			bird::releaseDartCallbacks();
+			bird::abandonScriptThread();
+		});
+	};
+	// An isolate is current on one thread at a time.
+	Dart_ExitIsolate();
+	try {
+		bird::runOnMainThread([&] {
+			Dart_EnterIsolate(isolate);
+			run();
+			Dart_ExitIsolate();
+		});
+	} catch (const std::exception& e) {
+		std::cerr << "Cannot start the engine: " << e.what() << std::endl;
+	}
+	Dart_EnterIsolate(isolate);
+	return exitCode;
 }
 
 }  // extern "C"
