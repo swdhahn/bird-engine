@@ -122,7 +122,7 @@ Handwritten wrappers share this mechanism: call `bird_record_current_error()` in
 ## Memory & Ownership Across C++ and Dart
 
 All generated proxy classes inherit from `BirdNativeObject`:
-- **Dart-owned (`owned: true`)**: Returned by Dart constructors (`Scene()`, `WorldObject()`, `UIButton('Save')`) and by-value C++ returns. Attaches a `ffi.NativeFinalizer` so Dart GC frees the C++ object if `dispose()` isn't called manually. The collector finalizes on threads of its own, which have no graphics context, so the generated deleters hand such objects to the script thread (`src/dart/ScriptThread.h`); `DartRuntime::pumpMessages()` destroys them at the next frame.
+- **Dart-owned (`owned: true`)**: Returned by Dart constructors (`Scene()`, `WorldObject()`, `UIButton('Save')`) and by-value C++ returns. Attaches a `ffi.NativeFinalizer` so Dart GC frees the C++ object if `dispose()` isn't called manually. The collector finalizes on threads of its own, which have no graphics context, so the generated deleters hand such objects to the script thread (`src/dart/ScriptThread.h`); `DartHost::pumpMessages()` destroys them at the next frame.
 - **Borrowed (`owned: false`)**: Returned by C++ raw pointers/references (`getParent()`, `getUIManager()`, `getWorldEnvironment()`, `sceneFromAddress()`). Never attaches a finalizer, preventing double-frees of engine-owned memory.
 - **Ownership transfer (`_own<T>`)**: Calling `scene.addChild(entity)`, `entity.addComponent(comp)`, or `parent.addChild(widget)` automatically calls `releaseOwnership()` (detaching Dart's `NativeFinalizer`) before handing the raw pointer to C++'s `std::unique_ptr`.
 - **Callbacks**: `std::function` Dart closures are retained via `registerNativeCallback(...)` and should be released on shutdown via `clearNativeCallbacks()` in `appDeinit()`.
@@ -136,7 +136,30 @@ All generated proxy classes inherit from `BirdNativeObject`:
 - **`DartScriptComponent`**: Subclasses `ProcessScriptComponent` and bridges `init()`, `process(delta)`, `physicsProcess(fixedDelta)`, and `deinit()` directly into Dart `NativeCallable.isolateLocal` callbacks, automatically entering/exiting the Dart isolate when called from C++'s main loop.
 - **`registerScript` / `definePrefab`**: Let prefabs and saved scenes create live Dart scripts by class name. `scriptOf<T>(object)` and `object.findComponent(X.fromHandle)` find the scripts and components of such objects.
 - **`DartNetBridge`**: Multiplayer for scripts (`Net`, `NetworkScript`, `NetVar`); see [Networking](networking.md).
-- **`DartAppScript`**: Used by `src/main.cpp` when `./build/Bird` is passed a `.dart` or `.dill` file. Invokes `appEntry(int sceneAddr)` during `Application::init()` and `appDeinit()` during teardown.
+- **`DartAppScript`**: Lets the game build its scene during `Application::init()`, pumps its messages every frame, and lets it clean up during teardown. It reaches the game through a `DartHost`.
+- **`DartHost`**: Where the game's code runs. `DartRuntime` serves `./build/Bird game.dart` (or `.dill`) and calls `appEntry(int sceneAddr)` and `appDeinit()` by name; `DartCompiledHost` serves compiled games.
+
+### Compiled games
+
+`Bird` runs scripts in a virtual machine that compiles them while the game runs, which hot reload needs. `libdart_dll` cannot load code compiled ahead of time, so a released game turns the arrangement around: `dart compile exe` makes a program that contains Dart's runtime, and that program loads `libBird_core` and starts the engine.
+
+```mermaid
+sequenceDiagram
+    participant P as Compiled program
+    participant E as libBird_core
+    P->>E: bird_runCompiledGame(arguments, functions)
+    E->>P: enter(scene)
+    loop Every frame
+        E->>P: messages, microtasks, scripts
+    end
+    E->>P: leave()
+    E-->>P: exit code
+```
+
+- The program exports the same `Dart_*` functions as `libdart_dll`, and the dynamic linker prefers the program's. The library must still be present, because `libBird_core` names it.
+- The isolate stays current for the whole call, so `DartIsolateScope` has nothing to enter. The engine handles the isolate's messages itself; Dart's own loop is blocked meanwhile.
+- The engine runs on a thread of Dart's with a stack of 1 MB. Keep large arrays off the stack.
+- Tested on Linux only. macOS wants windows on the main thread, which Dart does not provide.
 
 ---
 

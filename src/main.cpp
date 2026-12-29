@@ -6,19 +6,15 @@
 #include <utility>
 #include <vector>
 
-#include "Application.h"
 #include "ApplicationConfig.h"
+#include "GameLauncher.h"
 #include "LaunchOptions.h"
-#include "PasswordInput.h"
-#include "diagnostics/CrashHandler.h"
-#include "diagnostics/Logger.h"
 #include "network/discovery/DirectoryProtocol.h"
 #include "network/discovery/ServerDirectory.h"
 #include "platform/Clock.h"
 #include "platform/Log.h"
 #include "scene/Scene.h"
 #include "scene/components/Script.h"
-#include "util/ResourceManager.h"
 
 #ifdef BIRD_ENABLE_DART
 #include "dart/DartRuntime.h"
@@ -111,52 +107,7 @@ static bool hasSuffix(const std::string& str, const std::string& suffix) {
 
 namespace {
 
-std::atomic<bird::Application*> runningServer{nullptr};
 std::atomic<bool> directoryStopping{false};
-
-void stopServer(int) {
-	if (bird::Application* server = runningServer.load()) server->requestQuit();
-}
-
-/** Lets Ctrl+C and service managers end a dedicated server cleanly. */
-class ServerSignalScope {
-   public:
-	explicit ServerSignalScope(bird::Application& app) {
-		if (!app.isHeadless()) return;
-		runningServer = &app;
-		std::signal(SIGINT, stopServer);
-		std::signal(SIGTERM, stopServer);
-	}
-	~ServerSignalScope() {
-		runningServer = nullptr;
-	}
-	ServerSignalScope(const ServerSignalScope&) = delete;
-	ServerSignalScope& operator=(const ServerSignalScope&) = delete;
-};
-
-bird::ApplicationConfig configure(const bird::LaunchOptions& options) {
-	bird::ApplicationConfig config;
-	config.join = options.join;
-	config.application = options.application;
-	config.resourceDirectory = options.resourceDirectory;
-	config.renderer = options.renderer;
-	config.recordingFile = options.recordingFile;
-	config.replayFile = options.replayFile;
-	if (!config.replayFile.empty()) {
-		config.headless = bird::SessionReplay(config.replayFile).header().settings.dedicated;
-	}
-	if (options.passwordFile) {
-		config.join->password = bird::readPasswordFile(*options.passwordFile);
-	} else if (options.askPassword) {
-		config.join->password = bird::promptPassword("Password for " + config.join->host + ": ");
-	}
-	if (options.serverSettingsFile) {
-		config.server = bird::ServerSettings::loadFile(*options.serverSettingsFile);
-		config.server->dedicated = true;
-		config.headless = true;
-	}
-	return config;
-}
 
 /** Runs the list service until the terminal or a service manager ends it. */
 void runDirectory(const std::string& settingsFile) {
@@ -185,19 +136,15 @@ int main(int argc, char** argv) {
 			runDirectory(*options.directorySettingsFile);
 			return 0;
 		}
-		config = configure(options);
+		config = bird::configureApplication(options);
 	} catch (const std::exception& e) {
 		std::cerr << "Bird: " << e.what() << std::endl
 				  << bird::LaunchOptions::usage() << std::endl;
 		return EXIT_FAILURE;
 	}
-	const std::string& directory_path = options.resourceDirectory;
 	const std::string& inputPath = options.application;
 
-	bird::diag::LoggerConfig logConfig;
-	logConfig.logFilePath = "logs/bird.log";
-	bird::diag::Logger::get().init(logConfig);
-	bird::diag::CrashHandler::install();
+	bird::startDiagnostics();
 
 #ifdef BIRD_ENABLE_DART
 	if (hasSuffix(inputPath, ".dart") || hasSuffix(inputPath, ".dill")) {
@@ -213,23 +160,8 @@ int main(int argc, char** argv) {
 			return EXIT_FAILURE;
 		}
 
-		auto* dartScript = new bird::DartAppScript(&dartRuntime);
-		bird::Application app(std::move(config));
-		const ServerSignalScope signals(app);
-		bird::ResourceManager::RESOURCE_PATH = directory_path;
-
-		try {
-			app.init(dartScript);
-		} catch (std::exception& e) {
-			BIRD_LOG_FATAL("Engine", std::string("Unhandled exception: ") + e.what());
-			dartRuntime.shutdown();
-			bird::diag::Logger::get().shutdown();
-			return EXIT_FAILURE;
-		}
-
-		dartRuntime.shutdown();
-		bird::diag::Logger::get().shutdown();
-		return 0;
+		return bird::runGame(std::move(config), new bird::DartAppScript(&dartRuntime),
+							 [&dartRuntime] { dartRuntime.shutdown(); });
 	}
 #endif
 
@@ -256,20 +188,6 @@ int main(int argc, char** argv) {
 	}
 	bird::Script<bird::Scene>* script = app_entry();
 
-	bird::Application app(std::move(config));
-	const ServerSignalScope signals(app);
-	bird::ResourceManager::RESOURCE_PATH = directory_path;
-
-	try {
-		app.init(script);
-	} catch (std::exception& e) {
-		BIRD_LOG_FATAL("Engine", std::string("Unhandled exception: ") + e.what());
-		bird::diag::Logger::get().shutdown();
-		return EXIT_FAILURE;
-	}
-
 	// The library stays loaded: registries that outlive main() hold its functions.
-	bird::diag::Logger::get().shutdown();
-
-	return 0;  //*/
+	return bird::runGame(std::move(config), script, {});
 }

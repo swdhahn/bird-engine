@@ -232,6 +232,11 @@ endif()
 # Generated C wrapper + Embedded Dart VM runtime compiled directly into Bird_core
 add_library(bird_dart OBJECT
     ${BIRD_DART_C_WRAPPER_CPP}
+    DartCompiledHost.cpp
+    DartCompiledHost.h
+    DartHost.h
+    DartIsolateSupport.cpp
+    DartIsolateSupport.h
     DartRuntime.cpp
     DartRuntime.h
     DartScriptComponent.cpp

@@ -24,6 +24,13 @@ void claimScriptThread();
  */
 bool deferToScriptThread(void* object, ScriptDeleter destroy);
 
+/**
+ * Declares that the engine has ended: objects released from now on, on any
+ * thread, are left to the end of the process, because the window is gone and
+ * with it the graphics context they would need.
+ */
+void abandonScriptThread();
+
 /** Destroys what other threads handed over. Call on the script thread. */
 void destroyDeferred();
 

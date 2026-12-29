@@ -287,6 +287,32 @@ scene.addChild(ground);
 
 ---
 
+## Step 7: Release Your Game
+
+`Bird my_game/main.dart` compiles scripts while they run, and suits development. For players, compile the game ahead of time (Linux only so far): it starts with all its code compiled, and needs neither the source files nor `Bird`. Add a second entry point beside `main.dart`:
+
+```dart
+// my_game/release.dart
+import 'package:bird_engine/bird_engine.dart';
+import 'main.dart' as game;
+
+void main(List<String> arguments) => runCompiledGame(
+      arguments, onEntry: game.appEntry, onDeinit: game.appDeinit);
+```
+
+Build the engine with `-DCMAKE_BUILD_TYPE=Release`, then compile with the engine's own SDK, whose version must match the engine:
+
+```bash
+libs/install/dart-sdk/bin/dart compile exe my_game/release.dart -o release/my_game
+cp build/libBird_core.so build/libdart_dll.so release/
+cp -r my_game/assets release/
+release/my_game --renderer vulkan
+```
+
+The program takes the options of `Bird`, without the script. Keep `main` free of `async`.
+
+---
+
 ## Further Reading
 
 - **[Event & Messaging System Architecture](../architecture/event_bus.md)**: Queued vs. immediate events, payload conventions, C++/Dart interoperability, and automatic lifecycle cleanup.
