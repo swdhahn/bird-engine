@@ -17,6 +17,7 @@ class FoliageCellLoader;
 class FoliagePrototype;
 class FoliageSystem;
 class GroundColorMap;
+class TerrainHorizonMap;
 class ObjectCellLoader;
 class ObjectResidents;
 class ShaderMaterial;
@@ -197,6 +198,8 @@ class StreamedWorld : public WorldStreamer {
 	std::shared_ptr<TerrainTileSet> m_tiles;
 	/** Null where the generator has no ground colors. */
 	std::shared_ptr<GroundColorMap> m_groundColors;
+	/** Null where the world has no generator. */
+	std::shared_ptr<TerrainHorizonMap> m_horizons;
 	std::vector<FoliageLayer> m_foliage;
 	std::vector<ObjectLayer> m_objects;
 	std::shared_ptr<ShaderMaterial> m_waterMaterial;

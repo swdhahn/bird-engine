@@ -36,6 +36,7 @@ add_executable(Bird_unit_tests
   TextUtf8Test.cpp
   VisibilityAndStatsTest.cpp
   TerrainTest.cpp
+  TerrainHorizonTest.cpp
   MeshArraysTest.cpp
   JointAccessTest.cpp
   ProceduralSkinningTest.cpp

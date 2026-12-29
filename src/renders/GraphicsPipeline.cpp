@@ -15,6 +15,7 @@
 #include "../diagnostics/Profiler.h"
 #include "../foliage/FoliageFrame.h"
 #include "../scene/components/FogVolumeComponent.h"
+#include "../world/TerrainHorizonMap.h"
 #include "generic/Material.h"
 #include "generic/Mesh.h"
 #include "generic/RawBuffer.h"
@@ -534,6 +535,21 @@ WorldFrame GraphicsPipeline::prepareWorldFrame(
 			frame.lights, selectForwardLights(frame.lights, frame.cameraPosition, frame.frustum,
 								  MAX_FORWARD_LIGHTS));
 	return frame;
+}
+
+bool GraphicsPipeline::applyTerrainHorizons(ShadowPlan& plan) const {
+	const WorldEnvironment& environment = m_camera->getWorldEnvironment();
+	if (m_terrainHorizons == nullptr ||
+		(!environment.terrainShadows && environment.terrainOcclusion <= 0.0f)) {
+		return false;
+	}
+	// w carries both settings: the occlusion, or -1 - occlusion when the hills
+	// hide no sun (see ShadowUBOData::terrainHorizon).
+	Vector4 placement = m_terrainHorizons->placement();
+	const float occlusion = std::clamp(environment.terrainOcclusion, 0.0f, 1.0f);
+	placement.w = environment.terrainShadows ? occlusion : -1.0f - occlusion;
+	plan.gpuData.terrainHorizon = placement;
+	return true;
 }
 
 FogFrameInfo GraphicsPipeline::fogFrameInfo(const WorldFrame& frame) const {

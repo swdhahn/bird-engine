@@ -18,7 +18,8 @@ constexpr uint32_t kBlockCount = 9;
 /** Of those, the first ones move by dynamic offset; every GPU allows 8. */
 constexpr uint32_t kDynamicBlockCount = 8;
 constexpr uint32_t kLocalTextureCount = format::SHADER_FIRST_ENGINE_SAMPLER;
-constexpr uint32_t kEngineTextureCount = 10;
+/** Engine samplers, bindings 5 to 15 (the last: the terrain horizons). */
+constexpr uint32_t kEngineTextureCount = 11;
 constexpr uint32_t kTextureCount = kLocalTextureCount + kEngineTextureCount;
 constexpr uint32_t kMaxPushConstantBytes = 128;
 /** Storage buffers of compute shaders, bindings 0 to 4, and their one image. */
