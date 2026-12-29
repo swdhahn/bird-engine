@@ -1,12 +1,10 @@
 #include <gtest/gtest.h>
 
-#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <string>
-#include <thread>
 #include <vector>
 
 #include "audio/AudioListenerComponent.h"
@@ -86,23 +84,6 @@ float measureRms(bird::AudioSystem& audio, uint64_t frames,
 		}
 	}
 	return count > 0 ? static_cast<float>(std::sqrt(sumSq / count)) : 0.0f;
-}
-
-/**
- * Renders until the output is audible. A stream is refilled by a background
- * thread each time it loops, and offline rendering can outrun that thread.
- *
- * @param audio The system to render.
- * @param threshold RMS level that counts as audible.
- * @return Whether that level was reached within five seconds.
- */
-bool becomesAudible(bird::AudioSystem& audio, float threshold) {
-	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-	while (std::chrono::steady_clock::now() < deadline) {
-		if (measureRms(audio, 1024) > threshold) return true;
-		std::this_thread::sleep_for(std::chrono::milliseconds(1));
-	}
-	return false;
 }
 
 class AudioTest : public ::testing::Test {
@@ -247,13 +228,41 @@ TEST_F(AudioTest, OneShotAutoRetiresAndMusicStreams) {
 	measureRms(audio_, 4800);
 	audio_.tick(0.016f);
 	EXPECT_TRUE(audio_.isPlaying(music));
-	EXPECT_TRUE(becomesAudible(audio_, 0.05f));
+	EXPECT_GT(measureRms(audio_, 1024), 0.05f);
 
 	// Fade out and stop
 	audio_.stopWithFade(music, 0.02f);
 	measureRms(audio_, 4800);
 	audio_.tick(0.016f);
 	EXPECT_FALSE(audio_.isValid(music));
+}
+
+TEST_F(AudioTest, StreamedMusicLoopsWithoutAGap) {
+	// A stream holds two pages of one second. The clips loop many times within
+	// a page, and once in the second; both contain whole periods of the tone,
+	// so that every block of a seamless loop is equally loud.
+	const fs::path longPath = writeSineWav("bird_audio_loop_long.wav", 440.0f, 1.3f);
+	for (const fs::path& path : {shortPath_, longPath}) {
+		const bird::AudioHandle music =
+			audio_.playMusic(path.string(), /*loop=*/true, 0.0f, 0.8f);
+		ASSERT_FALSE(music.isNull());
+		// Offline, 1.5 seconds pass faster than a thread could refill a page.
+		for (int block = 0; block < 30; ++block) {
+			EXPECT_NEAR(measureRms(audio_, 2400), 0.8f * 0.5f * std::sqrt(0.5f), 0.01f)
+				<< path << " block " << block;
+		}
+		audio_.stop(music);
+	}
+	std::error_code ec;
+	fs::remove(longPath, ec);
+}
+
+TEST_F(AudioTest, LoopingAnEmptyStreamEnds) {
+	const fs::path emptyPath = writeSineWav("bird_audio_loop_empty.wav", 440.0f, 0.0f);
+	audio_.playMusic(emptyPath.string(), /*loop=*/true, 0.0f, 0.8f);
+	EXPECT_EQ(measureRms(audio_, 4800), 0.0f);
+	std::error_code ec;
+	fs::remove(emptyPath, ec);
 }
 
 TEST_F(AudioTest, Spatial3DPanningAndDistanceAttenuation) {

@@ -423,6 +423,11 @@ AudioHandle AudioSystem::playInternal(const std::string& path, bool spatialized,
 	if (!spatialized) {
 		flags |= MA_SOUND_FLAG_NO_SPATIALIZATION;
 	}
+	// Set here rather than after loading, which already fills a stream's first
+	// pages: without looping, those of a short clip would run dry.
+	if (options.looping) {
+		flags |= MA_SOUND_FLAG_LOOPING;
+	}
 
 	auto sound = std::make_unique<ma_sound>();
 	ma_result res = ma_sound_init_from_file(
