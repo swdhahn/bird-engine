@@ -531,7 +531,9 @@ if(BIRD_ENABLE_DART)
   if(UNIX AND NOT APPLE)
     target_link_options(Bird PRIVATE -Wl,--export-dynamic)
   endif()
-  add_custom_command(TARGET Bird POST_BUILD
+  # Part of building Bird_core, not Bird: CMake runs the test executables to
+  # list their tests, and they must not load a library that is half copied.
+  add_custom_command(TARGET Bird_core POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
       "${BIRD_DART_DLL_PATH}"
       "$<TARGET_FILE_DIR:Bird>"
