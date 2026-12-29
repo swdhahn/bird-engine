@@ -41,6 +41,15 @@ void main() {
     float metallic = metallicTranslucency.x;
     float translucency = metallicTranslucency.y;
 
+    // Hills hide part of the sky and, behind them, the sun.
+    vec4 horizonsA = vec4(0.0);
+    vec4 horizonsB = vec4(0.0);
+    float occlusion = albedoOcclusion.a;
+    if (terrainHorizonsOn()) {
+        terrainHorizons(P, horizonsA, horizonsB);
+        occlusion *= terrainSkyFromHorizons(horizonsA, horizonsB);
+    }
+
     vec3 color;
     if (cameraParams.w > 0.0) {
         vec3 R = reflect(-V, N);
@@ -50,16 +59,19 @@ void main() {
             textureLod(uPrefilterMap, R, roughness * MAX_REFLECTION_LOD).rgb;
         vec2 brdf = texture(uBrdfLut, vec2(NoV, roughness)).rg;
         color = evaluateIBL(N, V, albedo, metallic, roughness,
-                            albedoOcclusion.a, irradiance, prefiltered, brdf,
+                            occlusion, irradiance, prefiltered, brdf,
                             cameraParams.w);
     } else {
         color = evaluateAmbient(N, V, albedo, metallic, roughness,
-                                albedoOcclusion.a, ambientAndExposure.rgb);
+                                occlusion, ambientAndExposure.rgb);
     }
     for (int i = 0; i < lightCounts.y; i++) {
         vec3 L;
         vec3 radiance = incidentRadiance(lights[i], P, L);
-        float visibility = lightShadow(lights[i], P, N);
+        float visibility = mappedShadow(lights[i], P, N);
+        if (terrainHorizonsOn()) {
+            visibility = min(visibility, terrainSunFromHorizons(horizonsA, horizonsB, lights[i]));
+        }
         color += (evaluateBRDF(N, V, L, albedo, metallic, roughness) +
                   evaluateTranslucency(N, V, L, albedo, translucency)) *
                  radiance * visibility;

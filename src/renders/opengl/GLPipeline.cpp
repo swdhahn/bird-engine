@@ -9,8 +9,10 @@
 
 #include "../generic/FrameCapture.h"
 #include "../generic/FrameStats.h"
+#include "../../world/TerrainHorizonMap.h"
 
 #include "GLApi.h"
+#include "GLDrawCommands.h"
 
 #include <cstdlib>
 #include <memory>
@@ -71,9 +73,7 @@ void GLPipeline::init() {
 						.build();
 
 	m_skinning = std::make_unique<GLSkinningBlock>();
-	ShadowSettings expShadow{};
-	if (const char* t = std::getenv("BIRD_EXP_ATLAS")) expShadow.directionalAtlasSize = std::atoi(t);
-	m_shadowPass = std::make_unique<GLShadowPass>(resources, expShadow,
+	m_shadowPass = std::make_unique<GLShadowPass>(resources, ShadowSettings{},
 												  *m_skinning);
 	m_gBufferPass = std::make_unique<GLGBufferPass>(resources, *m_skinning);
 	m_foliage = std::make_unique<GLFoliageRenderer>(resources);
@@ -135,6 +135,7 @@ void GLPipeline::renderWorld() {
 	updateRenderTargets();
 	WorldFrame frame = prepareWorldFrame(
 			m_targets->width(), m_targets->height(), m_shadowPass->settings());
+	const bool terrainHorizons = applyTerrainHorizons(frame.shadows);
 	const GlobalUBOData& global = frame.globals;
 	const ShadowPlan& shadowPlan = frame.shadows;
 	m_globalUBO->update(&frame.globals, 1, 0);
@@ -146,14 +147,8 @@ void GLPipeline::renderWorld() {
 			m_camera->getWorldEnvironment(), m_state, m_frustumCuller.mutableStats());
 
 	frame_stats::setCategory(DrawCategory::Shadow);
-	static const bool expNoFoliage = std::getenv("BIRD_EXP_NOFOLIAGE") != nullptr;
-	static const bool expNoMesh = std::getenv("BIRD_EXP_NOMESH") != nullptr;
-	static const bool expNoRender = std::getenv("BIRD_EXP_NORENDER") != nullptr;
-	if (expNoMesh) for (auto& c : m_shadowCasters) c.clear();
-	ShadowPlan uploadOnly = shadowPlan;
-	if (expNoRender) uploadOnly.views.clear();
-	m_shadowPass->execute(expNoRender ? uploadOnly : shadowPlan, m_shadowCasters, m_state,
-						  (drawFoliage && !expNoFoliage) ? std::function<void(const ShadowView&)>(
+	m_shadowPass->execute(shadowPlan, m_shadowCasters, m_state,
+						  drawFoliage ? std::function<void(const ShadowView&)>(
 											[this](const ShadowView& view) {
 												m_foliage->drawShadowView(view, m_state);
 											})
@@ -163,6 +158,9 @@ void GLPipeline::renderWorld() {
 	m_lightsBlock->update(&frame.forwardLights, 1, 0);
 	m_lightsBlock->bindToBindingPoint();
 	m_shadowPass->bindForSampling();
+	if (terrainHorizons) {
+		bindTextureUnit(SAMPLER_BINDING_TERRAIN_HORIZON, *m_terrainHorizons->texture());
+	}
 
 	const WorldEnvironment& env = m_camera->getWorldEnvironment();
 	GLIBLEnvironment::bindForSampling(env.environmentMap.get());

@@ -3,38 +3,16 @@
 #include <dart_api.h>
 #include <dart_dll.h>
 
-#include <atomic>
 #include <filesystem>
 #include <iostream>
 
-#include "DartEventBridge.h"
-#include "DartNetBridge.h"
-#include "DartScriptComponent.h"
+#include "DartIsolateSupport.h"
 #include "ScriptThread.h"
 #include "../diagnostics/Logger.h"
 
 namespace fs = std::filesystem;
 
 namespace bird {
-
-namespace {
-
-/** Messages for the isolate that pumpMessages() has yet to handle. */
-std::atomic<int> waitingMessages{0};
-
-/** Called on arbitrary threads. */
-void noteMessage(Dart_Isolate) {
-	waitingMessages.fetch_add(1);
-}
-
-/** Drops every pointer into an isolate that is about to end. */
-void releaseCallbacks() {
-	bird_events_unregister_callbacks();
-	bird_DartScript_setFactory(nullptr);
-	resetDartNetCallbacks();
-}
-
-}  // namespace
 
 DartRuntime::~DartRuntime() {
 	shutdown();
@@ -76,34 +54,7 @@ std::string DartRuntime::findPackageConfig(const std::string& scriptPath) {
 bool DartRuntime::checkHandleError(Dart_Handle handle,
 								   const std::string& context) {
 	if (Dart_IsError(handle)) {
-		const char* err = Dart_GetError(handle);
-		std::string detail = err ? err : "unknown Dart error";
-
-		if (Dart_IsUnhandledExceptionError(handle)) {
-			Dart_Handle exc = Dart_ErrorGetException(handle);
-			Dart_Handle st = Dart_ErrorGetStackTrace(handle);
-			if (!Dart_IsError(exc) && !Dart_IsNull(exc)) {
-				Dart_Handle excStr = Dart_ToString(exc);
-				const char* cstr = nullptr;
-				if (!Dart_IsError(excStr) &&
-					!Dart_IsError(Dart_StringToCString(excStr, &cstr)) &&
-					cstr) {
-					detail = cstr;
-				}
-			}
-			if (!Dart_IsError(st) && !Dart_IsNull(st)) {
-				Dart_Handle stStr = Dart_ToString(st);
-				const char* cstr = nullptr;
-				if (!Dart_IsError(stStr) &&
-					!Dart_IsError(Dart_StringToCString(stStr, &cstr)) &&
-					cstr && cstr[0] != '\0') {
-					detail += "\n";
-					detail += cstr;
-				}
-			}
-		}
-
-		m_lastError = context + ": " + detail;
+		m_lastError = context + ": " + describeDartError(handle);
 		BIRD_LOG_ERROR("Dart", m_lastError);
 		return false;
 	}
@@ -116,7 +67,7 @@ bool DartRuntime::loadScript(const std::string& scriptPath,
 	claimScriptThread();
 
 	if (m_isolate != nullptr) {
-		releaseCallbacks();
+		releaseDartCallbacks();
 		Dart_EnterIsolate(m_isolate);
 		if (m_rootLibrary != nullptr) {
 			Dart_DeletePersistentHandle(m_rootLibrary);
@@ -139,9 +90,7 @@ bool DartRuntime::loadScript(const std::string& scriptPath,
 	}
 
 	Dart_EnterIsolate(m_isolate);
-	// Otherwise a thread of the virtual machine would run script code beside this one.
-	waitingMessages = 0;
-	Dart_SetMessageNotifyCallback(noteMessage);
+	claimDartMessages();
 	Dart_EnterScope();
 	Dart_Handle rootLib = Dart_RootLibrary();
 	bool ok = checkHandleError(rootLib, "Dart_RootLibrary");
@@ -244,13 +193,18 @@ void DartRuntime::pumpMessages() {
 	if (!m_isolate) return;
 	Dart_EnterIsolate(m_isolate);
 	Dart_EnterScope();
-	// Messages that arrive meanwhile wait for the next frame, so none can stall this one.
-	for (int count = waitingMessages.exchange(0); count > 0; count--) {
-		checkHandleError(Dart_HandleMessage(), "Asynchronous code");
-	}
+	handleDartMessages();
 	checkHandleError(DartDll_DrainMicrotaskQueue(), "Asynchronous code");
 	Dart_ExitScope();
 	Dart_ExitIsolate();
+}
+
+void DartRuntime::enterGame(Scene& scene) {
+	invokeTopLevelPtr("appEntry", &scene, /*optional=*/false);
+}
+
+void DartRuntime::leaveGame() {
+	invokeTopLevelVoid("appDeinit", /*optional=*/true);
 }
 
 bool DartRuntime::notifyHotReload() {
@@ -259,7 +213,7 @@ bool DartRuntime::notifyHotReload() {
 
 void DartRuntime::shutdown() {
 	if (m_isolate != nullptr) {
-		releaseCallbacks();
+		releaseDartCallbacks();
 		Dart_EnterIsolate(m_isolate);
 		if (m_rootLibrary != nullptr) {
 			Dart_DeletePersistentHandle(m_rootLibrary);

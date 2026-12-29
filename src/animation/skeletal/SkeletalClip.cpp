@@ -69,6 +69,15 @@ void SkeletalClip::addNotify(AnimationNotify notify) {
 		throw std::invalid_argument(
 			"SkeletalClip::addNotify: name must not be empty");
 	}
+	// A clip is shared by every instance of its model, and each instance tends to
+	// declare the same notifies as it starts: one identical to an existing one
+	// would fire again for all of them.
+	for (const AnimationNotify& existing : m_notifies) {
+		if (existing.time == notify.time && existing.name == notify.name &&
+			existing.payload == notify.payload) {
+			return;
+		}
+	}
 	const auto it = std::upper_bound(
 		m_notifies.begin(), m_notifies.end(), notify.time,
 		[](float t, const AnimationNotify& n) { return t < n.time; });

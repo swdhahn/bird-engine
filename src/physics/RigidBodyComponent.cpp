@@ -1,5 +1,7 @@
 #include "RigidBodyComponent.h"
 
+#include <cmath>
+
 #include <stdexcept>
 #include <string>
 
@@ -43,10 +45,16 @@ void validate(const CollisionShape& shape, const RigidBodySettings& settings) {
 JPH::RefConst<JPH::Shape> scaled(const CollisionShape& shape, const Vector3& scale) {
 	const JPH::Shape* base = nativeShape(shape);
 	if (scale == Vector3(1.0f)) return base;
-	if (scale.x == 0.0f || scale.y == 0.0f || scale.z == 0.0f) {
-		throw std::invalid_argument("RigidBodyComponent: object scale must be non-zero");
+	// A scale of zero (the end of a shrink tween, say) has no valid shape, and
+	// this runs inside the physics step, so shrink to a speck instead of throwing.
+	const float kMinScale = 1e-4f;
+	Vector3 safe = scale;
+	for (int axis = 0; axis < 3; axis++) {
+		if (!(std::abs(safe[axis]) >= kMinScale)) {
+			safe[axis] = std::signbit(safe[axis]) ? -kMinScale : kMinScale;
+		}
 	}
-	return new JPH::ScaledShape(base, base->MakeScaleValid(toJolt(scale)));
+	return new JPH::ScaledShape(base, base->MakeScaleValid(toJolt(safe)));
 }
 
 JPH::ObjectLayer objectLayer(const RigidBodySettings& settings) {

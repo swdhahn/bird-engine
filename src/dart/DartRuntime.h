@@ -4,6 +4,8 @@
 #include <cstdint>
 #include <string>
 
+#include "DartHost.h"
+
 struct _Dart_Isolate;
 typedef struct _Dart_Isolate* Dart_Isolate;
 struct _Dart_Handle;
@@ -12,16 +14,14 @@ typedef Dart_Handle Dart_PersistentHandle;
 
 namespace bird {
 
-class Scene;
-
 /**
  * Manages the embedded Dart VM lifecycle and root isolate inside the Bird
  * executable using libdart_dll.
  */
-class DartRuntime {
+class DartRuntime : public DartHost {
    public:
 	DartRuntime() = default;
-	~DartRuntime();
+	~DartRuntime() override;
 
 	DartRuntime(const DartRuntime&) = delete;
 	DartRuntime& operator=(const DartRuntime&) = delete;
@@ -57,13 +57,13 @@ class DartRuntime {
 	 */
 	bool invokeTopLevelVoid(const std::string& fnName, bool optional = false);
 
-	/**
-	 * Completes whatever became due since the last call: timers, input and
-	 * output, and futures. Also destroys what Dart's garbage collector has
-	 * released since then. Call once per frame, on the thread that runs
-	 * scripts; nothing asynchronous proceeds otherwise.
-	 */
-	void pumpMessages();
+	/** Invokes the script's `appEntry` with the address of `scene`. */
+	void enterGame(Scene& scene) override;
+
+	/** Invokes the script's `appDeinit`, if there is one. */
+	void leaveGame() override;
+
+	void pumpMessages() override;
 
 	/**
 	 * Notifies the active Dart isolate that a script hot-reload has occurred by

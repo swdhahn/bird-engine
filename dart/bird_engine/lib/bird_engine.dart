@@ -7,6 +7,7 @@ library bird_engine;
 export 'src/generated/generated.dart';
 export 'src/bird_diagnostics.dart';
 export 'src/bird_script.dart';
+export 'src/compiled_game.dart' hide MicrotaskQueue;
 export 'src/events.dart';
 export 'src/identity_provider.dart';
 export 'src/net.dart'

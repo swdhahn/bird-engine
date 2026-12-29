@@ -36,6 +36,7 @@ add_executable(Bird_unit_tests
   TextUtf8Test.cpp
   VisibilityAndStatsTest.cpp
   TerrainTest.cpp
+  TerrainHorizonTest.cpp
   MeshArraysTest.cpp
   JointAccessTest.cpp
   ProceduralSkinningTest.cpp
@@ -120,5 +121,11 @@ if(BIRD_ENABLE_DART)
     BUILD_WITH_INSTALL_RPATH TRUE
     INSTALL_RPATH "$<IF:$<PLATFORM_ID:Darwin>,@loader_path,$ORIGIN>"
   )
+  if(BIRD_DART_EXE AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_sources(Bird_dart_tests PRIVATE DartCompiledGameTest.cpp)
+    target_compile_definitions(Bird_dart_tests PRIVATE
+      BIRD_DART_EXE="${BIRD_DART_EXE}"
+      BIRD_LIBRARY_DIR="$<TARGET_FILE_DIR:Bird_core>")
+  endif()
   gtest_discover_tests(Bird_dart_tests)
 endif()

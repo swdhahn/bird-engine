@@ -14,6 +14,7 @@
 #include "../diagnostics/Logger.h"
 #include "../platform/Log.h"
 #include "../platform/VFS.h"
+#include "../scene/WorldObject.h"
 #ifdef BIRD_ENABLE_HOT_RELOAD
 #include "../hotreload/HotReloadManager.h"
 #endif
@@ -30,6 +31,10 @@ ResourceManager::~ResourceManager() {
 	disableHotReload();
 #endif
 	delete[] m_resources;
+}
+
+void ResourceManager::setGlobal(ResourceManager* manager) {
+	RESOURCE_MANAGER = manager;
 }
 
 std::shared_ptr<const std::string> ResourceManager::prefetchFile(const std::string& path) {

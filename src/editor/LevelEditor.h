@@ -6,6 +6,7 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 #include "../renders/DebugDraw.h"
 #include "../scene/2D/UIManager.h"
@@ -185,6 +186,13 @@ class LevelEditor {
 	StreamedWorld* streamedWorld() const;
 	/** Drops the selection and undo history when streamed cells unloaded. */
 	void forgetUnloadedObjects();
+	/** Lists every object under a scene in m_playWatch. */
+	void watchSceneObjects(Scene* scene);
+	/**
+	 * After Play: drops the selection and the undo history when the game
+	 * destroyed an object they may point to.
+	 */
+	void forgetDestroyedObjects();
 	/** Paints or erases at the brush point. @return False when nothing can be edited there. */
 	bool applyFoliageBrush(const WorldVector3& point, TerrainComponent& terrain);
 
@@ -196,6 +204,10 @@ class LevelEditor {
 	bool m_panelsVisible = true;
 	bool m_showGrid = true;
 	WorldObject* m_selected = nullptr;
+	/** Identifies m_selected: a pointer alone cannot tell that its object died. */
+	uint64_t m_selectedId = 0;
+	/** Every object in the scene when Play last began. */
+	std::vector<uint64_t> m_playWatch;
 	/** StreamedWorld::getUnloadCount() when pointers into cells were last valid. */
 	uint64_t m_seenUnloads = 0;
 

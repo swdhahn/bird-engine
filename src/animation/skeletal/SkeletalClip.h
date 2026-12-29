@@ -84,6 +84,8 @@ class SkeletalClip {
 	 *
 	 * @param notify Event definition; notify.time must be finite and within
 	 *               [0, duration], and notify.name must be non-empty.
+	 *               One equal to an existing notify (time, name and payload)
+	 *               is ignored.
 	 * @throws std::invalid_argument on an invalid timestamp or empty name.
 	 */
 	BIRD_NO_EXPORT void addNotify(AnimationNotify notify);

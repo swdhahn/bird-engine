@@ -42,7 +42,10 @@ class Scene : public WorldObject {
 	 * Takes ownership of a child entity and associates it with this Scene.
 	 *
 	 * Initializes the child with this scene as parent, or leaves that to
-	 * init() while children are deferred (see _deferChildren). If the child is also
+	 * init() while children are deferred (see _deferChildren). In a running
+	 * application, a scene that has not been added to the scene tree yet also
+	 * defers them: its children initialize when it is attached, so they join
+	 * the tree's physics and navigation worlds. If the child is also
 	 * a Scene (getType() == SCENE), it is also tracked in getChildrenScenes().
 	 *
 	 * @param worldObject Unique pointer to the entity being added.
@@ -172,6 +175,8 @@ class Scene : public WorldObject {
 	std::unique_ptr<SpatialPartition> m_spatialPartition;
 	std::vector<_own<WorldObject>> m_children;
 	bool m_childrenDeferred = false;
+	/** True when a child added now must wait for init(). */
+	bool defersChildren() const;
 	std::vector<Scene*> m_childrenScenes;
 };
 

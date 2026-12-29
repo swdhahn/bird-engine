@@ -26,6 +26,7 @@
 #include "GroundColorMap.h"
 #include "ObjectCellLoader.h"
 #include "TerrainCellLoader.h"
+#include "TerrainHorizonMap.h"
 #include "TerrainTileSource.h"
 #include "WaterCellLoader.h"
 #include "WaterWaves.h"
@@ -94,6 +95,9 @@ StreamedWorld::~StreamedWorld() = default;
 
 void StreamedWorld::init() {
 	WorldStreamer::init();
+	if (m_horizons && APPLICATION && APPLICATION->getGraphicsPipeline()) {
+		APPLICATION->getGraphicsPipeline()->setTerrainHorizonMap(m_horizons);
+	}
 	for (ObjectLayer& layer : m_objects) {
 		layer.residents->owner = dynamic_cast<Scene*>(world_object());
 	}
@@ -101,6 +105,10 @@ void StreamedWorld::init() {
 
 void StreamedWorld::deinit() {
 	for (ObjectLayer& layer : m_objects) layer.residents->owner = nullptr;
+	if (m_horizons && APPLICATION && APPLICATION->getGraphicsPipeline() &&
+		APPLICATION->getGraphicsPipeline()->getTerrainHorizonMap() == m_horizons) {
+		APPLICATION->getGraphicsPipeline()->setTerrainHorizonMap(nullptr);
+	}
 	WorldStreamer::deinit();
 }
 
@@ -109,6 +117,13 @@ void StreamedWorld::addTerrainLayers() {
 	if (generator != nullptr && generator->hasGroundColors()) {
 		m_groundColors = std::make_shared<GroundColorMap>(*generator, m_manifest.grid,
 				std::max(m_manifest.terrain.loadRadius, m_manifest.horizon.loadRadius));
+	}
+	// Horizons are computed once per cell, by the widest of the first two
+	// levels, which loads every cell either does.
+	const size_t horizonLevel = std::min<size_t>(1, m_source->levels().size() - 1);
+	if (generator != nullptr && !m_source->levels().empty()) {
+		m_horizons = std::make_shared<TerrainHorizonMap>(*generator, m_source->grid(horizonLevel),
+				m_source->levels()[horizonLevel].loadRadius);
 	}
 	std::shared_ptr<TerrainTileSet> tiles = m_tiles;
 	std::shared_ptr<const TerrainTileSet> finer;
@@ -121,7 +136,8 @@ void StreamedWorld::addTerrainLayers() {
 		settings.loadRadius = m_source->levels()[level].loadRadius;
 		// The rings lie too far out for the map, and too far away to tell.
 		addLayer(settings, std::make_unique<TerrainCellLoader>(m_source, level, tiles, finer,
-								   level <= 1 ? m_groundColors : nullptr));
+								   level <= 1 ? m_groundColors : nullptr,
+								   level == horizonLevel ? m_horizons : nullptr));
 		finer = std::move(tiles);
 		tiles = std::make_shared<TerrainTileSet>();
 	}
