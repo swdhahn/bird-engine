@@ -10,6 +10,7 @@
 namespace bird {
 
 class GroundColorMap;
+class TerrainHorizonMap;
 class TerrainComponent;
 class TerrainTileSource;
 
@@ -59,10 +60,13 @@ class TerrainCellLoader : public CellLoader {
 	 * @param finer Tiles of the level before, or null for full detail.
 	 * @param colors Receives the ground's colors and lends them to the tiles,
 	 *        whose grid must be its own; null leaves the layers' tints.
+	 * @param horizons Receives the horizons of each cell, whose grid must be
+	 *        its own; null computes none.
 	 */
 	TerrainCellLoader(std::shared_ptr<const TerrainTileSource> source, size_t level,
 			std::shared_ptr<TerrainTileSet> tiles, std::shared_ptr<const TerrainTileSet> finer,
-			std::shared_ptr<GroundColorMap> colors = nullptr);
+			std::shared_ptr<GroundColorMap> colors = nullptr,
+			std::shared_ptr<TerrainHorizonMap> horizons = nullptr);
 
 	bool hasCell(const CellCoord& coord) const override;
 	std::unique_ptr<CellContent> load(
@@ -75,6 +79,7 @@ class TerrainCellLoader : public CellLoader {
 	std::shared_ptr<TerrainTileSet> m_tiles;
 	std::shared_ptr<const TerrainTileSet> m_finer;
 	std::shared_ptr<GroundColorMap> m_colors;
+	std::shared_ptr<TerrainHorizonMap> m_horizons;
 };
 
 }  // namespace bird

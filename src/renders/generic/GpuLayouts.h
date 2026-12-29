@@ -48,6 +48,8 @@ constexpr uint32_t SAMPLER_BINDING_IBL_BRDF_LUT = 12;
 constexpr uint32_t SAMPLER_BINDING_TRAMPLE = 13;
 /** Volumetric fog grid (3D), sampled by include/fog.glsl. */
 constexpr uint32_t SAMPLER_BINDING_FOG_GRID = 14;
+/** TerrainHorizonMap: horizons of the streamed ground (include/shadows.glsl). */
+constexpr uint32_t SAMPLER_BINDING_TERRAIN_HORIZON = 15;
 
 /** Number of roughness mip levels in the specular prefiltered cubemap. */
 constexpr uint32_t IBL_PREFILTER_MIP_LEVELS = 5;
@@ -224,10 +226,17 @@ struct ShadowUBOData {
 	 * atlas size, z = 1 / local atlas size, w = unused.
 	 */
 	Vector4 shadowInfo;
+	/**
+	 * TerrainHorizonMap::placement(): x = 1 / width in meters (0 = no terrain
+	 * horizons), y, z = world X and Z where a repeat begins; w = how much of
+	 * the sky light valleys lose, 0 to 1 (WorldEnvironment::terrainOcclusion),
+	 * or -1 minus that when hills hide no sun (terrainShadows false).
+	 */
+	Vector4 terrainHorizon;
 };
 static_assert(offsetof(ShadowUBOData, atlasRects) == 64 * MAX_SHADOW_MATRICES,
 			  "std140 drift");
-static_assert(sizeof(ShadowUBOData) == 96 * MAX_SHADOW_MATRICES + 32,
+static_assert(sizeof(ShadowUBOData) == 96 * MAX_SHADOW_MATRICES + 48,
 			  "std140 drift");
 
 /** Per-light push constants for deferred light volumes (128 bytes). */

@@ -49,11 +49,7 @@ void MLPipeline::init() {
 						.bindingPoint(UBO_BINDING_LIGHTS)
 						.build();
 		m_skinning = std::make_unique<MLSkinningBlock>();
-		ShadowSettings shadows{};
-		if (const char* size = std::getenv("BIRD_EXP_ATLAS")) {
-			shadows.directionalAtlasSize = std::atoi(size);
-		}
-		m_shadowPass = std::make_unique<MLShadowPass>(resources, shadows, *m_skinning);
+		m_shadowPass = std::make_unique<MLShadowPass>(resources, ShadowSettings{}, *m_skinning);
 		m_foliage = std::make_unique<MLFoliageRenderer>(resources);
 		m_gBufferPass = std::make_unique<MLGBufferPass>(resources, *m_skinning);
 		m_lightingPass = std::make_unique<MLLightingPass>(resources);

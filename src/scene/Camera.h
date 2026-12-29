@@ -71,6 +71,18 @@ class WorldEnvironment {
 	 */
 	float shadowDistance;
 	/**
+	 * Whether hills of a StreamedWorld hide the sun from the land behind them,
+	 * at any distance and even from lights that cast no shadow. Costs a few
+	 * texture reads per pixel. Default true.
+	 */
+	bool terrainShadows;
+	/**
+	 * How much of the sky light the hills of a StreamedWorld take from the
+	 * valleys between them: 0 none, 1 as much as the hills hide of the sky.
+	 * Clamped to [0, 1] when rendering. Default 1.
+	 */
+	float terrainOcclusion;
+	/**
 	 * Size of the 3D image relative to the window, per axis: the world is
 	 * drawn larger and averaged down, which smooths thin and distant
 	 * geometry. 1 takes one sample per pixel, 2 takes four. Clamped to
@@ -164,6 +176,8 @@ class WorldEnvironment {
 		  iblIntensity(1.0f),
 		  renderSkybox(true),
 		  shadowDistance(120.0f),
+		  terrainShadows(true),
+		  terrainOcclusion(1.0f),
 		  renderScale(1.0f),
 		  renderHeight(0),
 		  windDirection(1.0f, 0.0f, 0.0f),

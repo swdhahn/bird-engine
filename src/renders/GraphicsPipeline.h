@@ -32,6 +32,7 @@
 namespace bird {
 
 class FogVolumeComponent;
+class TerrainHorizonMap;
 class FoliageSystem;
 struct FoliageFrameInfo;
 
@@ -146,6 +147,27 @@ class GraphicsPipeline {
 
 	/** Unregisters a foliage system and frees its GPU resources. */
 	void removeFoliageSystem(FoliageSystem* foliage);
+
+	/**
+	 * Horizons of the streamed terrain, which shade hills and valleys
+	 * (StreamedWorld::init); null for none. One world's at a time.
+	 */
+	void setTerrainHorizonMap(std::shared_ptr<TerrainHorizonMap> horizons) {
+		m_terrainHorizons = std::move(horizons);
+	}
+	const std::shared_ptr<TerrainHorizonMap>& getTerrainHorizonMap() const {
+		return m_terrainHorizons;
+	}
+
+	/**
+	 * Fills plan's terrain-horizon block from the world environment, when a
+	 * horizon map is set and the camera's environment wants terrain shadows
+	 * or occlusion. The caller must then bind getTerrainHorizonMap()'s
+	 * texture at SAMPLER_BINDING_TERRAIN_HORIZON; without it the block stays
+	 * zero, which shaders read as "no terrain horizons".
+	 * @return Whether the texture must be bound.
+	 */
+	bool applyTerrainHorizons(ShadowPlan& plan) const;
 
 	/** Registered foliage systems. */
 	const std::vector<FoliageSystem*>& getFoliageSystems() const { return m_foliageSystems; }
@@ -281,6 +303,7 @@ class GraphicsPipeline {
 	std::vector<ParticleEmitter*> m_visibleParticleEmitters;
 	std::vector<FogVolumeComponent*> m_fogVolumes;
 	std::vector<FoliageSystem*> m_foliageSystems;
+	std::shared_ptr<TerrainHorizonMap> m_terrainHorizons;
 	FrustumCuller m_frustumCuller;
 	RenderQueue m_renderQueue;
 	/** Caster draws per shadow view, aligned with ShadowPlan::views. */
