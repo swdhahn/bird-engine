@@ -158,8 +158,10 @@ sequenceDiagram
 
 - The program exports the same `Dart_*` functions as `libdart_dll`, and the dynamic linker prefers the program's. The library must still be present, because `libBird_core` names it.
 - The isolate stays current for the whole call, so `DartIsolateScope` has nothing to enter. The engine handles the isolate's messages itself; Dart's own loop is blocked meanwhile.
-- The engine runs on a thread of Dart's with a stack of 1 MB. Keep large arrays off the stack.
-- Tested on Linux only. macOS wants windows on the main thread, which Dart does not provide.
+- The engine runs on a thread of Dart's with a stack of 1 MB. Keep large arrays off the stack. On macOS it runs on the main thread instead.
+- macOS allows windows on the main thread only, where Dart merely waits for the program to end. `runOnMainThread()` (`src/dart/MainThread.h`) takes the thread out of that wait for good and moves the isolate to it. It refuses to start when the thread is not waiting as expected, which a new version of Dart could bring about.
+- The linker of macOS binds each function to one library. `src/dart/libdart_dll.tbd` therefore names only the functions that `libdart_dll` adds to Dart's; the others are looked up when the program starts. `src/dart/ExceptionTypes.cpp` keeps that library's copy of the C++ runtime from replacing the types of exceptions.
+- Tested on Linux and on macOS with Apple silicon.
 
 ---
 

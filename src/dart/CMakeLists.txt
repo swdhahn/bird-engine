@@ -223,6 +223,25 @@ set_target_properties(dart_dll PROPERTIES
     IMPORTED_LOCATION "${_DART_DLL_LIB}"
     INTERFACE_INCLUDE_DIRECTORIES "${_DART_DLL_ROOT}/include"
 )
+if(APPLE)
+    # The linker of macOS notes which library each function comes from. For the
+    # functions of Dart itself that must stay open: in a compiled game they are the
+    # program's own. The stub names only what libdart_dll adds to them; it also hides
+    # the library's copy of the C++ runtime, which would break catching exceptions.
+    file(GLOB _DART_CALLERS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/*.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/*.h")
+    set(_DART_FUNCTIONS "")
+    foreach(_FILE IN LISTS _DART_CALLERS)
+        file(READ "${_FILE}" _TEXT)
+        string(REGEX MATCHALL "Dart_[A-Z][A-Za-z0-9]*\\(" _CALLS "${_TEXT}")
+        list(APPEND _DART_FUNCTIONS ${_CALLS})
+    endforeach()
+    list(REMOVE_DUPLICATES _DART_FUNCTIONS)
+    list(TRANSFORM _DART_FUNCTIONS REPLACE "(.*)\\(" "LINKER:-U,_\\1")
+    set_target_properties(dart_dll PROPERTIES
+        IMPORTED_LOCATION "${CMAKE_CURRENT_SOURCE_DIR}/libdart_dll.tbd"
+        INTERFACE_LINK_OPTIONS "${_DART_FUNCTIONS}")
+endif()
 if(WIN32)
     # MSVC links against the import library, not the DLL itself.
     set_target_properties(dart_dll PROPERTIES
@@ -244,6 +263,8 @@ add_library(bird_dart OBJECT
     DartEventBridge.cpp
     DartEventBridge.h
     DartIsolateScope.h
+    MainThread.cpp
+    MainThread.h
     ScriptThread.cpp
     ScriptThread.h
     DartIdentityProvider.cpp
@@ -251,6 +272,9 @@ add_library(bird_dart OBJECT
     DartNetBridge.cpp
     DartNetBridge.h
 )
+if(APPLE)
+    target_sources(bird_dart PRIVATE ExceptionTypes.cpp)
+endif()
 add_dependencies(bird_dart GenerateDartBindings)
 target_compile_definitions(bird_dart PRIVATE BIRD_ENABLE_DART)
 target_include_directories(bird_dart PRIVATE

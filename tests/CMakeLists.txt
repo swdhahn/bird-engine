@@ -121,7 +121,7 @@ if(BIRD_ENABLE_DART)
     BUILD_WITH_INSTALL_RPATH TRUE
     INSTALL_RPATH "$<IF:$<PLATFORM_ID:Darwin>,@loader_path,$ORIGIN>"
   )
-  if(BIRD_DART_EXE AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  if(BIRD_DART_EXE AND CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin)$")
     target_sources(Bird_dart_tests PRIVATE DartCompiledGameTest.cpp)
     target_compile_definitions(Bird_dart_tests PRIVATE
       BIRD_DART_EXE="${BIRD_DART_EXE}"

@@ -524,6 +524,11 @@ if(BIRD_ENABLE_DART)
   add_subdirectory(src/dart)
   target_sources(Bird_core PRIVATE $<TARGET_OBJECTS:bird_dart>)
   target_link_libraries(Bird_core PRIVATE dart_dll)
+  if(APPLE)
+    # libdart_dll lies beside this library, whatever program loads it.
+    set_property(TARGET Bird_core APPEND PROPERTY BUILD_RPATH "@loader_path")
+    set_property(TARGET Bird_core APPEND PROPERTY INSTALL_RPATH "@loader_path")
+  endif()
   target_compile_definitions(Bird_core PUBLIC BIRD_ENABLE_DART)
   # Registers live Dart scripts, so that prefabs and scenes can hold them.
   target_compile_definitions(serialization PRIVATE BIRD_ENABLE_DART)
