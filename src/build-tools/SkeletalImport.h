@@ -21,7 +21,7 @@ bool sceneHasSkinning(const aiScene& scene);
  *
  * Clip times are converted from ticks to seconds (ticksPerSecond of 0 is
  * treated as Assimp's documented default of 25). Keys use linear
- * interpolation; Assimp 5.3 does not report per-key interpolation.
+ * interpolation; per-key interpolation is not read.
  *
  * Skin streams keep each vertex's four strongest influences, renormalized
  * to sum to one; unweighted vertices bind fully to the root joint.

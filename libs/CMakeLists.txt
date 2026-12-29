@@ -143,8 +143,10 @@ endif()
 
 ExternalProject_Add(
 		ASSIMP
-		URL "https://github.com/assimp/assimp/archive/refs/tags/v5.3.1.tar.gz"
+		URL "https://github.com/assimp/assimp/archive/refs/tags/v6.0.6.tar.gz"
 		PREFIX ${CMAKE_CURRENT_SOURCE_DIR}/ASSIMP
+		PATCH_COMMAND ${CMAKE_COMMAND} -DASSIMP_SOURCE_DIR=<SOURCE_DIR>
+									-P ${CMAKE_CURRENT_SOURCE_DIR}/patches/assimp-fbx.cmake
 		CMAKE_ARGS ${BIRD_DEP_BUILD_ARGS} -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DASSIMP_BUILD_TESTS=OFF
 													-DBUILD_SHARED_LIBS=OFF
 													${ASSIMP_ZLIB_FLAG}

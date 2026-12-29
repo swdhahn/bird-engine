@@ -3,8 +3,10 @@
 #include <gtest/gtest.h>
 
 #include <assimp/Importer.hpp>
+#include <cmath>
 #include <memory>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 
 #include "../src/animation/skeletal/SkeletalAnimator.h"
@@ -67,6 +69,69 @@ Vector3 skin(const SkeletalAnimator& animator, const SkinStream& skin,
 	return result;
 }
 
+/** An FBX joint: a LimbNode with the given properties. */
+std::string fbxJoint(int id, const std::string& name, const std::string& properties) {
+	return "Model: " + std::to_string(id) + ", \"Model::" + name +
+		   "\", \"LimbNode\" {\n Version: 232\n Properties70: {\n"
+		   "P: \"RotationActive\", \"bool\", \"\", \"\",1\n" +
+		   properties + " }\n}\n";
+}
+
+std::string fbxVector(const std::string& name, const std::string& value) {
+	return "P: \"" + name + "\", \"Vector3D\", \"Vector\", \"\"," + value + "\n";
+}
+
+/**
+ * A one-second animation of a rotation about Z between two keys, whose
+ * tangents are flat. It occupies the IDs curve and curve + 1.
+ */
+std::string fbxTurn(int curve, const std::string& from, const std::string& to) {
+	return "AnimationCurveNode: " + std::to_string(curve) +
+		   ", \"AnimCurveNode::R\", \"\" {\n}\n"
+		   "AnimationCurve: " + std::to_string(curve + 1) +
+		   ", \"AnimCurve::\", \"\" {\n KeyTime: *2 {\n a: 0,46186158000\n }\n"
+		   " KeyValueFloat: *2 {\n a: " + from + "," + to + "\n }\n"
+		   " KeyAttrFlags: *1 {\n a: 1032\n }\n"
+		   " KeyAttrDataFloat: *4 {\n a: 0,0,0,0\n }\n"
+		   " KeyAttrRefCount: *1 {\n a: 2\n }\n}\n";
+}
+
+std::string fbxLink(int from, int to) {
+	return "C: \"OO\"," + std::to_string(from) + "," + std::to_string(to) + "\n";
+}
+
+/** Connects a turn to its joint and to the animation layer 300. */
+std::string fbxTurnLinks(int curve, int joint) {
+	const std::string node = std::to_string(curve);
+	return fbxLink(curve, 300) +
+		   "C: \"OP\"," + node + "," + std::to_string(joint) + ", \"Lcl Rotation\"\n"
+		   "C: \"OP\"," + std::to_string(curve + 1) + "," + node + ", \"d|Z\"\n";
+}
+
+SkeletalAsset importFbx(const std::string& objects, const std::string& connections) {
+	const std::string fbx =
+		"; FBX 7.4.0 project file\nFBXHeaderExtension: {\n FBXHeaderVersion: 1003\n"
+		" FBXVersion: 7400\n}\nObjects: {\n" + objects +
+		"AnimationStack: 200, \"AnimStack::Take\", \"\" {\n Properties70: {\n"
+		"P: \"LocalStop\", \"KTime\", \"Time\", \"\",46186158000\n }\n}\n"
+		"AnimationLayer: 300, \"AnimLayer::Base\", \"\" {\n}\n}\n"
+		"Connections: {\n" + connections + fbxLink(300, 200) + "}\n";
+	Assimp::Importer importer;
+	const aiScene* scene =
+		importer.ReadFileFromMemory(fbx.data(), fbx.size(), aiProcess_Triangulate, "fbx");
+	if (!scene) throw std::runtime_error(importer.GetErrorString());
+	return extractSkeletalAsset(*scene);
+}
+
+/** The local rotation of a joint about Z, in degrees, at a time in seconds. */
+float turnAt(const SkeletalAsset& asset, const std::string& joint, float seconds) {
+	SkeletalAnimator animator(asset.skeleton);
+	animator.play(asset.clips.at(0), LoopMode::Once);
+	animator.update(seconds);
+	const Matrix4& m = animator.getModelMatrices().at(asset.skeleton->findJoint(joint));
+	return glm::degrees(std::atan2(m[0].y, m[0].x));
+}
+
 }  // namespace
 
 TEST(SkeletalImport, ExtractsSkeletonClipsAndSkinFromGltf) {
@@ -122,6 +187,83 @@ TEST(SkeletalImport, KeepsUnweightedJointsUnderTheRig) {
 	EXPECT_EQ(skeleton.getParent(socket), skeleton.findJoint("tip"));
 	EXPECT_NEAR(skeleton.getRestPose().joints[socket].translation.y, 0.5f, 1e-5f);
 	EXPECT_EQ(skeleton.findJoint("prop"), -1);	// a mesh node is not a joint
+}
+
+TEST(SkeletalImport, AppliesFbxPreAndPostRotationsOnce) {
+	// A joint whose animation begins at its rest pose, as exporters write it.
+	const SkeletalAsset asset = importFbx(
+		fbxJoint(100, "Joint",
+				 fbxVector("PreRotation", "90,0,0") + fbxVector("PostRotation", "0,90,0") +
+					 fbxVector("Lcl Translation", "1,2,3") + fbxVector("Lcl Rotation", "0,0,90")) +
+			fbxTurn(400, "90", "0"),
+		fbxLink(100, 0) + fbxTurnLinks(400, 100));
+	const int32_t joint = asset.skeleton->findJoint("Joint");
+	ASSERT_GE(joint, 0);
+	ASSERT_EQ(asset.clips.size(), 1u);
+
+	// FBX defines the rotation as Pre * R * Post^-1.
+	const auto turn = [](Vector3 axis) { return glm::angleAxis(glm::radians(90.0f), axis); };
+	const Quaternion expected =
+		turn({1, 0, 0}) * turn({0, 0, 1}) * glm::inverse(turn({0, 1, 0}));
+	const Quaternion rest = asset.skeleton->getRestPose().joints[joint].rotation;
+	EXPECT_NEAR(std::abs(glm::dot(rest, expected)), 1.0f, 1e-4f);
+
+	SkeletalAnimator animator(asset.skeleton);
+	animator.play(asset.clips[0], LoopMode::Once);
+	animator.update(0.0f);
+	const Matrix4 animated = animator.getModelMatrices()[joint];
+	const Vector3 tip = Vector3(animated * Vector4(0, 1, 0, 1));
+	const Vector3 expectedTip = Vector3(1, 2, 3) + expected * Vector3(0, 1, 0);
+	EXPECT_NEAR(glm::length(tip - expectedTip), 0.0f, 1e-3f);
+}
+
+TEST(SkeletalImport, FollowsCubicFbxCurves) {
+	const SkeletalAsset asset =
+		importFbx(fbxJoint(100, "Joint", "") + fbxTurn(400, "0", "90"),
+				  fbxLink(100, 0) + fbxTurnLinks(400, 100));
+	// Flat tangents ease in and out: 90 * (3t^2 - 2t^3), not 90t.
+	for (const float t : {0.0f, 0.1f, 0.25f, 0.5f, 0.8f, 1.0f}) {
+		EXPECT_NEAR(turnAt(asset, "Joint", t), 90.0f * t * t * (3.0f - 2.0f * t), 0.1f) << t;
+	}
+}
+
+TEST(SkeletalImport, KeepsFbxJointsThatShareANameApart) {
+	// Two hands, each with a "Thumb" that has weights and an animation.
+	const std::string identity = "a: 1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1\n }\n";
+	const auto cluster = [&](int id, const std::string& vertex) {
+		return "Deformer: " + std::to_string(id) +
+			   ", \"SubDeformer::\", \"Cluster\" {\n Version: 100\n Indexes: *1 {\n a: " + vertex +
+			   "\n }\n Weights: *1 {\n a: 1\n }\n Transform: *16 {\n " + identity +
+			   " TransformLink: *16 {\n " + identity + "}\n";
+	};
+	const SkeletalAsset asset = importFbx(
+		fbxJoint(100, "Left", "") + fbxJoint(101, "Right", "") + fbxJoint(102, "Thumb", "") +
+			fbxJoint(103, "Thumb", "") + fbxTurn(400, "0", "30") + fbxTurn(410, "0", "-60") +
+			"Model: 104, \"Model::Thumb\", \"Mesh\" {\n Version: 232\n}\n"
+			"Geometry: 500, \"Geometry::\", \"Mesh\" {\n Vertices: *9 {\n a: 0,0,0,1,0,0,0,1,0\n }\n"
+			" PolygonVertexIndex: *3 {\n a: 0,1,-3\n }\n}\n"
+			"Deformer: 600, \"Deformer::\", \"Skin\" {\n}\n" +
+			cluster(601, "0") + cluster(602, "1"),
+		// The mesh comes first, yet must not claim the joints' name.
+		fbxLink(104, 0) + fbxLink(100, 0) + fbxLink(101, 0) + fbxLink(102, 100) +
+			fbxLink(103, 101) + fbxLink(500, 104) + fbxLink(600, 500) + fbxLink(601, 600) +
+			fbxLink(602, 600) + fbxLink(102, 601) + fbxLink(103, 602) +
+			fbxTurnLinks(400, 102) + fbxTurnLinks(410, 103));
+	const Skeleton& skeleton = *asset.skeleton;
+	const int32_t left = skeleton.findJoint("Thumb");
+	const int32_t right = skeleton.findJoint("Right/Thumb");
+	ASSERT_GE(left, 0);
+	ASSERT_GE(right, 0);
+	EXPECT_EQ(skeleton.getParent(left), skeleton.findJoint("Left"));
+	EXPECT_EQ(skeleton.getParent(right), skeleton.findJoint("Right"));
+
+	ASSERT_EQ(asset.skins.size(), 1u);
+	EXPECT_EQ(asset.skins[0].joints[0][0], left);
+	EXPECT_EQ(asset.skins[0].joints[1][0], right);
+	EXPECT_FLOAT_EQ(asset.skins[0].weights[1][0], 1.0f);
+
+	EXPECT_NEAR(turnAt(asset, "Thumb", 1.0f), 30.0f, 0.1f);
+	EXPECT_NEAR(turnAt(asset, "Right/Thumb", 1.0f), -60.0f, 0.1f);
 }
 
 TEST(SkeletalImport, RoundTripsAndAnimatesTheSkinnedTriangle) {

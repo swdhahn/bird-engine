@@ -21,7 +21,7 @@
 #include "ShaderBaker.h"
 #include "SkeletalImport.h"
 
-// Static: Assimp 5.3.1 bundles its own stb_image whose *_thread setters
+// Static: Assimp bundles its own stb_image whose *_thread setters
 // stay external, so a second external copy collides when linking BuildTools
 // against a static libassimp. Every stbi_ call in BuildTools is in this file.
 #define STB_IMAGE_STATIC
@@ -381,7 +381,6 @@ void AssetLoader::loadModel(const std::string& path) {
 	const aiScene* scene = importer.ReadFile(
 			path, aiProcess_CalcTangentSpace | aiProcess_Triangulate | aiProcess_SortByPType |
 						  aiProcess_JoinIdenticalVertices | aiProcess_FixInfacingNormals |
-						  aiProcess_LimitBoneWeights |
 						  // Textures are stored top row first, so v = 0 is the image's
 						  // top edge. Assimp hands out bottom-left UVs (its glTF
 						  // importer even flips glTF's native top-left ones); this
