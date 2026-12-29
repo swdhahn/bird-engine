@@ -49,6 +49,9 @@ assets/models/world/GameObject.fbx
 assets/models/world/GameObject.fbx.bird
 install/
 
+# The window icon is read from the PNG itself, never from a baked texture
+assets/logo.png.bird
+
 # Dart tooling cache & CMake-generated FFI bindings
 .dart_tool/
 pubspec.lock
