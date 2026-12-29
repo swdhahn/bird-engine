@@ -59595,6 +59595,11 @@ MA_API ma_result ma_data_source_read_pcm_frames(ma_data_source* pDataSource, voi
         result = ma_data_source_read_pcm_frames_within_range(pCurrentDataSource, pRunningFramesOut, framesRemaining, &framesProcessed);
         totalFramesProcessed += framesProcessed;
 
+        /* Bird: count consecutive empty reads only, or a sound that loops twice within one read is taken for an empty one. */
+        if (framesProcessed > 0) {
+            emptyLoopCounter = 0;
+        }
+
         /*
         If we encountered an error from the read callback, make sure it's propagated to the caller. The caller may need to know whether or not MA_BUSY is returned which is
         not necessarily considered an error.

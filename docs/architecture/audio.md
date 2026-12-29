@@ -8,7 +8,7 @@ Bird Engine provides a lightweight, cross-platform audio subsystem in [`src/audi
 
 All `miniaudio` types and headers are strictly confined to `src/audio/`:
 
-- `src/audio/third_party/miniaudio.h` and `src/audio/MiniaudioImpl.cpp` compile the backend once inside the `audio` CMake object library.
+- `src/audio/third_party/miniaudio.h` and `src/audio/MiniaudioImpl.cpp` compile the backend once inside the `audio` CMake object library. `miniaudio.h` carries one local change, marked `Bird:`, which lets a stream loop more than once within a page; keep it when updating the library.
 - `src/audio/AudioInternal.h` holds `AudioSystem::Impl` (the PIMPL struct containing `ma_engine`, `ma_sound_group` bus nodes, and active `ma_sound` slots) and is excluded from installed public headers.
 - Public headers (`AudioTypes.h`, `AudioSystem.h`, `AudioSourceComponent.h`, `AudioListenerComponent.h`) expose only Bird Engine types (`Vector3`, `AudioHandle`, `AudioPlayOptions`, `Audio3DSettings`, etc.). No other engine module ever includes `miniaudio.h`.
 
