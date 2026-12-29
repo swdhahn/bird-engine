@@ -29,6 +29,8 @@ struct ApplicationConfig {
 	std::string replayFile;
 	/** Game library or script, as given on the command line; test players run the same. */
 	std::string application;
+	/** The running program is itself the game, so no argument names `application`. */
+	bool isProgram = false;
 	std::string resourceDirectory;
 };
 

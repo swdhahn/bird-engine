@@ -202,7 +202,7 @@ class DartScriptComponent : public ProcessScriptComponent,
  */
 class DartAppScript : public ProcessScript<Scene> {
    public:
-	explicit DartAppScript(DartRuntime* runtime);
+	explicit DartAppScript(DartHost* host);
 	~DartAppScript() override = default;
 
 	void init() override;
@@ -210,7 +210,7 @@ class DartAppScript : public ProcessScript<Scene> {
 	void process(float delta) override;
 
    private:
-	DartRuntime* m_runtime;
+	DartHost* m_host;
 };
 
 }  // namespace bird

@@ -48,13 +48,14 @@ LocalPlaytest::LocalPlaytest(NetSession& session, const ApplicationConfig& confi
 	}
 	try {
 		for (int player = 1; player <= players; player++) {
-			std::vector<std::string> arguments{config.application, config.resourceDirectory,
+			std::vector<std::string> arguments{config.resourceDirectory,
 					"--connect", addressOf(session.localEndpoint()), "--name",
 					"Tester " + std::to_string(player), "--fingerprint",
 					session.serverFingerprint(), "--renderer",
 					graphicsPipelineName(config.renderer),
 					// With this device's own key, each copy would replace the one before.
 					"--temporary-identity"};
+			if (!config.isProgram) arguments.insert(arguments.begin(), config.application);
 			if (!session.settings().gameId.empty()) {
 				arguments.insert(arguments.end(), {"--game-id", session.settings().gameId});
 			}

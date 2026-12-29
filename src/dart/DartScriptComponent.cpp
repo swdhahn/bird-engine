@@ -216,21 +216,18 @@ bool DartScriptComponent::_apply(BitReader& reader, float fixedDelta) {
 	return dart.simulate(this, input.data(), fixedDelta);
 }
 
-DartAppScript::DartAppScript(DartRuntime* runtime) : m_runtime(runtime) {}
+DartAppScript::DartAppScript(DartHost* host) : m_host(host) {}
 
 void DartAppScript::init() {
-	if (!m_runtime) return;
-	m_runtime->invokeTopLevelPtr("appEntry", static_cast<void*>(object()),
-								 /*optional=*/false);
+	if (m_host) m_host->enterGame(*object());
 }
 
 void DartAppScript::process(float) {
-	if (m_runtime) m_runtime->pumpMessages();
+	if (m_host) m_host->pumpMessages();
 }
 
 void DartAppScript::deinit() {
-	if (!m_runtime) return;
-	m_runtime->invokeTopLevelVoid("appDeinit", /*optional=*/true);
+	if (m_host) m_host->leaveGame();
 }
 
 }  // namespace bird

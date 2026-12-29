@@ -11,6 +11,7 @@ namespace bird {
 namespace {
 
 std::atomic<std::thread::id> scriptThread{};
+std::atomic<bool> abandoned{false};
 std::mutex deferredMutex;
 std::vector<std::pair<void*, ScriptDeleter>> deferred;
 
@@ -18,9 +19,15 @@ std::vector<std::pair<void*, ScriptDeleter>> deferred;
 
 void claimScriptThread() {
 	scriptThread = std::this_thread::get_id();
+	abandoned = false;
+}
+
+void abandonScriptThread() {
+	abandoned = true;
 }
 
 bool deferToScriptThread(void* object, ScriptDeleter destroy) {
+	if (abandoned) return true;
 	const std::thread::id owner = scriptThread;
 	if (owner == std::thread::id() || owner == std::this_thread::get_id()) return false;
 	std::lock_guard<std::mutex> lock(deferredMutex);

@@ -145,6 +145,8 @@ set(BIRD_FILES
     src/Application.cpp
     src/Application.h
     src/ApplicationConfig.h
+    src/GameLauncher.cpp
+    src/GameLauncher.h
     src/LaunchOptions.cpp
     src/LocalPlaytest.cpp
     src/LocalPlaytest.h

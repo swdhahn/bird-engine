@@ -128,6 +128,20 @@ TEST(DartIntegrationTest, OnlyTheScriptThreadDestroysEngineObjects) {
 	EXPECT_TRUE(disposed.expired());
 }
 
+TEST(DartIntegrationTest, ObjectsReleasedAfterTheEngineEndedAreLeftAlone) {
+	static int destroyed;
+	destroyed = 0;
+	const auto destroy = [](void*) { destroyed++; };
+	bird::claimScriptThread();
+	EXPECT_FALSE(bird::deferToScriptThread(nullptr, destroy));
+	bird::abandonScriptThread();
+	EXPECT_TRUE(bird::deferToScriptThread(nullptr, destroy));
+	bird::destroyDeferred();
+	EXPECT_EQ(destroyed, 0);
+	bird::claimScriptThread();
+	EXPECT_FALSE(bird::deferToScriptThread(nullptr, destroy));
+}
+
 TEST(DartIntegrationTest, CWrapperReportsCppExceptionsInsteadOfTerminating) {
 	void* material = bird_Material_create();
 	ASSERT_NE(material, nullptr);
