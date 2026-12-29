@@ -1,10 +1,12 @@
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "audio/AudioListenerComponent.h"
@@ -84,6 +86,23 @@ float measureRms(bird::AudioSystem& audio, uint64_t frames,
 		}
 	}
 	return count > 0 ? static_cast<float>(std::sqrt(sumSq / count)) : 0.0f;
+}
+
+/**
+ * Renders until the output is audible. A stream is refilled by a background
+ * thread each time it loops, and offline rendering can outrun that thread.
+ *
+ * @param audio The system to render.
+ * @param threshold RMS level that counts as audible.
+ * @return Whether that level was reached within five seconds.
+ */
+bool becomesAudible(bird::AudioSystem& audio, float threshold) {
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+	while (std::chrono::steady_clock::now() < deadline) {
+		if (measureRms(audio, 1024) > threshold) return true;
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	}
+	return false;
 }
 
 class AudioTest : public ::testing::Test {
@@ -228,7 +247,7 @@ TEST_F(AudioTest, OneShotAutoRetiresAndMusicStreams) {
 	measureRms(audio_, 4800);
 	audio_.tick(0.016f);
 	EXPECT_TRUE(audio_.isPlaying(music));
-	EXPECT_GT(measureRms(audio_, 1024), 0.05f);
+	EXPECT_TRUE(becomesAudible(audio_, 0.05f));
 
 	// Fade out and stop
 	audio_.stopWithFade(music, 0.02f);
